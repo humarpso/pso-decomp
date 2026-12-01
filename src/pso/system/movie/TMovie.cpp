@@ -290,6 +290,17 @@ block_return0:
 
 void TMovie::run_task() {
     TAdEndText *txt;
+#ifdef __PSP__
+    if (this->player == NULL) {
+        // The movie "has finished": what check_skip_input does when playback
+        // ends, then the same exit as after the playback loop.
+        if (!is_ending_sequence_active() && get_opening_movie_purpose() == 0) {
+            set_queued_main_phase(MAIN_PHASE_TIME_SET);
+        }
+        this->queue_destruction();
+        return;
+    }
+#endif
     if (this->module == NULL || this->player == NULL) {
         this->queue_destruction();
         return;
@@ -337,6 +348,13 @@ TMovie::TMovie(TObject *parent, const char *filename, void (*finish_callback)(TM
     this->movie_mode = movie_mode;
     player = NULL;
     strncpy(this->filename, filename, sizeof(this->filename));
+#ifdef __PSP__
+    // No movies on the PSP yet: movie.rel is the GameCube's Sofdec player
+    // (PowerPC code) and the .sfd files are not converted. With no module and
+    // no player, run_task ends the movie as if it had played to its end.
+    (void)is_normal_ending;
+    return;
+#endif
     RelModuleBuffer *loaded = new RelModuleBuffer;
     if (loaded != NULL) {
         loaded = load_rel_module(loaded, "movie.rel");
