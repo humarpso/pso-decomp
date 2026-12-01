@@ -6,12 +6,14 @@
 #
 # The game data is not linked into the executable. The `pack` target lays out
 # the contents of a PSP UMD under pack/psp/ (the executable, PARAM.SFO and the
-# disc files from orig/GPOE8P/), ready to be turned into an ISO.
+# disc files from orig/GPOE8P/), and the `iso` target writes them to
+# pack/pso.iso for PPSSPP or custom firmware.
 #
 # Configure and build (PSPDEV must point at the PSP toolchain):
 #   psp-cmake -S . -B build/psp -G Ninja
 #   cmake --build build/psp            # EBOOT.PBP
 #   cmake --build build/psp -t pack    # pack/psp/
+#   cmake --build build/psp -t iso     # pack/pso.iso
 
 cmake_minimum_required(VERSION 3.20)
 
@@ -31,6 +33,7 @@ endif()
 set(PSO_TITLE "Phantasy Star Online Episode I and II Plus" CACHE STRING "Title shown in the PSP menu (no shell metacharacters: pspsdk passes it to a shell)")
 set(PSO_DISC_ID "ULUS99999" CACHE STRING "Disc ID written to PARAM.SFO and UMD_DATA.BIN")
 set(PSO_PACK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/pack/psp" CACHE PATH "Where the pack target lays out the UMD contents")
+set(PSO_ISO_PATH "${CMAKE_CURRENT_SOURCE_DIR}/pack/pso.iso" CACHE FILEPATH "The UMD image the iso target writes")
 
 # The extracted GameCube disc: orig/GPOE8P/P-GPOE/ (wit) or orig/GPOE8P/full-extract/P-GPOE/.
 set(PSO_DISC_FILES "" CACHE PATH "files/ directory of the extracted GameCube disc")
@@ -190,3 +193,20 @@ else()
 endif()
 
 add_custom_target(pack DEPENDS pack_exe pack_data)
+
+# ---------------------------------------------------------------------------
+# UMD image: pack/pso.iso
+# ---------------------------------------------------------------------------
+#
+# An ISO 9660 image of pack/psp/ for PPSSPP and the ISO drivers of custom
+# firmware. EBOOT.BIN is an unsigned PRX: custom firmware and PPSSPP boot it,
+# official firmware does not (PrxEncrypter cannot sign a PRX this large).
+
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+
+add_custom_target(iso
+    COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/psp/tools/mkiso.py"
+            "${PSO_PACK_DIR}" "${PSO_ISO_PATH}" --volume-id "${PSO_DISC_ID}"
+    DEPENDS pack "${CMAKE_CURRENT_SOURCE_DIR}/psp/tools/mkiso.py"
+    COMMENT "Writing ${PSO_ISO_PATH}"
+    VERBATIM)
