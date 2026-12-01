@@ -10,22 +10,16 @@
 #include "dolphin/os.h"
 #include "dolphin/gx.h"
 #include "dolphin/gx/GXBump.h"
-#include "dolphin/gx/GXCull.h"
 #include "dolphin/gx/GXDispList.h"
 #include "dolphin/gx/GXFrameBuffer.h"
 #include "dolphin/gx/GXGeometry.h"
 #include "dolphin/gx/GXLighting.h"
-#include "dolphin/gx/GXManage.h"
 #include "dolphin/gx/GXPixel.h"
 #include "dolphin/gx/GXTev.h"
 #include "dolphin/gx/GXTexture.h"
 #include "dolphin/gx/GXTransform.h"
 
 extern "C" {
-
-void GXAdjustForOverscan(GXRenderModeObj* rmin, GXRenderModeObj* rmout, u16 hor, u16 ver) {
-    PSP_UNIMPLEMENTED();
-}
 
 void GXBegin(GXPrimitive type, GXVtxFmt vtxfmt, u16 nverts) {
     PSP_UNIMPLEMENTED();
@@ -39,15 +33,7 @@ void GXClearVtxDesc(void) {
     PSP_UNIMPLEMENTED();
 }
 
-void GXCopyDisp(void* dest, GXBool clear) {
-    PSP_UNIMPLEMENTED();
-}
-
 void GXCopyTex(void* dest, GXBool clear) {
-    PSP_UNIMPLEMENTED();
-}
-
-void GXDrawDone(void) {
     PSP_UNIMPLEMENTED();
 }
 
@@ -55,23 +41,7 @@ void GXInitFogAdjTable(GXFogAdjTable *table, u16 width, f32 projmtx[4][4]) {
     PSP_UNIMPLEMENTED();
 }
 
-void GXInitLightAttnK(GXLightObj* lt_obj, f32 k0, f32 k1, f32 k2) {
-    PSP_UNIMPLEMENTED();
-}
-
-void GXInitLightColor(GXLightObj* lt_obj, GXColor color) {
-    PSP_UNIMPLEMENTED();
-}
-
-void GXInitLightDir(GXLightObj* lt_obj, f32 nx, f32 ny, f32 nz) {
-    PSP_UNIMPLEMENTED();
-}
-
 void GXInitLightDistAttn(GXLightObj* lt_obj, f32 ref_distance, f32 ref_brightness, GXDistAttnFn dist_func) {
-    PSP_UNIMPLEMENTED();
-}
-
-void GXInitLightPos(GXLightObj* lt_obj, f32 x, f32 y, f32 z) {
     PSP_UNIMPLEMENTED();
 }
 
@@ -95,19 +65,11 @@ void GXInitTlutObj(GXTlutObj* tlut_obj, void* lut, GXTlutFmt fmt, u16 n_entries)
     PSP_UNIMPLEMENTED();
 }
 
-void GXInitTlutRegion(GXTlutRegion* region, u32 tmem_addr, GXTlutSize tlut_size) {
-    PSP_UNIMPLEMENTED();
-}
-
 void GXInvalidateTexAll() {
     PSP_UNIMPLEMENTED();
 }
 
 void GXInvalidateVtxCache(void) {
-    PSP_UNIMPLEMENTED();
-}
-
-void GXLoadLightObjImm(GXLightObj* lt_obj, GXLightID light) {
     PSP_UNIMPLEMENTED();
 }
 
@@ -131,10 +93,6 @@ void GXLoadTlut(GXTlutObj* obj, u32 idx) {
     PSP_UNIMPLEMENTED();
 }
 
-void GXPixModeSync(void) {
-    PSP_UNIMPLEMENTED();
-}
-
 void GXSetAlphaCompare(GXCompare comp0, u8 ref0, GXAlphaOp op, GXCompare comp1, u8 ref1) {
     PSP_UNIMPLEMENTED();
 }
@@ -147,15 +105,7 @@ void GXSetBlendMode(GXBlendMode type, GXBlendFactor src_factor, GXBlendFactor ds
     PSP_UNIMPLEMENTED();
 }
 
-void GXSetChanAmbColor(GXChannelID chan, GXColor amb_color) {
-    PSP_UNIMPLEMENTED();
-}
-
 void GXSetChanCtrl(GXChannelID chan, GXBool enable, GXColorSrc amb_src, GXColorSrc mat_src, u32 light_mask, GXDiffuseFn diff_fn, GXAttnFn attn_fn) {
-    PSP_UNIMPLEMENTED();
-}
-
-void GXSetChanMatColor(GXChannelID chan, GXColor mat_color) {
     PSP_UNIMPLEMENTED();
 }
 
@@ -163,31 +113,7 @@ void GXSetColorUpdate(GXBool update_enable) {
     PSP_UNIMPLEMENTED();
 }
 
-void GXSetCopyClear(GXColor clear_clr, u32 clear_z) {
-    PSP_UNIMPLEMENTED();
-}
-
-void GXSetCopyFilter(GXBool aa, const u8 sample_pattern[12][2], GXBool vf, const u8 vfilter[7]) {
-    PSP_UNIMPLEMENTED();
-}
-
-void GXSetCullMode(GXCullMode mode) {
-    PSP_UNIMPLEMENTED();
-}
-
 void GXSetCurrentMtx(u32 id) {
-    PSP_UNIMPLEMENTED();
-}
-
-void GXSetDispCopyDst(u16 wd, u16 ht) {
-    PSP_UNIMPLEMENTED();
-}
-
-void GXSetDispCopySrc(u16 left, u16 top, u16 wd, u16 ht) {
-    PSP_UNIMPLEMENTED();
-}
-
-void GXSetFog(GXFogType type, f32 startz, f32 endz, f32 nearz, f32 farz, GXColor color) {
     PSP_UNIMPLEMENTED();
 }
 
@@ -224,14 +150,6 @@ void GXSetNumTevStages(u8 nStages) {
 }
 
 void GXSetNumTexGens(u8 nTexGens) {
-    PSP_UNIMPLEMENTED();
-}
-
-void GXSetPixelFmt(GXPixelFmt pix_fmt, GXZFmt16 z_fmt) {
-    PSP_UNIMPLEMENTED();
-}
-
-void GXSetScissor(u32 left, u32 top, u32 wd, u32 ht) {
     PSP_UNIMPLEMENTED();
 }
 

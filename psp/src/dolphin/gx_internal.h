@@ -1,0 +1,32 @@
+/* Shared pieces of the GX implementation on the PSP (gx*.c). */
+
+#ifndef PSP_GX_INTERNAL_H
+#define PSP_GX_INTERNAL_H
+
+#include <pspgu.h>
+
+#include <dolphin/gx.h>
+
+/* The game draws into the GameCube's 640x480 frame; the PSP's is 480x272. */
+#define GX_EFB_WIDTH 640
+#define GX_EFB_HEIGHT 480
+#define PSP_SCREEN_WIDTH 480
+#define PSP_SCREEN_HEIGHT 272
+#define PSP_SCALE_X ((f32)PSP_SCREEN_WIDTH / GX_EFB_WIDTH)
+#define PSP_SCALE_Y ((f32)PSP_SCREEN_HEIGHT / GX_EFB_HEIGHT)
+
+/* GX colors are {r, g, b, a} bytes; the GE takes 0xAABBGGRR. */
+static inline u32 psp_gx_color(GXColor c) {
+    return (u32)c.r | (u32)c.g << 8 | (u32)c.b << 16 | (u32)c.a << 24;
+}
+
+/* GX light objects are 64 bytes the game allocates; this is what they hold here. */
+typedef struct {
+    f32 pos[3];
+    f32 dir[3];
+    u32 color;    /* GE color */
+    f32 k[3];     /* distance attenuation k0 + k1 d + k2 d^2 */
+    f32 a[3];     /* angle attenuation */
+} PspGxLight;
+
+#endif
