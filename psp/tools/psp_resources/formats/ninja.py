@@ -19,6 +19,7 @@ field is swapped at its own width:
         or 16-bit NJS_MKEY_SA where the array only has room for those; the
         game picks the sampler at run time), quaternion keys, shape keys
 
+        Trees with weighted vertices: skin.py (hardware skinning)
   GJCM  Ginja models: ginja.py (GX display lists become GE display lists)
 
 Every word POF0 lists is a pointer and is swapped as one, reached or not.
@@ -296,6 +297,14 @@ def convert_chunk_file(data: bytes, stats: dict | None = None) -> tuple[bytes, l
         b = Body(body, pof0_offsets(pof))
         if tag in NJ_TAGS_MODEL:
             convert_object_tree(b)
+            from .skin import convert_skinned
+            skinned = convert_skinned(body, pof0_offsets(pof), b.finish(), stats)
+            if skinned is not None:
+                from .ginja import encode_pof0
+                chunks[i][1] = skinned[0]
+                if pof:
+                    chunks[i + 1][1] = encode_pof0(skinned[1])
+                continue
         elif tag in NJ_TAGS_TEXLIST:
             convert_texlist(b)
         elif tag in NJ_TAGS_MOTION:

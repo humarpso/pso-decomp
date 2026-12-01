@@ -31,6 +31,14 @@
 #include <dolphin/gx/GXPixel.h>
 #include <dolphin/gx/GXVert.h>
 #include <dolphin/gx/GXTev.h>
+#ifdef __PSP__
+#include "psp_chunk_skin.h"
+// Strip chunks of converted weighted models draw from their GE blocks.
+#define CHUNK_STRIP_DRAW(textured, call) \
+    if (!psp_chunk_draw_skinned(psp_skin_map, psp_strip_chunk, vertex_buffer, textured)) call
+#else
+#define CHUNK_STRIP_DRAW(textured, call) call
+#endif
 #undef PSO_SDK_COMPACT_MATH
 
 
@@ -580,6 +588,10 @@ void dispatch_chunk_polygon_list(s16 *list, ChunkCachedVertex *vertex_buffer) {
     u32 strip_size;  // shorts after the size word, strip_info included
     s32 strip_info;  // [UserOffset(2)|nbStrip(14)]
     u32 changed;
+#ifdef __PSP__
+    const void *psp_skin_map = psp_chunk_skin_map(list);
+    const s16 *psp_strip_chunk;
+#endif
 
     while ((state.header = (state.wire = *list++)) != NJD_CE) {
         s16 decoded = (s16)(state.header & 0xFF);
@@ -609,6 +621,9 @@ void dispatch_chunk_polygon_list(s16 *list, ChunkCachedVertex *vertex_buffer) {
         } else {
             strip_size = *(u16 *)list++;
             strip_info = (s16)*list++;
+#ifdef __PSP__
+            psp_strip_chunk = list - 3;
+#endif
             if ((u32)(model_render_flags & 0x800) != 0) {
                 struct MaskWord {
                     s16 value;
@@ -632,11 +647,11 @@ void dispatch_chunk_polygon_list(s16 *list, ChunkCachedVertex *vertex_buffer) {
                     set_chunk_blend_depth_mode(state.header, 1);
                     setup_chunk_tev_stages();
                     GXSetTexCoordGen2(GX_TEXCOORD0, GX_TG_MTX3x4, GX_TG_NRM, GX_TEXMTX4, GX_FALSE, GX_PTIDENTITY);
-                    draw_strip_pos_normal(list, vertex_buffer, strip_info);
+                    CHUNK_STRIP_DRAW(0, draw_strip_pos_normal(list, vertex_buffer, strip_info));
                 } else {
                     set_chunk_blend_depth_mode(state.header, 0);
                     setup_tev_passclr();
-                    draw_strip_list_pos_nrm(list, vertex_buffer, strip_info);
+                    CHUNK_STRIP_DRAW(0, draw_strip_list_pos_nrm(list, vertex_buffer, strip_info));
                 }
                 break;
             case NJD_CS_UVN:
@@ -645,15 +660,15 @@ void dispatch_chunk_polygon_list(s16 *list, ChunkCachedVertex *vertex_buffer) {
                 if (state.header & (NJD_FST_ENV >> NJD_FST_SHIFT)) {
                     setup_chunk_tev_stages();
                     GXSetTexCoordGen2(GX_TEXCOORD0, GX_TG_MTX3x4, GX_TG_NRM, GX_TEXMTX4, GX_FALSE, GX_PTIDENTITY);
-                    draw_triangle_strips(list, vertex_buffer, strip_info);
+                    CHUNK_STRIP_DRAW(1, draw_triangle_strips(list, vertex_buffer, strip_info));
                 } else if (chunk_has_vertex_colors != 0) {
                     setup_chunk_tev_stages();
                     GXSetTexCoordGen2(GX_TEXCOORD0, GX_TG_MTX2x4, GX_TG_TEX0, GX_IDENTITY, GX_FALSE, GX_PTIDENTITY);
-                    draw_chunk_color_tex_strips(list, vertex_buffer, strip_info, type == NJD_CS_UVH);
+                    CHUNK_STRIP_DRAW(1, draw_chunk_color_tex_strips(list, vertex_buffer, strip_info, type == NJD_CS_UVH));
                 } else {
                     setup_chunk_tev_stages();
                     GXSetTexCoordGen2(GX_TEXCOORD0, GX_TG_MTX2x4, GX_TG_TEX0, GX_IDENTITY, GX_FALSE, GX_PTIDENTITY);
-                    draw_chunk_textured_strips(list, vertex_buffer, strip_info, type == NJD_CS_UVH);
+                    CHUNK_STRIP_DRAW(1, draw_chunk_textured_strips(list, vertex_buffer, strip_info, type == NJD_CS_UVH));
                 }
                 break;
             }
@@ -692,6 +707,18 @@ s32 dispatch_chunk_vertex_list(u32 *list, ChunkCachedVertex *buffer) {
             cache_chunk_vertex_colors(&job, current_matrix);
             push_matrix();
         }
+#ifdef __PSP__
+        else if ((type & 0xFF) == PSP_CHUNK_BONE) {
+            // A converted weighted model's bone (psp_chunk_skin.h).
+            s32 used;
+            pop_matrix();
+            used = psp_chunk_store_bone(buffer, info & 0xFFFF, (const f32 *)list);
+            push_matrix();
+            if (used > total) {
+                total = used;
+            }
+        }
+#endif
         list += length - 1;
     }
     pop_matrix();

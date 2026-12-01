@@ -635,6 +635,11 @@ typedef struct {
     u8 uv_frac;      /* fraction bits of 16-bit texture coordinates */
     u8 flushed;      /* written back from the data cache */
     s32 scroll_pair; /* the model's texture scroll s16 pair, from the block; 0: none */
+    s32 uv_ref;      /* skinned: the first vertex's coordinates in the polygon list, from the block */
+    s16 uv_orig[2];  /* ... as converted: the game scrolls them by adding to the list */
+    u32 reserved;
+    u8 bone_count;   /* skinned: the bones (vertex cache slots) of the weights */
+    u8 bone_slots[8];
 } PspGeList;
 
 #define PSP_GE_LIST_MAGIC 0x4C454750u /* "PGEL" */
@@ -642,6 +647,7 @@ typedef struct {
 #define GE_LIST_COLOR 2
 #define GE_LIST_TEXTURE 4
 #define GE_LIST_TEXTURE_FLOAT 8
+#define GE_LIST_SKINNED 16
 
 /* The material: the vertex colour, or channel 0's material colour (white
  * without colour channels). The GE's unlit colour is the vertex colour
@@ -675,6 +681,13 @@ static void ge_list_texture(const PspGeList *h) {
     f32 unit = 1.0f / (f32)(1 << h->uv_frac);
     f32 scale = (h->flags & GE_LIST_TEXTURE_FLOAT) ? 1.0f : 32768.0f * unit;
     f32 off_u = pair != NULL ? pair[0] * unit : 0.0f, off_v = pair != NULL ? pair[1] * unit : 0.0f;
+    if ((h->flags & GE_LIST_SKINNED) && h->uv_ref != 0) {
+        /* A skinned block's coordinates are scrolled where the game scrolls
+         * them, in the polygon list: the offset is how far they moved. */
+        const s16 *uv = (const s16 *)((const u8 *)h + h->uv_ref);
+        off_u = (s16)(uv[0] - h->uv_orig[0]) * unit;
+        off_v = (s16)(uv[1] - h->uv_orig[1]) * unit;
+    }
     int has_matrix = num_texgens > 0 && g->mtx >= GX_TEXMTX0 && g->mtx < GX_IDENTITY;
     ScePspFMatrix4 t;
     f32(*m)[4];
@@ -726,6 +739,23 @@ static void call_ge_list(PspGeList *h) {
         ge_list_texture(h);
     }
     sceGuCallList((const u8 *)h + h->list_offset);
+}
+
+/* A skinned block (psp_chunk_skin.h): bones[i] is the 3x4 matrix of the
+ * block's bone i. The model matrix is the identity the chunk drawing loads. */
+void psp_gx_call_ge_list_skinned(void *block, const f32 (*const *bones)[4]) {
+    PspGeList *h = (PspGeList *)block;
+    int i;
+    for (i = 0; i < h->bone_count && i < 8; i++) {
+        const f32(*m)[4] = bones[i];
+        ScePspFMatrix4 b;
+        b.x.x = m[0][0], b.x.y = m[1][0], b.x.z = m[2][0], b.x.w = 0;
+        b.y.x = m[0][1], b.y.y = m[1][1], b.y.z = m[2][1], b.y.w = 0;
+        b.z.x = m[0][2], b.z.y = m[1][2], b.z.z = m[2][2], b.z.w = 0;
+        b.w.x = m[0][3], b.w.y = m[1][3], b.w.z = m[2][3], b.w.w = 1;
+        sceGuBoneMatrix((unsigned)i, &b);
+    }
+    call_ge_list(h);
 }
 
 void GXCallDisplayList(void *list, u32 nbytes) {
