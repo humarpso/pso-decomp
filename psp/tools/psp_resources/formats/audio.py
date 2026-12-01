@@ -138,3 +138,41 @@ def afs_audio(rel: str, data: bytes):
     if converted is None:
         return Pending("AFS archive without ADX streams")
     return Converted(converted)
+
+
+# Stream containers (*.acx: start_bgm_stream's bass, map1, map2 and quest):
+# u32 0, u32 count, {u32 offset, u32 size} per entry, big-endian, each entry
+# an ADX stream. On the PSP: the same table little-endian, each entry the
+# stream's MP3 on a 2048-byte boundary (psp_adxt_start_container plays it from
+# the disc).
+
+ACX_ALIGN = 2048
+
+
+def convert_acx(data: bytes) -> bytes:
+    zero, count = struct.unpack_from(">II", data, 0)
+    if zero != 0 or not 0 < count < 256 or 8 + 8 * count > len(data):
+        raise ValueError("not a stream container")
+    entries = [struct.unpack_from(">II", data, 8 + 8 * i) for i in range(count)]
+    streams = []
+    for off, size in entries:
+        body = data[off:off + size]
+        if not is_adx(body):
+            raise ValueError(f"entry at {off:#x} is not a type 3 ADX stream")
+        streams.append(adx_to_mp3(body))
+    table = bytearray(struct.pack("<II", 0, count))
+    pos = (8 + 8 * count + ACX_ALIGN - 1) // ACX_ALIGN * ACX_ALIGN
+    body = bytearray()
+    for mp3 in streams:
+        table += struct.pack("<II", pos + len(body), len(mp3))
+        body += mp3 + bytes(-len(mp3) % ACX_ALIGN)
+    return bytes(table) + bytes(pos - len(table)) + bytes(body)
+
+
+@converter("acx-mp3", ["*.acx"], version=1)
+def acx(rel: str, data: bytes):
+    """Stream containers: every ADX entry re-encoded as MP3, little-endian table."""
+    try:
+        return Converted(convert_acx(data))
+    except (ValueError, struct.error) as e:
+        return Pending(f"stream container: {e}")

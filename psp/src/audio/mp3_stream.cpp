@@ -581,7 +581,32 @@ void ADXT_StartFname(AdxtPlayer *player, const char *name) {
     begin(p);
 }
 
-// The .acx index streams (start_bgm_stream) are not on the disc.
+// Plays entry `index` of a stream container (the .acx files start_bgm_stream
+// names), converted offline (formats/audio.py): u32 0, u32 count, then
+// {u32 offset, u32 size} per entry, little-endian, each entry a stream.
+void psp_adxt_start_container(AdxtPlayer *player, const char *name, s32 index) {
+    Player *p = as_player(player);
+    char path[128];
+    u32 header[2], entry[2];
+    stop_audio_stream(player);
+    psp_dvd_path(name, path, sizeof(path));
+    SceUID fd = sceIoOpen(path, PSP_O_RDONLY, 0);
+    bool ok = fd >= 0 && sceIoRead(fd, header, sizeof(header)) == (int)sizeof(header) && index >= 0 &&
+              (u32)index < header[1] && sceIoLseek32(fd, 8 + 8 * index, PSP_SEEK_SET) == 8 + 8 * index &&
+              sceIoRead(fd, entry, sizeof(entry)) == (int)sizeof(entry);
+    if (fd >= 0) {
+        sceIoClose(fd);
+    }
+    if (!ok || !enqueue(p, name, entry[0])) {
+        report("no stream container entry in %s", name);
+        p->stat = STAT_ERROR;
+        return;
+    }
+    begin(p);
+}
+
+// The game's in-memory form of the .acx streams; start_bgm_stream calls
+// psp_adxt_start_container instead on the PSP.
 void ADXT_StartMemIdx(AdxtPlayer *player, u8 *table_data, s32 entry_index) {
     (void)table_data;
     (void)entry_index;

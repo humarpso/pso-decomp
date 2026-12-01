@@ -113,11 +113,24 @@ void release_bgm_resource() {
 void *bgm_stream_buffers[32];
 extern const char *bgm_stream_files[];
 
+#ifdef __PSP__
+extern "C" void psp_adxt_start_container(AdxtPlayer *player, const char *name, s32 index);
+#endif
+
 void start_bgm_stream(s32 index) {
     if (index < 0 || index >= 4) {
         return;
     }
     if (bgm_stream_active == 0) {
+#ifdef __PSP__
+        // The converted streams play from the disc: no copy in the stream buffer.
+        TLoadCtrl::step();
+        bgm_stream_active = 1;
+        psp_adxt_start_container(adxt_players[1], bgm_stream_files[index], 0);
+        adxt_set_output_vol(adxt_players[1], get_music_base_gain());
+        adxt_pause(adxt_players[1], 0);
+        return;
+#endif
         void *buf;
         TLoadCtrl::step();
         /* the original marks the stream busy while evaluating the call's arguments */
