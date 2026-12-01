@@ -45,6 +45,10 @@ else()
     set(PSO_PSP_MEMSIZE 0)
 endif()
 
+# The texture heap (GameCube: 5.2 MB). Boot and the menus use under 200 KB of
+# it; the rest goes to the system heap (memory_report.c logs both peaks).
+set(PSO_PSP_TEXTURE_HEAP_KB 2048 CACHE STRING "Size of the game's texture heap on the PSP, in KB")
+
 set(PSO_ISO_PATH "${CMAKE_CURRENT_SOURCE_DIR}/pack/pso.iso" CACHE FILEPATH "The UMD image the iso target writes")
 
 # The extracted GameCube disc: orig/GPOE8P/P-GPOE/ (wit) or orig/GPOE8P/full-extract/P-GPOE/.
@@ -183,7 +187,8 @@ if(PSO_PSP_TRACE)
 endif()
 
 # The game's main() becomes pso_main(); psp/src/main.cpp is the PSP entry point.
-target_compile_definitions(pso_game PRIVATE main=pso_main)
+target_compile_definitions(pso_game PRIVATE main=pso_main
+    PSP_TEXTURE_HEAP_KB=${PSO_PSP_TEXTURE_HEAP_KB})
 
 # ---------------------------------------------------------------------------
 # Executable

@@ -318,6 +318,58 @@ s32 calc_ci4_tile_offset(u32 x, u32 y) {
 }
 #endif
 
+#ifdef __PSP__
+#include <dolphin/dvd.h>
+#include <string.h>
+// S18all04.fon is 7232 glyphs of 90 bytes (635 KB). Only the first ones are
+// common: Latin text (up to U+00DF) and the game's symbols (U+E000.., folded
+// in after them). Those stay in memory; the rest (full-width and Japanese
+// glyphs, mostly from chat) come from the disc through a small cache.
+#define MENU_FONT_GLYPH_BYTES 90
+#define MENU_FONT_RESIDENT_GLYPHS 512
+#define MENU_FONT_CACHE_GLYPHS 64
+static DVDFileInfo menu_font_file;
+static BOOL menu_font_file_open;
+static u16 menu_font_cache_index[MENU_FONT_CACHE_GLYPHS];
+static u8 menu_font_cache[MENU_FONT_CACHE_GLYPHS][MENU_FONT_GLYPH_BYTES];
+
+static void psp_load_menu_font_glyphs(void) {
+    u32 bytes = MENU_FONT_RESIDENT_GLYPHS * MENU_FONT_GLYPH_BYTES;
+    menu_font_glyph_data = NULL;
+    if (!menu_font_file_open) {
+        menu_font_file_open = DVDOpen((char *)"S18all04.fon", &menu_font_file);
+    }
+    if (!menu_font_file_open) {
+        return;
+    }
+    if (bytes > menu_font_file.length) {
+        bytes = menu_font_file.length;
+    }
+    menu_font_glyph_data = (u8 *)xmalloc(bytes);
+    if (menu_font_glyph_data != NULL) {
+        DVDReadPrio(&menu_font_file, menu_font_glyph_data, (s32)bytes, 0, 2);
+    }
+    memset(menu_font_cache_index, 0xFF, sizeof(menu_font_cache_index));
+}
+
+static const u8 *psp_menu_font_glyph(u16 index) {
+    u32 slot;
+    if (index < MENU_FONT_RESIDENT_GLYPHS && menu_font_glyph_data != NULL) {
+        return menu_font_glyph_data + index * MENU_FONT_GLYPH_BYTES;
+    }
+    slot = index % MENU_FONT_CACHE_GLYPHS;
+    if (menu_font_cache_index[slot] != index) {
+        memset(menu_font_cache[slot], 0, MENU_FONT_GLYPH_BYTES);
+        if (menu_font_file_open) {
+            DVDReadPrio(&menu_font_file, menu_font_cache[slot], MENU_FONT_GLYPH_BYTES,
+                        (s32)(index * MENU_FONT_GLYPH_BYTES), 2);
+        }
+        menu_font_cache_index[slot] = index;
+    }
+    return menu_font_cache[slot];
+}
+#endif
+
 void upload_font_glyph(u16 c, MenuGlyphEntry *g) {
     u8 *tex;
     u32 i;
@@ -333,7 +385,11 @@ void upload_font_glyph(u16 c, MenuGlyphEntry *g) {
     tex = (u8 *)menu_font_glyph_pixel_buffers[g->page];
     y = g->y;
     x = g->x;
+#ifdef __PSP__
+    src = (u8 *)psp_menu_font_glyph((u16)(c - 0x20));
+#else
     src = menu_font_glyph_data + (u16)(c - 0x20) * 90;
+#endif
     for (j = 0; j < 18; j++) {
         for (i = 0; i < 5; i++) {
             u8 b = *src;
@@ -542,7 +598,11 @@ void load_menu_font(void) {
     u32 u;
     u32 v;
     load_font_texture();
+#ifdef __PSP__
+    psp_load_menu_font_glyphs();
+#else
     menu_font_glyph_data = load_disc_file("S18all04.fon");
+#endif
     release_menu_font();
     for (i = 0; i < 2; i++) {
         menu_font_render_rects[i].set_render_rect(NULL, 0x208, 256, 256);

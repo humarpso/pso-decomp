@@ -279,8 +279,16 @@ void init_game_systems(void) {
     cfg.draw_framebuffer = cfg.display_framebuffer + size;
     cfg.fifo_buffer = cfg.draw_framebuffer + size;
     cfg.heap = (u8 *)OSInitAlloc(cfg.fifo_buffer + 0x40000, hi, 2);
+#ifdef __PSP__
+    // A PSP-1000 has no room for the GameCube's 5.2 MB texture heap. Boot and
+    // the menus use under 200 KB of it; the system heap needs the rest.
+    // psp/src/dolphin/memory_report.c logs both heaps' peaks.
+    cfg.heap_size = PSP_TEXTURE_HEAP_KB * 1024;
+    start = cfg.heap + PSP_TEXTURE_HEAP_KB * 1024;
+#else
     cfg.heap_size = 0x518000;
     start = cfg.heap + 0x518000;
+#endif
     init_system_heap_and_global_allocator(start, hi - start);
     init_video_and_gx(&cfg);
     OSSetArenaLo(hi);

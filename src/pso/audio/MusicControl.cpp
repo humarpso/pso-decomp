@@ -575,10 +575,19 @@ void shutdown_buffers() {
 void init_adx_audio_system(void) {
     s32 i;
 
+#ifdef __PSP__
+    // The MP3 players stream from the disc into their own small buffers
+    // (psp/src/audio/mp3_stream.cpp) and ignore these 442 KB of ADX buffers.
+    bgm_stream_buffers[0] = NULL;
+    bgm_stream_buffers[1] = NULL;
+    se_stream_buffer = NULL;
+    adx_rna_work_buffer = NULL;
+#else
     bgm_stream_buffers[0] = xmalloc(0x2D1E4);
     bgm_stream_buffers[1] = xmalloc(0x2D1E4);
     se_stream_buffer = xmalloc(0xA924);
     adx_rna_work_buffer = static_cast<u8 *>(xmalloc(0xA000));
+#endif
     gcrna_bridge_init_buffers(adx_rna_work_buffer, 0xA000, 5);
     adxt_init();
     setup_adx_file_systems(NULL);

@@ -9,7 +9,7 @@ PSP_MODULE_INFO("PSO", PSP_MODULE_USER, 1, 0);
 PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER | THREAD_ATTR_VFPU);
 // The C library's heap: 2 MB for libc and small allocations. The large blocks
 // (the arena, ARAM, the GE's vertices) are kernel memory blocks (dolphin/os.c).
-PSP_HEAP_SIZE_KB(2048);
+PSP_HEAP_SIZE_KB(1024); // peak ~600 KB: the 480 KB card image, codec buffers, newlib
 
 void pso_main();
 extern "C" void psp_dvd_set_boot_path(const char *path); // dolphin/dvd.c
