@@ -531,7 +531,8 @@ def walk_scene_radar(b: Body, root: int):
 def walk_scene_texture_wave(b: Body, root: int) -> None:
     """*t.rel (TScene.h TextureWaveEntry): {s16 texture, u8[2], GvrTexture *image,
     u8 *displacement} up to a negative texture; the image: header (u16 global
-    index[2] at 8, u16 width, height at 0x1C), u16 RGB5A3 texels, linear."""
+    index[2] at 8, u16 width, height at 0x1C), u16 RGB5A3 texels, linear (on the
+    PSP: 4444, see _wave_texels_4444)."""
     e = b.ptr(root)
     while e is not None and b.valid(e, 12):
         index = struct.unpack_from(">h", b.orig, e)[0]
@@ -547,9 +548,26 @@ def walk_scene_texture_wave(b: Body, root: int) -> None:
             b.swap16(image + 8, 2)
             b.keep(image + 12, 0x10)
             b.swap16(image + 0x1C, 2)
-            b.swap16(image + 0x20, w * h)
+            _wave_texels_4444(b, image + 0x20, w * h)
         e += 12
     b.keep_all_but_pointers()  # the displacement maps: bytes
+
+
+def _wave_texels_4444(b: Body, off: int, count: int) -> None:
+    """A texture wave's source texels as the PSP's 4444 (the format GX RGB5A3
+    textures have there). TTextureWave::distort_image copies them into the
+    texture with the top bit set, as opaque RGB555, so that is how they are
+    read here: alpha comes out full and the game's | 0x8000 changes nothing."""
+    def ch(v5: int) -> int:
+        v8 = v5 << 3 | v5 >> 2
+        return (v8 * 15 + 127) // 255
+    for o in range(off, off + 2 * count, 2):
+        if not b.valid(o, 2) or b.done[o]:
+            continue
+        v = struct.unpack_from(">H", b.orig, o)[0] | 0x8000
+        r, g, bl = (v >> 10) & 31, (v >> 5) & 31, v & 31
+        struct.pack_into("<H", b.out, o, ch(r) | ch(g) << 4 | ch(bl) << 8 | 0xF000)
+        b.done[o:o + 2] = b"\1\1"
 
 
 Walker = Callable[[Body, int], None]
@@ -632,7 +650,7 @@ def convert_rel(name: str, data: bytes, stats: dict | None = None) -> bytes | No
 from ..core import Converted, Pending, converter  # noqa: E402
 
 
-@converter("rel", ["*.rel"], version=2)
+@converter("rel", ["*.rel"], version=3)
 def rel_file(rel: str, data: bytes):
     """REL data files: structures converted by family; a file whose walker
     leaves bytes unexplained stays pending (listing them) rather than half

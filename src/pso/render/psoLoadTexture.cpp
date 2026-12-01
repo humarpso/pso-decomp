@@ -248,7 +248,14 @@ void TTextureWave::distort_image() {
                 sy -= height;
             }
             color = image[sx + sy * width] | 0x8000;
+#ifdef __PSP__
+            // The texture is PSP 4444, swizzled in blocks of 8 texels by 8 rows
+            // (psp/src/dolphin/gx_texture_layout.h); the source texels are 4444
+            // already (formats/rel.py), with full alpha.
+            out[(((y >> 3) * (width >> 3) + (x >> 3)) << 6) + ((y & 7) << 3) + (x & 7)] = color;
+#else
             out[calc_gx_tile_index(x, y, width)] = color;
+#endif
         }
     }
     reload_texture_num(0, output->texels, NJD_TEXATTR_TYPE_MEMORY, 0);
