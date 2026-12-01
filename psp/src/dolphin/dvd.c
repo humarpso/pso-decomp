@@ -19,6 +19,7 @@
 #define MAX_PATH 256
 #define QUEUE_SIZE 64
 #define WORKER_PRIORITY 0x14 /* GameCube priority 2: above the game's threads */
+#define COMPLETION_DELAY_US 100
 
 /* The GameCube disc's ID (boot.bin): GPOE8P, disc 0, version 2, streaming
  * audio on. The game also reads it from low memory as DiskID. */
@@ -94,6 +95,7 @@ BOOL DVDOpen(char *filename, DVDFileInfo *fileInfo) {
         OSReport("DVDOpen: cannot open %s (0x%08x)\n", path, (unsigned)fd);
         return FALSE;
     }
+    OSReport("DVDOpen: %s\n", path);
     size = sceIoLseek(fd, 0, PSP_SEEK_END);
     memset(fileInfo, 0, sizeof(*fileInfo));
     fileInfo->startAddr = (u32)fd;
@@ -152,6 +154,11 @@ static int run_reads(SceSize args, void *argp) {
         if (fi == NULL) {
             continue;
         }
+        /* This thread outranks the game's, so it would run the read (and its
+         * callback) before DVDReadAsyncPrio even returned; the GameCube's
+         * completion comes later, from an interrupt, and callers rely on
+         * returning first. */
+        sceKernelDelayThread(COMPLETION_DELAY_US);
         running = fi;
         n = read_file(fi, fi->cb.addr, (s32)fi->cb.length, (s32)fi->cb.offset);
         running = NULL;

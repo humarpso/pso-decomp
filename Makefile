@@ -7,6 +7,10 @@
 #   make iso      pack/pso.iso (same as make)
 #   make stubs    regenerate psp/stubs/ from what the game still lacks
 #   make clean    remove build/psp/ and pack/
+#
+# Options:
+#   PSP_TRACE=on  trace game function entries to the log (psp/src/trace.c), for
+#                 finding where the game stops; off by default
 
 PSPDEV ?= /opt/pspdev
 export PSPDEV
@@ -19,14 +23,23 @@ PYTHON    := python3
 # Ninja when available, CMake's default generator otherwise.
 GENERATOR := $(if $(shell command -v ninja 2>/dev/null),-G Ninja,)
 
+PSP_TRACE ?= off
+TRACE := $(if $(filter on ON On 1 yes YES true TRUE,$(PSP_TRACE)),ON,OFF)
+
+# Which options the build directory was configured with: a different
+# PSP_TRACE configures it again (and rebuilds what the option changes).
+CONFIG_STAMP := $(BUILD_DIR)/.configured-trace-$(TRACE)
+
 .PHONY: all configure eboot pack iso stubs clean
 
 all: iso
 
-$(BUILD_DIR)/CMakeCache.txt:
-	$(PSP_CMAKE) -S . -B $(BUILD_DIR) $(GENERATOR)
+$(CONFIG_STAMP):
+	$(PSP_CMAKE) -S . -B $(BUILD_DIR) $(GENERATOR) -DPSO_PSP_TRACE=$(TRACE)
+	rm -f $(BUILD_DIR)/.configured-*
+	touch $@
 
-configure: $(BUILD_DIR)/CMakeCache.txt
+configure: $(CONFIG_STAMP)
 
 eboot: configure
 	$(CMAKE) --build $(BUILD_DIR)

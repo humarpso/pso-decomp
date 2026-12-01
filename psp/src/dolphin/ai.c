@@ -79,6 +79,7 @@ void AIStartDMA(void) {
     if (thread >= 0 || dma_length == 0) {
         return;
     }
+    OSReport("AIStartDMA: %u-byte blocks\n", (unsigned)dma_length);
     running = TRUE;
     thread = sceKernelCreateThread("AI DMA", run_dma, THREAD_PRIORITY, 0x4000,
                                    PSP_THREAD_ATTR_USER | PSP_THREAD_ATTR_VFPU, NULL);

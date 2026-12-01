@@ -8,55 +8,70 @@
 #include <stdlib.h>
 
 #include <pspkernel.h>
+#include <pspsysmem.h>
 #include <psputils.h>
 
 #include <dolphin/os.h>
 
 /* ---------------------------------------------------------------------------
- * Arena
+ * Memory blocks and the arena
  *
- * The GameCube's arena is the main memory the executable does not use; the
- * game carves its frame buffers, GX FIFO and heaps out of it. On the PSP it is
- * one block from the C library's heap, as large as the heap allows minus what
- * the C library and the PSP libraries keep for themselves, taken after ARAM's
- * memory (ar.c) so the arena cannot crowd it out.
+ * The large blocks the PSP build needs are kernel memory blocks from the user
+ * partition, not the C library's heap, which keeps a fixed 2 MB for the C
+ * library and small allocations (main.cpp). OSInit reserves them in order:
+ * ARAM's budget (ar.c), the GE's vertex ring (gx.c), then the arena: the
+ * GameCube's main memory the executable does not use, where the game puts its
+ * frame buffers, GX FIFO and heaps. The arena gets what is free minus what the
+ * kernel needs later (thread stacks, the codec modules sceUtilityLoadModule
+ * loads).
  * ------------------------------------------------------------------------- */
 
 void __ARReserveMemory(void); /* ar.c */
+void __GXReserveMemory(void); /* gx.c */
 
 #define ARENA_ALIGN 32
 #define ARENA_MAX (48u << 20)
-#define ARENA_RESERVE (2u << 20) /* left to malloc for newlib and the pspsdk libraries */
-#define ARENA_STEP (256u << 10)
+#define KERNEL_MARGIN (1536u << 10)
 
-static u8 *arena_block;
 static void *arena_lo;
 static void *arena_hi;
 
+/* A block of `size` bytes aligned to `align` (at most 256), or NULL. */
+void *psp_alloc_block(const char *name, u32 size, u32 align) {
+    SceUID id = sceKernelAllocPartitionMemory(PSP_MEMORY_PARTITION_USER, name, PSP_SMEM_Low, size + align, NULL);
+    uaddr p;
+    if (id < 0) {
+        OSReport("psp_alloc_block: no %u KB for %s (0x%08x, %u KB free)\n", (unsigned)(size >> 10), name,
+                 (unsigned)id, (unsigned)(sceKernelMaxFreeMemSize() >> 10));
+        return NULL;
+    }
+    p = (uaddr)sceKernelGetBlockHeadAddr(id);
+    return (void *)((p + align - 1) & ~(uaddr)(align - 1));
+}
+
 static void init_arena(void) {
     u32 size;
-    void *reserve;
+    u8 *block;
 
-    if (arena_block != NULL) {
+    if (arena_lo != NULL) {
         return;
     }
     __ARReserveMemory();
-    /* Hold the reserve while taking the largest block that fits, so the
-     * arena does not swallow what the rest of the program needs. */
-    reserve = malloc(ARENA_RESERVE);
-    for (size = ARENA_MAX; size >= ARENA_STEP; size -= ARENA_STEP) {
-        arena_block = (u8 *)malloc(size + ARENA_ALIGN);
-        if (arena_block != NULL) {
-            break;
-        }
+    __GXReserveMemory();
+    size = sceKernelMaxFreeMemSize();
+    size = size > KERNEL_MARGIN + ARENA_ALIGN ? size - KERNEL_MARGIN - ARENA_ALIGN : 0;
+    if (size > ARENA_MAX) {
+        size = ARENA_MAX;
     }
-    free(reserve);
-    if (arena_block == NULL) {
+    size &= ~(u32)(ARENA_ALIGN - 1);
+    block = (u8 *)psp_alloc_block("OS arena", size, ARENA_ALIGN);
+    if (block == NULL) {
         OSPanic(__FILE__, __LINE__, "no memory for the arena\n");
     }
-    arena_lo = (void *)(((uaddr)arena_block + ARENA_ALIGN - 1) & ~(uaddr)(ARENA_ALIGN - 1));
-    arena_hi = (void *)(((uaddr)arena_lo + size) & ~(uaddr)(ARENA_ALIGN - 1));
-    OSReport("PSP arena: %p-%p (%u KB)\n", arena_lo, arena_hi, (unsigned)(((u8 *)arena_hi - (u8 *)arena_lo) >> 10));
+    arena_lo = block;
+    arena_hi = block + size;
+    OSReport("PSP arena: %p-%p (%u KB); %u KB left free\n", arena_lo, arena_hi, (unsigned)(size >> 10),
+             (unsigned)(sceKernelTotalFreeMemSize() >> 10));
 }
 
 void *OSGetArenaLo(void) {
@@ -91,8 +106,10 @@ u32 __OSCoreClock = 486000000;
 void __OSThreadInit(void); /* os_thread.c */
 
 void OSInit(void) {
+    OSReport("OSInit\n");
     init_arena();
     __OSThreadInit();
+    OSReport("OSInit: done\n");
 }
 
 static u32 progressive_mode;

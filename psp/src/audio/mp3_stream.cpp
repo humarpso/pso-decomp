@@ -5,7 +5,8 @@
 // CRI's player, its ADX decoder and its GameCube output path are left out of
 // the PSP build (psp/cmake/excluded_sources.cmake). CRI's file system (ADXF,
 // CvFs) stays: the game reads other AFS archives through it, and the music's
-// AFS entries are located through it here.
+// AFS entries are located through it here. adxt_init sets that file system up
+// as CRI's own does, file server included; without it no ADXF read finishes.
 //
 // The streams are the MP3s psp/tools/psp_resources/formats/audio.py writes in
 // place of the ADX files: 44.1 kHz stereo MPEG-1 Layer III after an ID3 tag
@@ -31,7 +32,15 @@
 #include <pspmp3.h>
 #include <psputility.h>
 
+#include "pso/audio/AdxError.h"
+#include "pso/audio/AdxFsServer.h"
+#include "pso/audio/AdxLock.h"
 #include "pso/audio/AdxManager.h"
+#include "pso/audio/AdxStream.h"
+#include "pso/audio/AixPlayer.h"
+#include "pso/audio/SjMemoryBuffer.h"
+#include "pso/audio/SjRingBuffer.h"
+#include "pso/system/RefCountedWorkBuffer.h"
 #include "pso/audio/AdxTalk.h"
 #include "pso/audio/AdxUiBridge.h"
 #include "pso/audio/Adxf.h"
@@ -404,12 +413,45 @@ extern "C" {
 
 s32 adxt_vblank_count;
 
+// CRI's server callbacks (SVM): the file server moves ADXF reads along; the
+// vsync server runs the middleware's per-frame work.
+static s32 fs_server(s32) {
+    ADXT_ExecFsSvr();
+    return 0;
+}
+
+static s32 vsync_server(s32) {
+    if (is_adxm_initialized() != 1) {
+        exec_vsync_servers();
+    }
+    aix_exec_server();
+    return 0;
+}
+
+static s32 vsync_server_handle = -1;
+
 void adxt_init(void) {
     if (initialized) {
         return;
     }
+    // CRI's file system, as ADXT_Init sets it up (AdxtInit.cpp) without the player.
+    reset_init_ref_count();
+    adx_lock();
+    ref_counted_work_buffer_init();
+    sj_ring_buffer_init();
+    sj_memory_buffer_init();
+    adxerr_init();
+    adxstm_clear_requests();
+    adxf_init();
+    SVM_SetCbSvrId(2, 3, fs_server, 0);
+    vsync_server_handle = SVM_SetCbSvr(4, vsync_server, 0);
+    adxt_vblank_count = 0;
+    adx_unlock();
+
+    printf("mp3_stream: loading the codec modules\n");
     sceUtilityLoadModule(PSP_MODULE_AV_AVCODEC);
     sceUtilityLoadModule(PSP_MODULE_AV_MP3);
+    printf("mp3_stream: codec modules loaded\n");
     if (sceMp3InitResource() < 0) {
         printf("mp3_stream: sceMp3InitResource failed\n");
     }
@@ -422,6 +464,14 @@ void adxt_finish(void) {
     }
     if (initialized) {
         sceMp3TermResource();
+        adxf_finish();
+        adxstm_finish_fs();
+        adx_lock();
+        SVM_DelCbSvr(2, 3);
+        if (vsync_server_handle >= 0) {
+            SVM_DelCbSvr(4, vsync_server_handle);
+        }
+        adx_unlock();
         initialized = false;
     }
 }
@@ -522,6 +572,7 @@ void set_auto_repeat(AdxtPlayer *player, s8 flag) { as_player(player)->auto_repe
 
 void ADXT_StartFname(AdxtPlayer *player, const char *name) {
     Player *p = as_player(player);
+    printf("mp3_stream: play %s\n", name);
     stop_audio_stream(player);
     if (!enqueue(p, name, 0)) {
         p->stat = STAT_ERROR;

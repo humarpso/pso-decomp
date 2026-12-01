@@ -9,6 +9,7 @@
 #include <pspkernel.h>
 
 #include <dolphin/gx.h>
+#include <dolphin/os.h>
 #include <dolphin/vi.h>
 
 static volatile VIRetraceCallback pre_retrace_callback;
@@ -41,6 +42,7 @@ void VIInit(void) {
     if (retrace_thread >= 0) {
         return;
     }
+    OSReport("VIInit\n");
     /* Above the game's threads, like an interrupt. */
     retrace_thread = sceKernelCreateThread("VI retrace", run_retrace_callbacks, 0x18, 0x8000,
                                            PSP_THREAD_ATTR_USER | PSP_THREAD_ATTR_VFPU, NULL);

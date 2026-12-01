@@ -48,10 +48,27 @@ static void begin_list(void) {
 
 /* Draws what the list holds so far and starts it again, within the frame. */
 static void flush_list(void) {
+    static int reported;
+    if (!reported) {
+        OSReport("GX: vertex ring full, drawing the list mid-frame\n");
+        reported = 1;
+    }
     sceGuFinish();
     sceGuSync(0, 0);
     vertex_used = 0;
     begin_list();
+}
+
+void *psp_alloc_block(const char *name, u32 size, u32 align); /* os.c */
+
+/* Called by OSInit before the arena takes the free memory. */
+void __GXReserveMemory(void) {
+    if (vertex_ring == NULL) {
+        vertex_ring = (u8 *)psp_alloc_block("GX vertices", VERTEX_RING_BYTES, 64);
+    }
+    if (vertex_ring == NULL) {
+        OSPanic(__FILE__, __LINE__, "GX: no memory for vertices\n");
+    }
 }
 
 void *psp_gx_vertex_memory(u32 bytes) {
@@ -80,12 +97,10 @@ GXFifoObj *GXInit(void *base, u32 size) {
     lists[1] = (u32 *)(start + list_size);
     list_index = 0;
     memset(&fifo, 0, sizeof(fifo));
-    vertex_ring = (u8 *)memalign(64, VERTEX_RING_BYTES);
-    if (vertex_ring == NULL) {
-        OSPanic(__FILE__, __LINE__, "GX: no memory for vertices\n");
-    }
 
+    OSReport("GXInit: FIFO %p, %u bytes\n", base, (unsigned)size);
     sceGuInit();
+    OSReport("GXInit: sceGuInit done\n");
     begin_list();
     sceGuDrawBuffer(GU_PSM_5650, (void *)0, FRAME_STRIDE);
     sceGuDispBuffer(PSP_SCREEN_WIDTH, PSP_SCREEN_HEIGHT, (void *)FRAME_BYTES, FRAME_STRIDE);
@@ -107,7 +122,9 @@ GXFifoObj *GXInit(void *base, u32 size) {
     sceGuClearDepth(65535);
     sceGuClear(GU_COLOR_BUFFER_BIT | GU_DEPTH_BUFFER_BIT);
     sceGuFinish();
+    OSReport("GXInit: waiting for the GE\n");
     sceGuSync(0, 0);
+    OSReport("GXInit: waiting for a vertical blank\n");
     sceDisplayWaitVblankStart();
     sceGuDisplay(GU_TRUE);
     begin_list();
@@ -127,8 +144,14 @@ void GXSetCopyClear(GXColor clear_clr, u32 clear_z) {
 /* The end of a frame: the GameCube copies the frame to the display buffer.
  * Here the list is drawn and the buffers swapped (at the next vertical blank),
  * and the next frame's list starts, cleared when the game asks. */
+static unsigned frames;
+
 void GXCopyDisp(void *dest, GXBool clear) {
     (void)dest;
+    if (frames < 5 || frames % 300 == 0) {
+        OSReport("GXCopyDisp: frame %u\n", frames);
+    }
+    frames++;
     sceGuFinish();
     sceGuSync(0, 0);
     sceGuSwapBuffers();

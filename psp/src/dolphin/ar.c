@@ -21,6 +21,8 @@
 #include <dolphin/ar.h>
 #include <dolphin/os.h>
 
+void *psp_alloc_block(const char *name, u32 size, u32 align); /* os.c */
+
 #define ARAM_SIZE (16u << 20)          /* the address space the game sees */
 #define ARAM_BUDGET (4u << 20)         /* the memory that backs it */
 #define ARAM_RESERVED 0x4000           /* the SDK keeps the first 16 KB */
@@ -40,13 +42,13 @@ static u32 aram_next;                  /* ARAlloc's bump pointer */
 static u32 *alloc_stack;               /* ARInit's stack of allocation sizes, for ARFree */
 static u32 alloc_capacity, alloc_count;
 
-/* Called by OSInit before it takes the arena. */
+/* Called by OSInit before the arena takes the free memory. */
 void __ARReserveMemory(void) {
     u32 i;
     if (pool != NULL) {
         return;
     }
-    pool = (u8 *)memalign(64, ARAM_BUDGET);
+    pool = (u8 *)psp_alloc_block("ARAM", ARAM_BUDGET, 64);
     if (pool == NULL) {
         OSPanic(__FILE__, __LINE__, "no memory for ARAM\n");
     }

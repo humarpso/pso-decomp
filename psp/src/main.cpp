@@ -1,17 +1,19 @@
 // PSP entry point. Sets up the HOME-button exit callback, then runs the game's
 // main(), which the build renames to pso_main.
 
+#include <stdio.h>
+
 #include <pspkernel.h>
 
 PSP_MODULE_INFO("PSO", PSP_MODULE_USER, 1, 0);
 PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER | THREAD_ATTR_VFPU);
-// All memory to the C library heap (ARAM and the arena come from it,
-// psp/src/dolphin/ar.c and os.c) but 1.5 MB, which the kernel needs for thread
-// stacks, I/O and the codec modules sceUtilityLoadModule loads (sceMp3).
-PSP_HEAP_SIZE_KB(-1536);
+// The C library's heap: 2 MB for libc and small allocations. The large blocks
+// (the arena, ARAM, the GE's vertices) are kernel memory blocks (dolphin/os.c).
+PSP_HEAP_SIZE_KB(2048);
 
 void pso_main();
 extern "C" void psp_dvd_set_boot_path(const char *path); // dolphin/dvd.c
+extern "C" void psp_trace_start(void);                    // trace.c
 
 static int exit_callback(int, int, void *) {
     sceKernelExitGame();
@@ -26,12 +28,18 @@ static int callback_thread(SceSize, void *) {
 }
 
 int main(int argc, char **argv) {
+    printf("main: start (%s)\n", argc > 0 ? argv[0] : "?");
     int thread = sceKernelCreateThread("exit_callback", callback_thread, 0x11, 0xFA0, 0, NULL);
     if (thread >= 0) {
         sceKernelStartThread(thread, 0, NULL);
     }
     psp_dvd_set_boot_path(argc > 0 ? argv[0] : NULL);
+#ifdef PSO_PSP_TRACE
+    psp_trace_start();
+#endif
+    printf("main: entering the game\n");
     pso_main();
+    printf("main: the game returned\n");
     sceKernelExitGame();
     return 0;
 }

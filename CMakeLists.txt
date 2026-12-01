@@ -107,6 +107,9 @@ target_compile_options(pso_code_settings INTERFACE
     -G0                 # no $gp-relative small data: far more small globals than its 64 KB reach
     -fsigned-char       # the game code was built with -char signed
     -fno-strict-aliasing
+    # PowerPC's divide gives a meaningless result on zero, where MIPS GCC adds a
+    # trap; the game (MusyX's mixer among it) divides by zero now and then.
+    -mno-check-zero-division
     # Every function and variable in its own section, so the linker drops the
     # ones nothing uses (--gc-sections below); no unwind tables (no exceptions).
     -ffunction-sections -fdata-sections
@@ -125,6 +128,32 @@ endif()
 add_library(pso_game OBJECT ${PSO_GAME_SOURCES})
 target_link_libraries(pso_game PRIVATE pso_code_settings)
 
+# Resources the game embeds in its code, converted for the PSP at build time
+# (psp/tools/embedded_resources.py); the sources include them under __PSP__.
+find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+set(PSO_EMBEDDED_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
+set(PSO_EMBEDDED_FILES
+    "${PSO_EMBEDDED_DIR}/psp_embedded/lobby_font_texture_prs_data.inc"
+    "${PSO_EMBEDDED_DIR}/psp_embedded/debug_font_texture_i4.inc")
+file(GLOB PSO_RESOURCE_TOOL_SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/psp/tools/psp_resources/*.py"
+    "${CMAKE_CURRENT_SOURCE_DIR}/psp/tools/psp_resources/formats/*.py"
+    "${CMAKE_CURRENT_SOURCE_DIR}/psp/tools/psp_resources/native/*")
+add_custom_command(
+    OUTPUT ${PSO_EMBEDDED_FILES}
+    COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/psp/tools/embedded_resources.py"
+            "${PSO_EMBEDDED_DIR}" --tools "${CMAKE_CURRENT_BINARY_DIR}/psp_resources_tools"
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/psp/tools/embedded_resources.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/pso/system/MallocLoadFilePrc.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/pso/render/DebugFont.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/psp/src/dolphin/gx_texture_layout.h"
+            ${PSO_RESOURCE_TOOL_SOURCES}
+    COMMENT "Converting the resources embedded in the game code"
+    VERBATIM)
+add_custom_target(pso_embedded_resources DEPENDS ${PSO_EMBEDDED_FILES})
+add_dependencies(pso_game pso_embedded_resources)
+target_include_directories(pso_game PRIVATE "${PSO_EMBEDDED_DIR}")
+
 # MusyX was compiled as C++ (-lang=c++), .c files included.
 file(GLOB_RECURSE PSO_MUSYX_C_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/musyx/*.c")
 set_source_files_properties(${PSO_MUSYX_C_SOURCES} PROPERTIES LANGUAGE CXX)
@@ -139,6 +168,14 @@ set_target_properties(pso_game PROPERTIES
 # redeclarations, narrowing); the GameCube build is the one that checks them.
 target_compile_options(pso_game PRIVATE -fpermissive -w)
 
+# Function tracing (psp/src/trace.c): every game function logs its first entry
+# and a watchdog prints the latest one every two seconds. For finding hangs;
+# it slows the game down.
+option(PSO_PSP_TRACE "Trace game function entries to the log" OFF)
+if(PSO_PSP_TRACE)
+    target_compile_options(pso_game PRIVATE -finstrument-functions)
+endif()
+
 # The game's main() becomes pso_main(); psp/src/main.cpp is the PSP entry point.
 target_compile_definitions(pso_game PRIVATE main=pso_main)
 
@@ -148,6 +185,9 @@ target_compile_definitions(pso_game PRIVATE main=pso_main)
 
 add_executable(pso ${PSO_PSP_SOURCES} ${PSO_PSP_SDK_SOURCES} $<TARGET_OBJECTS:pso_game>)
 target_link_libraries(pso PRIVATE pso_code_settings)
+if(PSO_PSP_TRACE)
+    target_compile_definitions(pso PRIVATE PSO_PSP_TRACE)
+endif()
 # Drops the code and data nothing references. The PSP linker script keeps the
 # module information and the import stubs; the export table (module_start and
 # module_info, from prxexports.o) has to be kept by naming it.
@@ -162,14 +202,6 @@ target_link_libraries(pso PRIVATE
     pspdebug pspdisplay pspge pspctrl pspmp3 pspaudio pspgu pspgum psppower pspumd psprtc
     pspnet pspnet_inet pspnet_apctl pspnet_resolver psputility
     m)
-
-# Strip the debug information the prebuilt libraries bring before psp-prxgen
-# runs (create_pbp_file's steps come after this one). The relocations and the
-# symbol table psp-prxgen reads stay; the PRX it writes has neither.
-add_custom_command(TARGET pso POST_BUILD
-    COMMAND "${PSPDEV}/bin/psp-strip" --strip-debug "$<TARGET_FILE:pso>"
-    COMMENT "Stripping debug information from pso"
-    VERBATIM)
 
 create_pbp_file(
     TARGET pso

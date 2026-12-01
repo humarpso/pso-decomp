@@ -98,6 +98,7 @@ BOOL OSCreateThread(OSThread *thread, void *(*func)(void *), void *param, void *
         OSReport("OSCreateThread: sceKernelCreateThread failed (0x%08x)\n", (unsigned)t->uid);
         return FALSE;
     }
+    OSReport("OSCreateThread: %p priority %d\n", (void *)thread, (int)priority);
     memset(thread, 0, sizeof(*thread));
     thread->state = OS_THREAD_STATE_READY;
     thread->attr = attr;
