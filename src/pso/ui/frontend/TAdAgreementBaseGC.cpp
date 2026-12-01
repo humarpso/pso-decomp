@@ -106,6 +106,9 @@ void TAdAgreementBaseGC::update_state() {
 
 TAdAgreementBaseGC::~TAdAgreementBaseGC() {
     if (callback_window != NULL) { callback_window->queue_destruction(); callback_window = NULL; }
+#ifdef __PSP__
+    if (psp_dpad_only_select_cursor == cursor) { psp_dpad_only_select_cursor = NULL; }
+#endif
     if (cursor != NULL) { cursor->queue_destruction(); cursor = NULL; }
 }
 
@@ -125,6 +128,9 @@ TAdAgreementBaseGC::TAdAgreementBaseGC(TObject *parent) : TObject(parent) {
     cursor->append_entry(&agreement_item_rect_table[1]);
     cursor->set_wait_directions_released();
     cursor->set_selection_index(1);
+#ifdef __PSP__
+    psp_dpad_only_select_cursor = cursor;  // the stick scrolls the text
+#endif
 }
 
 void TAdAgreementBaseGC::on_closing() {  }

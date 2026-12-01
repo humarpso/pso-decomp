@@ -119,6 +119,9 @@ NJS_TEXNAME select_cursor_texture_entry = {"f256_ad", 0, NULL};
 NJS_TEXLIST select_cursor_texture_list = {&select_cursor_texture_entry, 1};
 const char *TAdSelectCurGC::name = "TAdSelectCurGC";
 NJS_TEXLIST *menu_selection_cursor_texture_list;
+#ifdef __PSP__
+TAdSelectCurGC *psp_dpad_only_select_cursor;
+#endif
 
 // Read once: the language cannot change while the texture loads.
 extern const s32 current_language;
@@ -130,6 +133,13 @@ void TAdSelectCurGC::run_task() {
     if (navigation_locked == 0 && confirmation == 0 && (s32)entry_count != 0) {
         if (wait_directions_released != 0) {
             u8 t = 0;
+#ifdef __PSP__
+            if (this == psp_dpad_only_select_cursor) {
+                if ((controller_input_state.controllers[0].held_with_sticks & 0x30) == 0) {
+                    t = 1;
+                }
+            } else
+#endif
             if (test_previous_buttons_remapped(&controller_input_state.controllers[0], 0x10) == 0 &&
                 test_previous_buttons_remapped(&controller_input_state.controllers[0], 0x20) == 0) {
                 t = 1;
@@ -138,6 +148,22 @@ void TAdSelectCurGC::run_task() {
         } else {
             ok = 1;
         }
+#ifdef __PSP__
+        if (ok != 0 && this == psp_dpad_only_select_cursor) {
+            // The D-pad bits alone: no stick directions folded in.
+            if (input_press_or_repeat(&controller_input_state.controllers[0], 0x10, 6, 1) ||
+                test_buttons_press_or_repeat(&controller_input_state.keyboard, 0x10, 6, 1)) {
+                play_sound_effect(0x54100, 0, 0, 0);
+                selected_index--;
+            }
+            if (input_press_or_repeat(&controller_input_state.controllers[0], 0x20, 6, 1) ||
+                test_buttons_press_or_repeat(&controller_input_state.keyboard, 0x20, 6, 1)) {
+                play_sound_effect(0x54100, 0, 0, 0);
+                selected_index++;
+            }
+            ok = 0;
+        }
+#endif
         if (ok != 0) {
             if (test_buttons_press_or_repeat_color(&controller_input_state.controllers[0], 0x10, 6, 1) ||
                 test_buttons_press_or_repeat(&controller_input_state.keyboard, 0x10, 6, 1)) {
