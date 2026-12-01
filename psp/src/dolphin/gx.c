@@ -16,6 +16,7 @@
 #include <string.h>
 
 #include <pspdisplay.h>
+#include <pspge.h>
 #include <pspgu.h>
 #include <pspkernel.h>
 
@@ -32,6 +33,9 @@ static const ScePspFMatrix4 identity_matrix = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0
 static u32 *lists[2];
 static u32 list_size;
 static int list_index;
+static void *draw_buffer; /* the buffer drawn to (VRAM offset), the other one shows */
+
+void psp_card_frame(void); /* card.c: saves the card once the game stops writing */
 static u32 clear_color;
 static u32 clear_depth;
 
@@ -154,15 +158,60 @@ void GXCopyDisp(void *dest, GXBool clear) {
     frames++;
     sceGuFinish();
     sceGuSync(0, 0);
-    sceGuSwapBuffers();
+    draw_buffer = sceGuSwapBuffers();
     list_index ^= 1;
     vertex_used = 0;
     begin_list();
+    psp_card_frame();
     if (clear) {
         sceGuClearColor(clear_color);
         sceGuClearDepth(clear_depth);
         sceGuClear(GU_COLOR_BUFFER_BIT | GU_DEPTH_BUFFER_BIT);
     }
+}
+
+/* ---------------------------------------------------------------------------
+ * System dialogs (the savedata utility)
+ * ------------------------------------------------------------------------- */
+
+/* Where the game's last finished frame is kept while a dialog shows over it:
+ * VRAM after the depth buffer, which nothing else uses. */
+#define DIALOG_BACKDROP_OFFSET (3 * FRAME_BYTES)
+
+static void *vram(u32 offset) {
+    return (u8 *)sceGeEdramGetAddr() + offset;
+}
+
+/* Runs a system dialog to its end, the way the PSPSDK samples do: every frame
+ * the screen is redrawn (here: the game's last frame), the dialog steps and
+ * draws over it, and the buffers swap at the vertical blank. step returns
+ * nonzero while the dialog runs. The game's frame in progress is drawn first;
+ * its list starts again afterwards. */
+void psp_gx_run_dialog(int (*step)(void *), void *context) {
+    u32 shown = (uaddr)draw_buffer == 0 ? FRAME_BYTES : 0;
+    sceGuFinish();
+    sceGuSync(0, 0);
+    sceGuStart(GU_DIRECT, lists[list_index]);
+    sceGuCopyImage(GU_PSM_5650, 0, 0, PSP_SCREEN_WIDTH, PSP_SCREEN_HEIGHT, FRAME_STRIDE, vram(shown), 0, 0,
+                   FRAME_STRIDE, vram(DIALOG_BACKDROP_OFFSET));
+    sceGuTexSync();
+    sceGuFinish();
+    sceGuSync(0, 0);
+    for (;;) {
+        sceGuStart(GU_DIRECT, lists[list_index]);
+        sceGuCopyImage(GU_PSM_5650, 0, 0, PSP_SCREEN_WIDTH, PSP_SCREEN_HEIGHT, FRAME_STRIDE,
+                       vram(DIALOG_BACKDROP_OFFSET), 0, 0, FRAME_STRIDE, vram((uaddr)draw_buffer));
+        sceGuTexSync();
+        sceGuFinish();
+        sceGuSync(0, 0);
+        if (!step(context)) {
+            break;
+        }
+        sceDisplayWaitVblankStart();
+        draw_buffer = sceGuSwapBuffers();
+    }
+    vertex_used = 0;
+    begin_list();
 }
 
 /* Lists are drawn at GXCopyDisp, where the CPU waits for them. */

@@ -191,6 +191,8 @@ target_compile_definitions(pso_game PRIVATE main=pso_main)
 
 add_executable(pso ${PSO_PSP_SOURCES} ${PSO_PSP_SDK_SOURCES} $<TARGET_OBJECTS:pso_game>)
 target_link_libraries(pso PRIVATE pso_code_settings)
+# The save data names the card saves after the disc (card_savedata.c).
+target_compile_definitions(pso PRIVATE PSO_DISC_ID="${PSO_DISC_ID}")
 if(PSO_PSP_TRACE)
     target_compile_definitions(pso PRIVATE PSO_PSP_TRACE)
 endif()
