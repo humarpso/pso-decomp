@@ -268,6 +268,12 @@ void init_game_systems(void) {
     cfg.render_mode = &GXNtsc480IntDf;
     cfg.present_interval = 2;
     size = calc_framebuffer_size_bytes(NULL);
+#ifdef __PSP__
+    // The PSP draws into VRAM (psp/src/dolphin/gx.c): these buffers only pass
+    // to GXCopyDisp and VISetNextFrameBuffer, which ignore them. A token size
+    // keeps them distinct and gives the 1.2 MB to the heap.
+    size = 32;
+#endif
     cfg.display_framebuffer = (u8 *)((lo + 0x1F) & ~0x1F);
     cfg.fifo_size = 0x40000;
     cfg.draw_framebuffer = cfg.display_framebuffer + size;

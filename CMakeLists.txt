@@ -38,7 +38,7 @@ set(PSO_PACK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/pack/psp" CACHE PATH "Where the pa
 # The target is a PSP-1000: 24 MB of user memory. Later models (and PPSSPP)
 # give a game that asks for it more; OFF makes PARAM.SFO ask for none, so
 # PPSSPP runs the game within a PSP-1000's limit.
-option(PSO_PSP_EXTENDED_MEMORY "Let the game use the extra memory of PSP-2000 and later (PARAM.SFO MEMSIZE=1)" ON)
+option(PSO_PSP_EXTENDED_MEMORY "Let the game use the extra memory of PSP-2000 and later (PARAM.SFO MEMSIZE=1); the target is the PSP-1000's 24 MB" OFF)
 if(PSO_PSP_EXTENDED_MEMORY)
     set(PSO_PSP_MEMSIZE 1)
 else()
