@@ -579,7 +579,12 @@ void init_adx_audio_system(void) {
     adxt_set_error_callback(adxt_error_callback_stub, 0);
     ARAlloc(0xC00000);
     sndSetHooks(&hooks);
+#ifdef __PSP__
+    // sceSas mixes 32 voices (psp/src/audio/musyx_sas.c).
+    sndInit(32, 32, 32, 4, 1, 0xC00000);
+#else
     sndInit(48, 48, 48, 4, 1, 0xC00000);
+#endif
     adxt_set_error_callback(adxt_error_callback_stub, 0);
     for (i = 0; i < 2; i++) {
         adxt_players[i] = adx_create_stream_player(2, bgm_stream_buffers[i], 0x2D1E4);

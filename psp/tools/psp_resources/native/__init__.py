@@ -13,7 +13,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
 TOOLS = ["adxdec"]
-LIBRARIES = {"texconv": [ROOT / "psp" / "src" / "dolphin" / "gx_texture_layout.h"]}
+LIBRARIES = {"texconv": [ROOT / "psp" / "src" / "dolphin" / "gx_texture_layout.h"], "musyxconv": []}
 
 
 def _stale(out: Path, sources: list[Path]) -> bool:

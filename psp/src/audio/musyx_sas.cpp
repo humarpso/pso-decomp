@@ -1,0 +1,571 @@
+/* MusyX's hardware layer on the PSP's sceSas mixer.
+ *
+ * On the GameCube, MusyX's synth (synth*.c, hardware.c) keeps a DSPvoice per
+ * voice and, every 5 ms frame, salCtrlDsp turns the voices' changes into
+ * parameter blocks for the DSP, which decodes and mixes the samples from
+ * ARAM (hw_dspctrl.c, hw_dolphin.c, hw_aramdma.c, dsp_import.c). This file
+ * replaces those four with the same entry points on sceSas, which plays VAG
+ * samples (the resource converter re-encodes the banks: psp_resources/
+ * formats/musyx.py) with per-voice pitch, volume and send:
+ *
+ * - every frame, salCtrlDsp starts new voices, applies breaks, releases and
+ *   pitch changes, and runs each voice's ADSR envelope (synth_adsr.c) the
+ *   five 1 ms steps of a frame, as the DSP path does; the envelope scales the
+ *   voice's volume, so sceSas's own envelope is held at full; voices that end
+ *   (their envelope, or a one-shot sample) send the synth the same messages;
+ * - an audio thread mixes with sceSasCore in 256-sample grains at 44.1 kHz
+ *   and calls the synth's frame handler (snd_handle_irq) at MusyX's 200 Hz;
+ * - samples live in main memory (sceSas reads them there), in a pool
+ *   reserved before the arena; a sample's "ARAM address" is its pointer;
+ * - interrupt masking is a recursive lock shared by the game's threads and
+ *   the audio thread; sceSas is only called from the audio thread (other
+ *   threads mark a voice to stop).
+ *
+ * The aux buses (reverb, chorus) are not processed. */
+
+#include <string.h>
+
+#include <pspaudio.h>
+#include <pspkernel.h>
+#include <pspsascore.h>
+#include <psputility.h>
+
+#include <dolphin/os.h>
+
+#include "musyx/runtime/musyx_internal.h"
+
+extern "C" {
+
+void *psp_alloc_block(const char *name, u32 size, u32 align); /* os.c */
+
+#define SAS_VOICES 32
+#define GRAIN 256
+#define OUTPUT_RATE 44100
+#define MUSYX_RATE 32000
+#define FRAME_SAMPLES 160 /* one MusyX frame at 32 kHz: 5 ms */
+#define SAMPLE_POOL_SIZE (3u << 20)
+#define SAMPLE_ALIGN 64
+#define STREAM_BUFFERS 8
+
+DSPstudioinfo dspStudio[8];
+DSPvoice *dspVoice;
+u32 dspHRTFOn;
+SND_MESSAGE_CALLBACK salMessageCallback;
+
+static SceSasCore sas_core __attribute__((aligned(64)));
+static short output[2][GRAIN * 2] __attribute__((aligned(64)));
+static void (*frame_callback)(void);
+static int sas_ready;
+static u8 voice_playing[SAS_VOICES]; /* keyed on in sceSas */
+static u8 voice_fresh[SAS_VOICES];   /* started this frame: its end flag is stale */
+static volatile u8 voice_stop[SAS_VOICES];
+
+/* ---------------------------------------------------------------------------
+ * Interrupt masking: a recursive lock
+ * ------------------------------------------------------------------------- */
+
+static SceUID lock_sema = -1;
+static volatile SceUID lock_owner = -1;
+static volatile int lock_depth;
+
+static void lock(void) {
+    SceUID self = sceKernelGetThreadId();
+    if (lock_sema < 0) {
+        lock_sema = sceKernelCreateSema("MusyX lock", 0, 1, 1, NULL);
+    }
+    if (lock_owner == self) {
+        lock_depth++;
+        return;
+    }
+    sceKernelWaitSema(lock_sema, 1, NULL);
+    lock_owner = self;
+    lock_depth = 1;
+}
+
+static void unlock(void) {
+    if (lock_owner != sceKernelGetThreadId() || lock_depth <= 0) {
+        return;
+    }
+    if (--lock_depth == 0) {
+        lock_owner = -1;
+        sceKernelSignalSema(lock_sema, 1);
+    }
+}
+
+void hwInitIrq(void) {
+    lock();
+}
+
+void hwEnableIrq(void) {
+    unlock();
+}
+
+void hwDisableIrq(void) {
+    lock();
+}
+
+void hwIRQEnterCritical(void) {
+    lock();
+}
+
+void hwIRQLeaveCritical(void) {
+    unlock();
+}
+
+/* ---------------------------------------------------------------------------
+ * Sample memory (the GameCube's ARAM)
+ * ------------------------------------------------------------------------- */
+
+static u8 *pool;
+static u32 pool_used, pool_peak;
+static struct {
+    u8 *data;
+    u32 length;
+} streams[STREAM_BUFFERS];
+
+/* Called by OSInit before the arena takes the free memory. */
+void psp_musyx_reserve_memory(void) {
+    if (pool == NULL) {
+        pool = (u8 *)psp_alloc_block("MusyX samples", SAMPLE_POOL_SIZE, SAMPLE_ALIGN);
+    }
+}
+
+void aramInit(u32 length) {
+    (void)length;
+    psp_musyx_reserve_memory();
+    pool_used = 0;
+}
+
+void aramUploadData(u8 *src, u32 dst, u32 len, s32 dir, ARAMTransferCallback callback, u32 user) {
+    if (dir == 0 || dir == 1) {
+        memcpy((void *)dst, src, len);
+    }
+    if (callback != NULL) {
+        callback(user);
+    }
+}
+
+void aramSyncTransferQueue(void) {
+}
+
+s32 aramStoreData(u8 *src, u32 size) {
+    u32 len = (size + SAMPLE_ALIGN - 1) & ~(SAMPLE_ALIGN - 1);
+    u8 *dst;
+    if (pool == NULL || pool_used + len > SAMPLE_POOL_SIZE) {
+        OSReport("MusyX: no sample memory for %u bytes (%u of %u KB used)\n", (unsigned)size,
+                 (unsigned)(pool_used >> 10), (unsigned)(SAMPLE_POOL_SIZE >> 10));
+        return 0;
+    }
+    dst = pool + pool_used;
+    memcpy(dst, src, size);
+    sceKernelDcacheWritebackRange(dst, len);
+    pool_used += len;
+    if (pool_used > pool_peak && (pool_used >> 18) != (pool_peak >> 18)) {
+        OSReport("MusyX: %u KB of samples\n", (unsigned)(pool_used >> 10));
+    }
+    if (pool_used > pool_peak) {
+        pool_peak = pool_used;
+    }
+    return (s32)(uaddr)dst;
+}
+
+void aramRemoveData(s32 addr, s32 size) {
+    u32 len = ((u32)size + SAMPLE_ALIGN - 1) & ~(SAMPLE_ALIGN - 1);
+    (void)addr;
+    pool_used = len <= pool_used ? pool_used - len : 0;
+}
+
+u8 aramAllocateStreamBuffer(u32 len) {
+    u8 i;
+    for (i = 0; i < STREAM_BUFFERS; i++) {
+        if (streams[i].data == NULL) {
+            streams[i].data = (u8 *)salMalloc((s32)len);
+            if (streams[i].data == NULL) {
+                return 0xFF;
+            }
+            streams[i].length = len;
+            return i;
+        }
+    }
+    return 0xFF;
+}
+
+u32 aramGetStreamBufferAddress(u8 i, u32 *out) {
+    if (out != NULL) {
+        *out = streams[i].length;
+    }
+    return (u32)(uaddr)streams[i].data;
+}
+
+void aramFreeStreamBuffer(u8 id) {
+    if (id < STREAM_BUFFERS && streams[id].data != NULL) {
+        salFree(streams[id].data);
+        streams[id].data = NULL;
+    }
+}
+
+/* ---------------------------------------------------------------------------
+ * Studios and voices
+ * ------------------------------------------------------------------------- */
+
+static u32 send_message(DSPvoice *v, u32 mesg) {
+    return salMessageCallback == NULL ? 0 : (u32)salMessageCallback(mesg, v->mesgCallBackUserValue);
+}
+
+static int voice_index(const DSPvoice *v) {
+    return (int)(v - dspVoice);
+}
+
+u32 salInitDspCtrl(u8 numVoices, u8 numStudios, u32 defaultStudioDPL2) {
+    u32 i;
+    salNumVoices = numVoices;
+    salMaxStudioNum = numStudios;
+    dspVoice = (DSPvoice *)salMalloc(salNumVoices * sizeof(DSPvoice));
+    if (dspVoice == NULL) {
+        return 0;
+    }
+    memset(dspVoice, 0, salNumVoices * sizeof(DSPvoice));
+    for (i = 0; i < salNumVoices; i++) {
+        dspVoice[i].lastUpdate.pitch = 0xFF;
+        dspVoice[i].lastUpdate.vol = 0xFF;
+        dspVoice[i].lastUpdate.volA = 0xFF;
+        dspVoice[i].lastUpdate.volB = 0xFF;
+        dspVoice[i].virtualSampleID = 0xFFFFFFFF;
+    }
+    for (i = 0; i < salMaxStudioNum; i++) {
+        dspStudio[i].state = 0;
+    }
+    salActivateStudio(0, 1, defaultStudioDPL2 ? SND_STUDIO_TYPE_DPL2 : SND_STUDIO_TYPE_STD);
+    return 1;
+}
+
+void salActivateStudio(u8 studio, u32 isMaster, SND_STUDIO_TYPE type) {
+    dspStudio[studio].voiceRoot = NULL;
+    dspStudio[studio].alienVoiceRoot = NULL;
+    dspStudio[studio].state = 1;
+    dspStudio[studio].isMaster = isMaster;
+    dspStudio[studio].numInputs = 0;
+    dspStudio[studio].type = type;
+    dspStudio[studio].auxAHandler = dspStudio[studio].auxBHandler = NULL;
+}
+
+void salDeactivateStudio(u8 i) {
+    dspStudio[i].state = 0;
+}
+
+void salActivateVoice(DSPvoice *dsp_vptr, u8 studio) {
+    if (dsp_vptr->state != 0) {
+        salDeactivateVoice(dsp_vptr);
+        dsp_vptr->changed[0] |= 0x20;
+    }
+    dsp_vptr->postBreak = 0;
+    if ((dsp_vptr->next = dspStudio[studio].voiceRoot) != NULL) {
+        dsp_vptr->next->prev = dsp_vptr;
+    }
+    dsp_vptr->prev = NULL;
+    dspStudio[studio].voiceRoot = dsp_vptr;
+    dsp_vptr->startupBreak = 0;
+    dsp_vptr->state = 1;
+    dsp_vptr->studio = studio;
+}
+
+void salDeactivateVoice(DSPvoice *dsp_vptr) {
+    int i = voice_index(dsp_vptr);
+    if (dsp_vptr->state != 0) {
+        if (dsp_vptr->prev != NULL) {
+            dsp_vptr->prev->next = dsp_vptr->next;
+        } else {
+            dspStudio[dsp_vptr->studio].voiceRoot = dsp_vptr->next;
+        }
+        if (dsp_vptr->next != NULL) {
+            dsp_vptr->next->prev = dsp_vptr->prev;
+        }
+        dsp_vptr->state = 0;
+    }
+    if (i >= 0 && i < SAS_VOICES) {
+        voice_stop[i] = 1;
+    }
+}
+
+s32 salAddStudioInput(DSPstudioinfo *stp, SND_STUDIO_INPUT *desc) {
+    if (stp->numInputs < 7) {
+        stp->in[stp->numInputs].studio = desc->srcStudio;
+        stp->in[stp->numInputs].vol = ((u16)desc->vol << 8) | ((u16)desc->vol << 1);
+        stp->in[stp->numInputs].volA = ((u16)desc->volA << 8) | ((u16)desc->volA << 1);
+        stp->in[stp->numInputs].volB = ((u16)desc->volB << 8) | ((u16)desc->volB << 1);
+        stp->in[stp->numInputs].desc = desc;
+        ++stp->numInputs;
+        return 1;
+    }
+    return 0;
+}
+
+s32 salRemoveStudioInput(DSPstudioinfo *stp, SND_STUDIO_INPUT *desc) {
+    s32 i;
+    for (i = 0; i < stp->numInputs; i++) {
+        if (stp->in[i].desc == desc) {
+            for (; i <= stp->numInputs - 2; i++) {
+                stp->in[i] = stp->in[i + 1];
+            }
+            stp->numInputs--;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+void salHandleAuxProcessing(void) {
+}
+
+/* ---------------------------------------------------------------------------
+ * The frame: MusyX's voices onto sceSas
+ * ------------------------------------------------------------------------- */
+
+/* MusyX's pitch is input samples per 32 kHz output sample (16.16); sceSas's
+ * is 0x1000 for one input sample per 44.1 kHz output sample. */
+static int sas_pitch(u32 pitch) {
+    u32 p = (u32)(((unsigned long long)pitch * MUSYX_RATE) / ((unsigned long long)OUTPUT_RATE * 16));
+    return p < PSP_SAS_PITCH_MIN ? PSP_SAS_PITCH_MIN : p > PSP_SAS_PITCH_MAX ? PSP_SAS_PITCH_MAX : (int)p;
+}
+
+/* A DSP volume (0x7FFF = 1) times the envelope (0x7FFF = 1), for sceSas (0x1000 = 1). */
+static int sas_volume(u32 vol, u32 env) {
+    u32 v = (vol * env) >> 18;
+    return v > PSP_SAS_VOLUME_MAX ? PSP_SAS_VOLUME_MAX : (int)v;
+}
+
+static void stop_sas_voice(int i) {
+    if (voice_playing[i]) {
+        __sceSasSetVolume(&sas_core, i, 0, 0, 0, 0);
+        __sceSasSetKeyOff(&sas_core, i);
+        voice_playing[i] = 0;
+    }
+}
+
+static void end_voice(DSPvoice *v, u32 mesg) {
+    send_message(v, mesg);
+    salDeactivateVoice(v);
+}
+
+static int start_voice(DSPvoice *v, int i) {
+    const SAMPLE_INFO *s = &v->smp_info;
+    u8 *data = (u8 *)(uaddr)s->addr;
+    u32 frames = s->length / 28, skip = s->offset / 28;
+    if (data == NULL || frames == 0 || skip >= frames) {
+        return 0;
+    }
+    __sceSasSetKeyOff(&sas_core, i);
+    if (__sceSasSetVoice(&sas_core, i, data + skip * 16, (int)((frames - skip) * 16), s->loopLength != 0) < 0) {
+        return 0;
+    }
+    /* The envelope is MusyX's, in the volume: sceSas's stays at full. */
+    __sceSasSetADSRmode(&sas_core, i, PSP_SAS_ADSR_EVERYTHING, PSP_SAS_ADSR_CURVE_MODE_DIRECT,
+                        PSP_SAS_ADSR_CURVE_MODE_LINEAR_DECREASE, PSP_SAS_ADSR_CURVE_MODE_LINEAR_DECREASE,
+                        PSP_SAS_ADSR_CURVE_MODE_DIRECT);
+    __sceSasSetADSR(&sas_core, i, PSP_SAS_ADSR_EVERYTHING, PSP_SAS_ENVELOPE_HEIGHT_MAX, 0, 0, 0);
+    __sceSasSetSL(&sas_core, i, PSP_SAS_ENVELOPE_HEIGHT_MAX);
+    __sceSasSetVolume(&sas_core, i, 0, 0, 0, 0);
+    __sceSasSetKeyOn(&sas_core, i);
+    voice_playing[i] = 1;
+    voice_fresh[i] = 1;
+    v->playInfo.posHi = s->offset;
+    v->playInfo.posLo = 0;
+    return 1;
+}
+
+static void update_voice(DSPvoice *v, int i, u32 env) {
+    u32 pitch = v->playInfo.pitch;
+    u64 advance;
+    __sceSasSetPitch(&sas_core, i, sas_pitch(pitch));
+    __sceSasSetVolume(&sas_core, i, sas_volume(v->volL, env), sas_volume(v->volR, env),
+                      sas_volume(v->volLa, env), sas_volume(v->volRa, env));
+    /* The play position (hwGetPos), as the DSP path keeps it. */
+    advance = (u64)v->playInfo.posLo + (u64)pitch * FRAME_SAMPLES;
+    v->playInfo.posHi += (u32)(advance >> 16);
+    v->playInfo.posLo = (u32)(advance & 0xFFFF);
+    if (v->smp_info.loopLength != 0) {
+        while (v->playInfo.posHi >= v->smp_info.loop + v->smp_info.loopLength) {
+            v->playInfo.posHi -= v->smp_info.loopLength;
+        }
+    }
+}
+
+void salCtrlDsp(s16 *dest) {
+    u32 ended;
+    u8 st;
+    int i;
+    (void)dest;
+    if (!sas_ready) {
+        return;
+    }
+    for (i = 0; i < SAS_VOICES; i++) {
+        if (voice_stop[i]) {
+            voice_stop[i] = 0;
+            if (i >= salNumVoices || dspVoice[i].state == 0) {
+                stop_sas_voice(i);
+            }
+        }
+    }
+    ended = __sceSasGetEndFlag(&sas_core);
+    for (st = 0; st < salMaxStudioNum; st++) {
+        DSPvoice *v, *next;
+        if (dspStudio[st].state != 1) {
+            continue;
+        }
+        for (v = dspStudio[st].voiceRoot; v != NULL; v = next) {
+            u32 done = 0, s;
+            u16 env = 0, delta;
+            next = v->next;
+            i = voice_index(v);
+            if (v->postBreak || (v->changed[0] & 0x20)) {
+                if (v->state != 1 || v->startupBreak) {
+                    salDeactivateVoice(v);
+                    v->startupBreak = 0;
+                    if (i < SAS_VOICES) {
+                        stop_sas_voice(i);
+                    }
+                    continue;
+                }
+            }
+            if (i >= SAS_VOICES) {
+                end_voice(v, 1); /* no sceSas voice for it */
+                continue;
+            }
+            if (v->state == 1) {
+                v->virtualSampleID = 0xFFFFFFFF;
+                if (adsrSetup(&v->adsr) != 0 || !start_voice(v, i)) {
+                    end_voice(v, 0);
+                    stop_sas_voice(i);
+                    continue;
+                }
+                v->state = 2;
+            } else {
+                if (!voice_fresh[i] && (ended & PSP_SAS_GET_VOICE_BIT(i)) && v->smp_info.loopLength == 0) {
+                    end_voice(v, 0);
+                    stop_sas_voice(i);
+                    continue;
+                }
+                if ((v->changed[0] & 0x10) && adsrSetup(&v->adsr) != 0) {
+                    end_voice(v, 0);
+                    stop_sas_voice(i);
+                    continue;
+                }
+            }
+            voice_fresh[i] = 0;
+            for (s = 0; s < 5 && !done; s++) {
+                if (v->changed[s] & 0x20) {
+                    adsrStartRelease(&v->adsr, 10);
+                    v->postBreak = 1;
+                } else if (!v->postBreak) {
+                    if (v->changed[s] & 0x40) {
+                        adsrRelease(&v->adsr);
+                    }
+                    if (v->changed[s] & 8) {
+                        v->playInfo.pitch = v->pitch[s];
+                    }
+                }
+                done = adsrHandle(&v->adsr, &env, &delta);
+            }
+            if (done) {
+                end_voice(v, 0);
+                stop_sas_voice(i);
+                continue;
+            }
+            update_voice(v, i, env);
+        }
+    }
+}
+
+/* ---------------------------------------------------------------------------
+ * Output
+ * ------------------------------------------------------------------------- */
+
+static int audio_thread(SceSize args, void *argp) {
+    int channel = sceAudioChReserve(PSP_AUDIO_NEXT_CHANNEL, GRAIN, PSP_AUDIO_FORMAT_STEREO);
+    u32 clock = 0, buffer = 0;
+    (void)args;
+    (void)argp;
+    if (channel < 0) {
+        OSReport("MusyX: no audio channel (0x%08x)\n", (unsigned)channel);
+        return 0;
+    }
+    for (;;) {
+        /* MusyX frames due in this grain: 160 samples at 32 kHz each. */
+        clock += GRAIN * MUSYX_RATE;
+        while (clock >= FRAME_SAMPLES * OUTPUT_RATE) {
+            clock -= FRAME_SAMPLES * OUTPUT_RATE;
+            if (frame_callback != NULL) {
+                frame_callback();
+            }
+        }
+        __sceSasCore(&sas_core, output[buffer]);
+        sceAudioOutputBlocking(channel, PSP_AUDIO_VOLUME_MAX, output[buffer]);
+        buffer ^= 1;
+    }
+    return 0;
+}
+
+u32 salInitAi(void (*callback)(void), u32 unk, u32 *outFreq) {
+    (void)unk;
+    frame_callback = callback;
+    synthInfo.numSamples = 0x20;
+    *outFreq = MUSYX_RATE;
+    return 1;
+}
+
+u32 salInitDsp(u32 flags) {
+    int r;
+    (void)flags;
+    sceUtilityLoadModule(PSP_MODULE_AV_AVCODEC);
+    sceUtilityLoadModule(PSP_MODULE_AV_SASCORE);
+    r = __sceSasInit(&sas_core, GRAIN, SAS_VOICES, PSP_SAS_OUTPUTMODE_STEREO, OUTPUT_RATE);
+    if (r < 0) {
+        OSReport("MusyX: __sceSasInit failed (0x%08x)\n", (unsigned)r);
+        return 0;
+    }
+    sas_ready = 1;
+    return 1;
+}
+
+void salStartAi(void) {
+    SceUID thread = sceKernelCreateThread("MusyX output", audio_thread, 0x12, 0x8000,
+                                          PSP_THREAD_ATTR_USER | PSP_THREAD_ATTR_VFPU, NULL);
+    if (thread >= 0) {
+        sceKernelStartThread(thread, 0, NULL);
+    }
+}
+
+void *salAiGetDest(void) {
+    return output[0];
+}
+
+/* ---------------------------------------------------------------------------
+ * sound.bin's file sizes, for SoundControlState: the converted banks' sizes
+ * are in the archive's table, not the GameCube's.
+ * ------------------------------------------------------------------------- */
+
+void psp_dvd_path(const char *name, char *out, size_t size); /* dvd.c */
+
+void psp_afs_file_sizes(const char *name, u32 *sizes, u32 count) {
+    char path[256];
+    u32 header[2], i;
+    SceUID fd;
+    psp_dvd_path(name, path, sizeof(path));
+    fd = sceIoOpen(path, PSP_O_RDONLY, 0);
+    if (fd < 0) {
+        OSReport("psp_afs_file_sizes: cannot open %s\n", path);
+        return;
+    }
+    if (sceIoRead(fd, header, sizeof(header)) == sizeof(header)) {
+        for (i = 0; i < count && i < header[1]; i++) {
+            u32 entry[2];
+            if (sceIoRead(fd, entry, sizeof(entry)) != sizeof(entry)) {
+                break;
+            }
+            sizes[i] = entry[1];
+        }
+    }
+    sceIoClose(fd);
+}
+
+} /* extern "C" */

@@ -171,6 +171,9 @@ s16 sound_bank_load_list_b5_enemy[] = { 10, -1 };
 s16 sound_bank_load_list_b7_enemy[] = { 12, -1 };
 s16 sound_bank_load_list_b6_enemy[] = { 11, -1 };
 
+#ifdef __PSP__
+extern "C" void psp_afs_file_sizes(const char *name, u32 *sizes, u32 count);
+#endif
 u32 sound_bank_file_sizes[153] = {
     0x200, 0x684, 0x994, 0x7B040,
     0x3A4, 0xFB8, 0x1294, 0x12A180,
@@ -785,6 +788,7 @@ void SoundControlState::update_sound_bank_load() {
     }
     clear_player_slot_tables(-1);
     id = route[route_pos];
+#ifndef __PSP__  // the checksums are the GameCube files'; the PSP's are converted
     for (i = 0; i < 4; i++) {
         file = ents[id].file_index[i];
         crc = calculate_crc16_ccitt((const u8 *)ents[id].file_data[i], sound_bank_file_sizes[file]);
@@ -792,6 +796,7 @@ void SoundControlState::update_sound_bank_load() {
             return;
         }
     }
+#endif
     sndPushGroup(ents[id].file_data[0], sound_bank_group_ids[id], ents[id].file_data[3],
                  musyx_sdir_buffers[ents[id].file_index[2] / 4], ents[id].file_data[1]);
     stack[depth + 1] = id;
@@ -943,6 +948,10 @@ s32 SoundControlState::init_sound_aux_effects() {
     if (result != 0) {
         return 1;
     }
+#ifdef __PSP__
+    // The converted banks' sizes are in the archive's table (musyx_sas.c).
+    psp_afs_file_sizes("SOUND.BIN", sound_bank_file_sizes, ARRAY_COUNT(sound_bank_file_crc16));
+#endif
     reverb_level = 0.0f;
     reverb.disabled = 0;
     reverb.parameterTime = 2.0f;

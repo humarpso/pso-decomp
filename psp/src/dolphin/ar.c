@@ -24,7 +24,7 @@
 void *psp_alloc_block(const char *name, u32 size, u32 align); /* os.c */
 
 #define ARAM_SIZE (16u << 20)          /* the address space the game sees */
-#define ARAM_BUDGET (4u << 20)         /* the memory that backs it */
+#define ARAM_BUDGET (2u << 20)         /* the memory that backs it (MusyX samples are not here: audio/musyx_sas.c) */
 #define ARAM_RESERVED 0x4000           /* the SDK keeps the first 16 KB */
 #define PAGE_SHIFT 14                  /* 16 KB pages */
 #define PAGE_SIZE (1u << PAGE_SHIFT)

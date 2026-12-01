@@ -1,6 +1,17 @@
 #include <string.h>
 #include "musyx/musyx.h"
 #include "musyx/runtime/musyx_internal.h"
+
+/* The ADSR tables in a pool are little-endian (the MusyX tools wrote them so),
+ * read here as 16-bit values: swapped on the GameCube, as they are on the PSP.
+ * MUSYX_STEP_BYTE1 is the byte holding bits 8-15 of a macro step word. */
+#ifdef PSO_LITTLE_ENDIAN_HOST
+#define MUSYX_ADSR16(x) (x)
+#define MUSYX_STEP_BYTE1 1
+#else
+#define MUSYX_ADSR16(x) ((x) >> 8 | (x) << 8)
+#define MUSYX_STEP_BYTE1 2
+#endif
 #pragma bool off
 
 extern "C" {
@@ -324,13 +335,13 @@ void mcmdSetADSR(SynthVoice *svoice, SynthMacroStep *step) {
 
     if ((adsr_ptr = (SynthADSRInfo *)dataGetCurve((u16)(step->para[0] >> 8))) != 0) {
         if (!(u8)(step->para[0] >> 24)) {
-            adsr.data.linear.atime = adsr_ptr->data.linear.atime >> 8 | adsr_ptr->data.linear.atime << 8;
-            adsr.data.linear.dtime = adsr_ptr->data.linear.dtime >> 8 | adsr_ptr->data.linear.dtime << 8;
-            adsr.data.linear.slevel = adsr_ptr->data.linear.slevel >> 8 | adsr_ptr->data.linear.slevel << 8;
-            adsr.data.linear.rtime = adsr_ptr->data.linear.rtime >> 8 | adsr_ptr->data.linear.rtime << 8;
+            adsr.data.linear.atime = MUSYX_ADSR16(adsr_ptr->data.linear.atime);
+            adsr.data.linear.dtime = MUSYX_ADSR16(adsr_ptr->data.linear.dtime);
+            adsr.data.linear.slevel = MUSYX_ADSR16(adsr_ptr->data.linear.slevel);
+            adsr.data.linear.rtime = MUSYX_ADSR16(adsr_ptr->data.linear.rtime);
             hwSetADSR(svoice->id & 0xFF, &adsr, 0);
         } else {
-            sScale = dspDLSVolTab[(u16)(adsr_ptr->data.dls.slevel >> 8 | adsr_ptr->data.dls.slevel << 8) >> 5];
+            sScale = dspDLSVolTab[(u16)(MUSYX_ADSR16(adsr_ptr->data.dls.slevel)) >> 5];
             adsr.data.dls.atime =
                 ((u8 *)&adsr_ptr->data.dls.atime)[0] << 0 | ((u8 *)&adsr_ptr->data.dls.atime)[1] << 8 |
                 ((u8 *)&adsr_ptr->data.dls.atime)[2] << 16 | ((u8 *)&adsr_ptr->data.dls.atime)[3] << 24;
@@ -338,7 +349,7 @@ void mcmdSetADSR(SynthVoice *svoice, SynthMacroStep *step) {
                 ((u8 *)&adsr_ptr->data.dls.dtime)[0] << 0 | ((u8 *)&adsr_ptr->data.dls.dtime)[1] << 8 |
                 ((u8 *)&adsr_ptr->data.dls.dtime)[2] << 16 | ((u8 *)&adsr_ptr->data.dls.dtime)[3] << 24;
             adsr.data.dls.slevel = 4096.f * sScale;
-            adsr.data.dls.rtime = adsr_ptr->data.dls.rtime >> 8 | adsr_ptr->data.dls.rtime << 8;
+            adsr.data.dls.rtime = MUSYX_ADSR16(adsr_ptr->data.dls.rtime);
             ascale =
                 ((u8 *)&adsr_ptr->data.dls.ascale)[0] << 0 | ((u8 *)&adsr_ptr->data.dls.ascale)[1] << 8 |
                 ((u8 *)&adsr_ptr->data.dls.ascale)[2] << 16 | ((u8 *)&adsr_ptr->data.dls.ascale)[3] << 24;
@@ -835,7 +846,7 @@ static inline int SendSingleKeyOff(u32 voiceid) {
 }
 
 static inline u32 mcmdWaitMs(SynthVoice *svoice, SynthMacroStep *step) {
-    ((u8 *)&step->para[1])[2] = 1;
+    ((u8 *)&step->para[1])[MUSYX_STEP_BYTE1] = 1;
     return mcmdWait(svoice, step);
 }
 

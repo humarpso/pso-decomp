@@ -28,6 +28,7 @@
 
 void __ARReserveMemory(void); /* ar.c */
 void __GXReserveMemory(void); /* gx.c */
+void psp_musyx_reserve_memory(void); /* audio/musyx_sas.c */
 
 #define ARENA_ALIGN 32
 #define ARENA_MAX (48u << 20)
@@ -58,6 +59,7 @@ static void init_arena(void) {
     }
     __ARReserveMemory();
     __GXReserveMemory();
+    psp_musyx_reserve_memory();
     size = sceKernelMaxFreeMemSize();
     size = size > KERNEL_MARGIN + ARENA_ALIGN ? size - KERNEL_MARGIN - ARENA_ALIGN : 0;
     if (size > ARENA_MAX) {

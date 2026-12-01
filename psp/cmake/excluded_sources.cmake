@@ -91,4 +91,9 @@ set(PSO_PSP_EXCLUDED_SOURCES
     src/pso/audio/GcrnaStreamControl.cpp
     src/pso/audio/GcrnaStream.cpp
     src/pso/audio/GcrnaError.cpp
+    # MusyX's GameCube hardware layer (DSP, AI, ARAM): psp/src/audio/musyx_sas.c
+    src/musyx/runtime/hw_dspctrl.c
+    src/musyx/runtime/hw_dolphin.c
+    src/musyx/runtime/hw_aramdma.c
+    src/musyx/runtime/dsp_import.c
 )
