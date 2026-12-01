@@ -20,7 +20,14 @@
  * Colour: the vertex colour, or channel 0's material colour, is the GE's
  * material (sceGuColorMaterial); lighting follows channel 0. The TEV, GX's
  * programmable combiner, is reduced to what its first stage does with the
- * texture: modulate, replace, decal, blend, or no texture at all. */
+ * texture: modulate, replace, decal, blend, or no texture at all.
+ *
+ * Converted models: the resource converter turns Ginja models' display
+ * lists into GE display lists (psp_resources/formats/ginja.py), each a
+ * PspGeList block. GXCallDisplayList calls such a block with sceGuCallList
+ * after setting up what the GX state says about it: texture, lighting,
+ * material colour, and the texture coordinate generation, which the GE does
+ * itself here (texture matrix, scale, the model's texture scroll offset). */
 
 #include <math.h>
 #include <string.h>
@@ -100,6 +107,12 @@ static struct {
 } prim;
 
 static const ScePspFMatrix4 identity = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}};
+
+/* GE state a converted model's draw changes that drawing from the CPU-built
+ * vertices assumes: the texture mapping (coordinates as given, scale 1,
+ * offset 0), and the material taken from the vertex colour. */
+static int ge_texture_state_dirty = 1;
+static int ge_material_state_dirty;
 
 /* ---------------------------------------------------------------------------
  * Vertex description
@@ -440,16 +453,32 @@ static int tev_uses_texture(const TevStage *st, int *tfx) {
     return 1;
 }
 
-static void apply_state(int has_normals) {
-    int tfx = GU_TFX_MODULATE, i;
+static void restore_cpu_state(void) {
+    if (ge_texture_state_dirty) {
+        sceGuTexMapMode(GU_TEXTURE_COORDS, 0, 0);
+        sceGuTexScale(1.0f, 1.0f);
+        sceGuTexOffset(0.0f, 0.0f);
+        ge_texture_state_dirty = 0;
+    }
+    if (ge_material_state_dirty) {
+        sceGuColorMaterial(GU_AMBIENT | GU_DIFFUSE);
+        sceGuAmbient(psp_gx_color(psp_gx_channel.amb_color));
+        ge_material_state_dirty = 0;
+    }
+}
+
+static int apply_state(int has_normals) {
+    int tfx = GU_TFX_MODULATE, i, textured = 0, lit = 0;
     const TevStage *st = &stages[0];
     if (tev_uses_texture(st, &tfx) && psp_gx_bind_texture(st->map)) {
         sceGuEnable(GU_TEXTURE_2D);
         sceGuTexFunc(tfx, GU_TCC_RGBA);
+        textured = 1;
     } else {
         sceGuDisable(GU_TEXTURE_2D);
     }
     if (psp_gx_channel.num_chans > 0 && psp_gx_channel.lighting && has_normals) {
+        lit = 1;
         sceGuEnable(GU_LIGHTING);
         for (i = 0; i < 4; i++) {
             if (psp_gx_channel.light_mask & (1 << i)) {
@@ -461,6 +490,7 @@ static void apply_state(int has_normals) {
     } else {
         sceGuDisable(GU_LIGHTING);
     }
+    return textured | lit << 1;
 }
 
 static int ge_primitive(u8 gx_prim) {
@@ -485,6 +515,7 @@ static void draw_collected(void) {
         return;
     }
     sceKernelDcacheWritebackRange(prim.out, (u32)prim.out_count * sizeof(GeVertex));
+    restore_cpu_state();
     apply_state(vcd[GX_VA_NRM] != GX_NONE);
     if (prim.matrix_per_vertex) {
         sceGuSetMatrix(GU_MODEL, &identity);
@@ -595,9 +626,115 @@ unsigned char GXWGFifo[32];
  * Display lists: GX's command stream, big-endian
  * ------------------------------------------------------------------------- */
 
+/* A converted model's display list (psp_resources/formats/ginja.py). */
+typedef struct {
+    u32 magic;       /* "PGEL" */
+    u32 list_offset; /* the GE commands, from the block */
+    u32 size;        /* the whole block */
+    u16 flags;
+    u8 uv_frac;      /* fraction bits of 16-bit texture coordinates */
+    u8 flushed;      /* written back from the data cache */
+    s32 scroll_pair; /* the model's texture scroll s16 pair, from the block; 0: none */
+} PspGeList;
+
+#define PSP_GE_LIST_MAGIC 0x4C454750u /* "PGEL" */
+#define GE_LIST_NORMAL 1
+#define GE_LIST_COLOR 2
+#define GE_LIST_TEXTURE 4
+#define GE_LIST_TEXTURE_FLOAT 8
+
+/* The material: the vertex colour, or channel 0's material colour (white
+ * without colour channels). The GE's unlit colour is the vertex colour
+ * whenever there is one, so a register colour over vertex colours goes
+ * through lighting with no lights and a white ambient. */
+static void ge_list_material(int has_color, int lit) {
+    u32 color;
+    if (has_color && psp_gx_channel.mat_from_vertex && psp_gx_channel.num_chans > 0) {
+        return;
+    }
+    color = psp_gx_channel.num_chans > 0 ? psp_gx_color(psp_gx_channel.mat_color) : 0xFFFFFFFFu;
+    sceGuColorMaterial(0);
+    sceGuMaterial(GU_AMBIENT | GU_DIFFUSE, color);
+    if (has_color && !lit) {
+        int i;
+        sceGuEnable(GU_LIGHTING);
+        for (i = 0; i < 4; i++) {
+            sceGuDisable(GU_LIGHT0 + i);
+        }
+        sceGuAmbient(0xFFFFFFFFu);
+    }
+    ge_material_state_dirty = 1;
+}
+
+/* Texture coordinate generation 0 on the GE. 16-bit coordinates reach it
+ * as value / 32768 and GX's as value / 2^frac; the scroll pair is in GX's
+ * units. */
+static void ge_list_texture(const PspGeList *h) {
+    const TexGen *g = &texgens[0];
+    const s16 *pair = h->scroll_pair != 0 ? (const s16 *)((const u8 *)h + h->scroll_pair) : NULL;
+    f32 unit = 1.0f / (f32)(1 << h->uv_frac);
+    f32 scale = (h->flags & GE_LIST_TEXTURE_FLOAT) ? 1.0f : 32768.0f * unit;
+    f32 off_u = pair != NULL ? pair[0] * unit : 0.0f, off_v = pair != NULL ? pair[1] * unit : 0.0f;
+    int has_matrix = num_texgens > 0 && g->mtx >= GX_TEXMTX0 && g->mtx < GX_IDENTITY;
+    ScePspFMatrix4 t;
+    f32(*m)[4];
+    int r, rows;
+
+    ge_texture_state_dirty = 1;
+    if (num_texgens == 0 || (g->src == GX_TG_TEX0 && !has_matrix) ||
+        (g->src != GX_TG_TEX0 && g->src != GX_TG_NRM && g->src != GX_TG_POS) || (!has_matrix && g->src != GX_TG_TEX0)) {
+        sceGuTexMapMode(GU_TEXTURE_COORDS, 0, 0);
+        sceGuTexScale(scale, scale);
+        sceGuTexOffset(off_u, off_v);
+        return;
+    }
+    m = tex_mtx[(g->mtx - GX_TEXMTX0) / 3];
+    rows = g->func == GX_TG_MTX3x4 && tex_mtx_rows[(g->mtx - GX_TEXMTX0) / 3] == 3 ? 3 : 2;
+    for (r = 0; r < 3; r++) {
+        f32 x, y, z, w;
+        if (r >= rows) {
+            x = y = z = 0.0f, w = 1.0f;
+        } else if (g->src == GX_TG_TEX0) {
+            /* GX's input is (s, t, 1, 1) with s = scale u + off_u */
+            x = m[r][0] * scale, y = m[r][1] * scale, z = 0.0f;
+            w = m[r][0] * off_u + m[r][1] * off_v + m[r][2] + m[r][3];
+        } else {
+            x = m[r][0], y = m[r][1], z = m[r][2], w = m[r][3];
+        }
+        (&t.x.x)[r] = x;
+        (&t.y.x)[r] = y;
+        (&t.z.x)[r] = z;
+        (&t.w.x)[r] = w;
+    }
+    t.x.w = t.y.w = t.z.w = 0.0f;
+    t.w.w = 1.0f;
+    sceGuSetMatrix(GU_TEXTURE, &t);
+    sceGuTexMapMode(GU_TEXTURE_MATRIX, 0, 0);
+    sceGuTexProjMapMode(g->src == GX_TG_TEX0 ? GU_UV : g->src == GX_TG_NRM ? GU_NORMAL : GU_POSITION);
+}
+
+static void call_ge_list(PspGeList *h) {
+    int state;
+    if (!h->flushed) {
+        h->flushed = 1;
+        sceKernelDcacheWritebackRange(h, h->size);
+    }
+    restore_cpu_state();
+    state = apply_state(h->flags & GE_LIST_NORMAL);
+    ge_list_material(h->flags & GE_LIST_COLOR, state & 2);
+    if ((state & 1) && (h->flags & GE_LIST_TEXTURE)) {
+        ge_list_texture(h);
+    }
+    sceGuCallList((const u8 *)h + h->list_offset);
+}
+
 void GXCallDisplayList(void *list, u32 nbytes) {
     const u8 *p = (const u8 *)list, *end = p + nbytes;
     static int reported;
+    if (((uaddr)list & 3) == 0 && nbytes >= sizeof(PspGeList) && ((PspGeList *)list)->magic == PSP_GE_LIST_MAGIC) {
+        call_ge_list((PspGeList *)list);
+        return;
+    }
     while (p < end) {
         u8 op = *p++;
         if (op >= 0x80 && op < 0xC0) {
