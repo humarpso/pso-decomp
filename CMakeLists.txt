@@ -26,8 +26,10 @@ if(NOT PSP)
         "The GameCube build uses configure.py and ninja.")
 endif()
 
+# Built for size, without debug information: a PSP-1000 has 24 MB for the
+# code, the game's heaps and everything else. Debug builds: -DCMAKE_BUILD_TYPE=Debug.
 if(NOT CMAKE_BUILD_TYPE)
-    set(CMAKE_BUILD_TYPE RelWithDebInfo CACHE STRING "" FORCE)
+    set(CMAKE_BUILD_TYPE MinSizeRel CACHE STRING "" FORCE)
 endif()
 
 set(PSO_TITLE "Phantasy Star Online Episode I and II Plus" CACHE STRING "Title shown in the PSP menu (no shell metacharacters: pspsdk passes it to a shell)")
@@ -82,8 +84,8 @@ file(GLOB_RECURSE PSO_PSP_SOURCES CONFIGURE_DEPENDS
 set(PSO_PSP_SDK_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/libs/dolphin/src/os/OSAlloc.c"     # the heap allocator over the arena
     "${CMAKE_CURRENT_SOURCE_DIR}/libs/dolphin/src/mtx/mtx44.c")     # C_MTXFrustum, C_MTXPerspective, C_MTXOrtho
-# The SDK was built with -char unsigned.
-set_source_files_properties(${PSO_PSP_SDK_SOURCES} PROPERTIES COMPILE_OPTIONS "-funsigned-char")
+# The SDK was built with -char unsigned; OSAlloc.c compares pointers as u32 (fine on a 32-bit PSP).
+set_source_files_properties(${PSO_PSP_SDK_SOURCES} PROPERTIES COMPILE_OPTIONS "-funsigned-char;-Wno-compare-distinct-pointer-types")
 
 # ---------------------------------------------------------------------------
 # Compiler settings shared by the game code and the platform layer
@@ -105,6 +107,10 @@ target_compile_options(pso_code_settings INTERFACE
     -G0                 # no $gp-relative small data: far more small globals than its 64 KB reach
     -fsigned-char       # the game code was built with -char signed
     -fno-strict-aliasing
+    # Every function and variable in its own section, so the linker drops the
+    # ones nothing uses (--gc-sections below); no unwind tables (no exceptions).
+    -ffunction-sections -fdata-sections
+    -fno-asynchronous-unwind-tables -fno-unwind-tables
     $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions -fno-rtti -fno-threadsafe-statics>)
 
 option(PSO_PSP_LAYOUT_ASSERTS "Keep the GameCube struct layout checks (LAYOUT_ASSERT)" OFF)
@@ -142,6 +148,10 @@ target_compile_definitions(pso_game PRIVATE main=pso_main)
 
 add_executable(pso ${PSO_PSP_SOURCES} ${PSO_PSP_SDK_SOURCES} $<TARGET_OBJECTS:pso_game>)
 target_link_libraries(pso PRIVATE pso_code_settings)
+# Drops the code and data nothing references. The PSP linker script keeps the
+# module information and the import stubs; the export table (module_start and
+# module_info, from prxexports.o) has to be kept by naming it.
+target_link_options(pso PRIVATE -Wl,--gc-sections -Wl,--undefined=__library_exports)
 set_target_properties(pso PROPERTIES
     C_STANDARD 11
     C_EXTENSIONS ON
@@ -152,6 +162,14 @@ target_link_libraries(pso PRIVATE
     pspdebug pspdisplay pspge pspctrl pspmp3 pspaudio pspgu pspgum psppower pspumd psprtc
     pspnet pspnet_inet pspnet_apctl pspnet_resolver psputility
     m)
+
+# Strip the debug information the prebuilt libraries bring before psp-prxgen
+# runs (create_pbp_file's steps come after this one). The relocations and the
+# symbol table psp-prxgen reads stay; the PRX it writes has neither.
+add_custom_command(TARGET pso POST_BUILD
+    COMMAND "${PSPDEV}/bin/psp-strip" --strip-debug "$<TARGET_FILE:pso>"
+    COMMENT "Stripping debug information from pso"
+    VERBATIM)
 
 create_pbp_file(
     TARGET pso
