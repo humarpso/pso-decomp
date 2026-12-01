@@ -8,6 +8,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 
 #include <pspiofilemgr.h>
 #include <pspkernel.h>
@@ -49,6 +50,49 @@ void psp_dvd_set_boot_path(const char *path) {
     }
 }
 
+/* The GameCube disc's file names are case-insensitive (the game opens
+ * "SOUND.BIN" for sound.bin); the UMD's, as PPSSPP reads an ISO, are not.
+ * When `path` (under root) does not exist, finds each component under
+ * root case-insensitively and rewrites it; leaves it as it is when there is
+ * no such file. */
+static void resolve_case(char *path, size_t size) {
+    SceIoStat st;
+    char fixed[MAX_PATH];
+    size_t root_len = strlen(root);
+    const char *rest;
+    if (sceIoGetstat(path, &st) >= 0 || strncmp(path, root, root_len) != 0) {
+        return;
+    }
+    snprintf(fixed, sizeof(fixed), "%s", root);
+    rest = path + root_len;
+    while (*rest == '/') {
+        const char *end = strchr(rest + 1, '/');
+        size_t len = end != NULL ? (size_t)(end - rest - 1) : strlen(rest + 1);
+        SceUID dir = sceIoDopen(fixed);
+        SceIoDirent entry;
+        int found = 0;
+        if (dir < 0) {
+            return;
+        }
+        memset(&entry, 0, sizeof(entry));
+        while (sceIoDread(dir, &entry) > 0) {
+            if (strlen(entry.d_name) == len && strncasecmp(entry.d_name, rest + 1, len) == 0) {
+                strncat(fixed, "/", sizeof(fixed) - strlen(fixed) - 1);
+                strncat(fixed, entry.d_name, sizeof(fixed) - strlen(fixed) - 1);
+                found = 1;
+                break;
+            }
+            memset(&entry, 0, sizeof(entry));
+        }
+        sceIoDclose(dir);
+        if (!found) {
+            return;
+        }
+        rest += 1 + len;
+    }
+    snprintf(path, size, "%s", fixed);
+}
+
 /* A disc path, absolute or relative to the current directory, as a PSP path.
  * A CRI device prefix ("GCD:") is dropped. Also used by the audio player. */
 void psp_dvd_path(const char *name, char *out, size_t size) {
@@ -63,6 +107,7 @@ void psp_dvd_path(const char *name, char *out, size_t size) {
     } else {
         snprintf(out, size, "%s%s/%s", root, current_dir, name);
     }
+    resolve_case(out, size);
 }
 
 BOOL DVDChangeDir(char *dirName) {
