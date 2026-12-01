@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import struct
 
-from ..core import Converted, Pending, converter
+from ..core import Converted, Native, Pending, converter
 
 
 def _swap(buf: bytearray, off: int, fmt: str) -> None:
@@ -62,3 +62,131 @@ def tam_file(rel: str, data: bytes):
         return Converted(convert_tam(data))
     except (ValueError, struct.error) as e:
         return Pending(f"texture animation: {e}")
+
+
+# ---------------------------------------------------------------------------
+# Material info (<floor>i.bin / im.bin, TScene::find_material_entry_by_id):
+# the bytes "ind0", s32 count, count SceneMaterialInfo {u16 id, u8 texture,
+# u8 scale, u8 effect, u8 pad[3]}.
+
+def convert_material_info(data: bytes) -> bytes:
+    buf = bytearray(data)
+    count = struct.unpack_from(">i", buf, 4)[0]
+    if count < 0 or 8 + 8 * count > len(buf):
+        raise ValueError(f"{count} entries do not fit")
+    _swap(buf, 4, "i")
+    for i in range(count):
+        _swap(buf, 8 + 8 * i, "H")
+    return bytes(buf)
+
+
+@converter("material-info", ["Scene/*i.bin", "Scene/*im.bin"], version=1)
+def material_info_file(rel: str, data: bytes):
+    """Floor material info: the indirect-texture effect of each material id."""
+    try:
+        return Converted(convert_material_info(data))
+    except (ValueError, struct.error) as e:
+        return Pending(f"material info: {e}")
+
+
+# ---------------------------------------------------------------------------
+# screen.bin (TObjBoss2Tunnel.h ScreenSnapshot): the snapshot buffer's
+# starting contents, u32 checksum, u16 width, u16 height, the pixels, u8 bpp,
+# u8 format, u16 player count (where the file ends). Every capture rewrites
+# the pixels before they are used, so they stay as they are.
+
+SNAPSHOT_PIXELS = 0x18000
+
+
+@converter("snapshot-template", ["screen.bin"], version=1)
+def screen_file(rel: str, data: bytes):
+    """The Derolle tunnel snapshot's starting buffer: its header, little-endian."""
+    if len(data) < 8 + SNAPSHOT_PIXELS + 4:
+        return Pending("shorter than a snapshot header")
+    buf = bytearray(data)
+    _swap(buf, 0, "IHH")
+    _swap(buf, 8 + SNAPSHOT_PIXELS + 2, "H")
+    return Converted(bytes(buf))
+
+
+# ---------------------------------------------------------------------------
+# Files the PSP reads as they are on the disc.
+#   Quest/*.bin, map_<area>_<lang>[_u].bin  quest scripts: little-endian, and
+#       the GameCube swaps what it reads (init_quest_script_context,
+#       stream_read_be32...) with bswap_16/32, which do nothing on the PSP
+#   lightentry.bin  little-endian, swapped field by field (LightEntry::bswap_data)
+#   Scene/*b.bin, *bm.bin  loaded into floor_bin_buffer, which nothing reads
+#   dummy.bin  not loaded
+
+@converter("native-bin", ["Quest/*.bin", "map_*_?.bin", "map_*_?_u.bin", "lightentry.bin",
+                          "Scene/*b.bin", "Scene/*bm.bin", "dummy.bin"], version=1)
+def native_bin(rel: str, data: bytes):
+    """Files the PSP reads unchanged (little-endian already, or never read)."""
+    return Native()
+
+
+# ---------------------------------------------------------------------------
+# Big-endian tables read raw.
+
+def _swap_records(data: bytes, size: int, words: tuple[int, int]) -> bytes:
+    """Swaps the 32-bit words from words[0] to words[1] (exclusive) of every
+    size-byte record."""
+    if len(data) % size:
+        raise ValueError(f"{len(data)} bytes is not a whole number of {size:#x}-byte records")
+    buf = bytearray(data)
+    first, end = words
+    for r in range(0, len(buf), size):
+        _swap(buf, r + first, f"{(end - first) // 4}I")
+    return bytes(buf)
+
+
+@converter("particle-entries", ["particleentry*.dat"], version=1)
+def particle_entry_file(rel: str, data: bytes):
+    """Particle generators (ParticleResources.cpp): 0x98-byte records, char
+    name[16], then s32/f32 words to 0x88, then a u8 flags byte and padding."""
+    try:
+        return Converted(_swap_records(data, 0x98, (0x10, 0x88)))
+    except (ValueError, struct.error) as e:
+        return Pending(f"particle entries: {e}")
+
+
+@converter("fog-entries", ["fogentry*.dat"], version=1)
+def fog_entry_file(rel: str, data: bytes):
+    """Fog settings (TFogCtrl.cpp): 0x40-byte records, u32 flags, u32 colour
+    0x00RRGGBB, f32 end, start, rate, u32, f32 waves[8], u8 wave_phases[8]."""
+    try:
+        return Converted(_swap_records(data, 0x40, (0x00, 0x38)))
+    except (ValueError, struct.error) as e:
+        return Pending(f"fog entries: {e}")
+
+
+@converter("indirect-sources", ["indirect.dat"], version=1)
+def indirect_file(rel: str, data: bytes):
+    """Indirect-texture sources (TEffIndirectCtrl.cpp load_indirect_dat): 8
+    records of 0x1020 bytes, a GBIX/GVRT header then 64x64 I8 texels. The
+    game reads one header word, the texture id at +8; the texels stay in the
+    GX tiling the effect code addresses them in (calc_i8_tiled_texel_offset),
+    and GX indirect texturing has no PSP equivalent yet."""
+    if len(data) != 8 * 0x1020:
+        return Pending(f"{len(data)} bytes, not 8 sources")
+    buf = bytearray(data)
+    for r in range(0, len(buf), 0x1020):
+        _swap(buf, r + 8, "i")
+    return Converted(bytes(buf))
+
+
+# Little-endian tables the GameCube swaps field by field after loading, with
+# bswap_16/32 (nothing on the PSP), or files never loaded.
+#   map_*d.dat, map_*ad.dat  decorations (load_map_decoration_rows)
+#   map set data e/o and variants  (MapSetData.cpp; most live in the GSLs)
+#   BattleParamEntry*.dat, ItemMagMotion.dat, ItemShieldEntry.dat,
+#   npcplayerchar.dat, symbolchat.dat, indinfo.dat (bytes only)
+#   quest*_j.dat, *_mlt_stg*_j.dat  offline quest data (QuestFloorDesignation.cpp)
+#   gameshowchar.dat  not loaded
+
+@converter("native-dat", ["map_*.dat", "set/map_*.dat", "battleparamentry*.dat", "itemmagmotion.dat", "itemshieldentry.dat",
+                          "npcplayerchar.dat", "symbolchat.dat", "indinfo.dat", "quest*_j.dat",
+                          "*_mlt_stg*_j.dat", "gameshowchar.dat"], version=1)
+def native_dat(rel: str, data: bytes):
+    """Data files the PSP reads unchanged (little-endian already, or never read)."""
+    return Native()

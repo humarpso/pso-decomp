@@ -266,6 +266,34 @@ def walk_draw_lines(b: Body, root: int) -> None:
         g += 12
 
 
+def _word_select(kinds: str):
+    """ws_data_<language>.bin (TWindowDD.h WordSelectData*): a root of table
+    pointers, one letter per table: S word strings (char * array), L value
+    lists ({s16 *values, s32 count} up to the next table), I an s16 array,
+    B bytes, - a word that is not a table."""
+
+    def walk(b: Body, root: int) -> None:
+        for k, kind in enumerate(kinds):
+            table = b.ptr(root + 4 * k)
+            if table is None:
+                b.swap32(root + 4 * k)  # a plain word (the Spanish file's 4)
+                continue
+            if kind in "SB-":
+                continue
+            end = b.region_end(table)
+            if kind == "I":
+                b.swap16(table, (end - table) // 2)
+                continue
+            for e in range(table, end - 7, 8):
+                b.swap32(e + 4)
+                values = b.ptr(e)
+                if values is not None:
+                    b.swap16(values, b.u32(e + 4))
+        b.keep_all_but_pointers()  # strings and byte tables
+
+    return walk
+
+
 def walk_item_pmt(b: Body, root: int) -> None:
     """ItemPMT.prs (item_pmt.h ItemPmt): 23 pointers to the item parameter tables."""
     P = lambda k: b.ptr(root + 4 * k)  # noqa: E731
@@ -552,6 +580,11 @@ FAMILIES: list[tuple[str, Walker]] = [
     ("itemmagedit.prs", walk_mag_edit),
     ("itempmt.prs", walk_item_pmt),
     ("addrawlinetask.prs", walk_draw_lines),
+    ("ws_data_jp.bin", _word_select("SLLI")),
+    ("ws_data_us.bin", _word_select("SLLILBL")),
+    ("ws_data_de.bin", _word_select("SLLILLB")),
+    ("ws_data_fr.bin", _word_select("SLLILLB")),
+    ("ws_data_es.bin", _word_select("SLLILLB-B-")),  # two plain 4s, never read
     ("map_*n.rel", walk_scene_models),
     ("map_*nm.rel", walk_scene_models),
     ("map_*c.rel", walk_scene_collision),

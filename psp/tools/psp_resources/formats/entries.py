@@ -5,6 +5,7 @@ entry, and by them for the files themselves."""
 
 from __future__ import annotations
 
+import fnmatch
 import struct
 
 from .. import prs
@@ -28,7 +29,7 @@ def convert_plain(name: str, data: bytes) -> bytes | None:
             raise NotConverted("Ninja chunks not converted yet: " + ", ".join(sorted(set(skipped))))
         return converted
     base = name.replace("\\", "/").split("/")[-1].lower()
-    if base.endswith(".cpt") or base == "chatsensor.prs":  # encrypted REL data files
+    if base.endswith(".cpt") or base == "chatsensor.prs" or fnmatch.fnmatch(base, "ws_data_*.bin"):  # encrypted RELs
         from .encrypted import _convert_encrypted_rel
         try:
             return _convert_encrypted_rel(name, data)
