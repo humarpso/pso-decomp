@@ -33,6 +33,16 @@ endif()
 set(PSO_TITLE "Phantasy Star Online Episode I and II Plus" CACHE STRING "Title shown in the PSP menu (no shell metacharacters: pspsdk passes it to a shell)")
 set(PSO_DISC_ID "ULUS99999" CACHE STRING "Disc ID written to PARAM.SFO and UMD_DATA.BIN")
 set(PSO_PACK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/pack/psp" CACHE PATH "Where the pack target lays out the UMD contents")
+# The target is a PSP-1000: 24 MB of user memory. Later models (and PPSSPP)
+# give a game that asks for it more; OFF makes PARAM.SFO ask for none, so
+# PPSSPP runs the game within a PSP-1000's limit.
+option(PSO_PSP_EXTENDED_MEMORY "Let the game use the extra memory of PSP-2000 and later (PARAM.SFO MEMSIZE=1)" ON)
+if(PSO_PSP_EXTENDED_MEMORY)
+    set(PSO_PSP_MEMSIZE 1)
+else()
+    set(PSO_PSP_MEMSIZE 0)
+endif()
+
 set(PSO_ISO_PATH "${CMAKE_CURRENT_SOURCE_DIR}/pack/pso.iso" CACHE FILEPATH "The UMD image the iso target writes")
 
 # The extracted GameCube disc: orig/GPOE8P/P-GPOE/ (wit) or orig/GPOE8P/full-extract/P-GPOE/.
@@ -159,12 +169,16 @@ create_pbp_file(
 #   PSP_GAME/USRDIR/          the game data, as on the GameCube disc's files/
 
 set(PSO_PACK_SFO "${CMAKE_CURRENT_BINARY_DIR}/pack/PARAM.SFO")
+# Rewritten when a setting PARAM.SFO holds changes, so the SFO is made again.
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/pack/PARAM.SFO.settings"
+     CONTENT "${PSO_TITLE}\n${PSO_DISC_ID}\nMEMSIZE=${PSO_PSP_MEMSIZE}\n")
 add_custom_command(
     OUTPUT "${PSO_PACK_SFO}"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/pack"
-    COMMAND "${PSPDEV}/bin/mksfoex" -d MEMSIZE=1 -s CATEGORY=UG -s "DISC_ID=${PSO_DISC_ID}"
+    COMMAND "${PSPDEV}/bin/mksfoex" -d MEMSIZE=${PSO_PSP_MEMSIZE} -s CATEGORY=UG -s "DISC_ID=${PSO_DISC_ID}"
             -s DISC_VERSION=1.00 -s APP_VER=01.00 -s PSP_SYSTEM_VER=6.60
             "${PSO_TITLE}" "${PSO_PACK_SFO}"
+    DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/pack/PARAM.SFO.settings"
     VERBATIM)
 
 set(PSO_PACK_UMD_DATA "${CMAKE_CURRENT_BINARY_DIR}/pack/UMD_DATA.BIN")

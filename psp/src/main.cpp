@@ -5,9 +5,10 @@
 
 PSP_MODULE_INFO("PSO", PSP_MODULE_USER, 1, 0);
 PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER | THREAD_ATTR_VFPU);
-// All memory to the C library heap (the arena comes from it, psp/src/dolphin/os.c)
-// but 4 MB, which the kernel needs for thread stacks and I/O.
-PSP_HEAP_SIZE_KB(-4096);
+// All memory to the C library heap (ARAM and the arena come from it,
+// psp/src/dolphin/ar.c and os.c) but 1.5 MB, which the kernel needs for thread
+// stacks, I/O and the codec modules sceUtilityLoadModule loads (sceMp3).
+PSP_HEAP_SIZE_KB(-1536);
 
 void pso_main();
 extern "C" void psp_dvd_set_boot_path(const char *path); // dolphin/dvd.c

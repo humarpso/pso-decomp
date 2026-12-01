@@ -18,8 +18,11 @@
  * The GameCube's arena is the main memory the executable does not use; the
  * game carves its frame buffers, GX FIFO and heaps out of it. On the PSP it is
  * one block from the C library's heap, as large as the heap allows minus what
- * the C library and the PSP libraries keep for themselves.
+ * the C library and the PSP libraries keep for themselves, taken after ARAM's
+ * memory (ar.c) so the arena cannot crowd it out.
  * ------------------------------------------------------------------------- */
+
+void __ARReserveMemory(void); /* ar.c */
 
 #define ARENA_ALIGN 32
 #define ARENA_MAX (48u << 20)
@@ -37,6 +40,7 @@ static void init_arena(void) {
     if (arena_block != NULL) {
         return;
     }
+    __ARReserveMemory();
     /* Hold the reserve while taking the largest block that fits, so the
      * arena does not swallow what the rest of the program needs. */
     reserve = malloc(ARENA_RESERVE);
