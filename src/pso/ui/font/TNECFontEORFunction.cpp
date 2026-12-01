@@ -289,6 +289,19 @@ u16 map_char_to_font_code(u16 c) {
     return c;
 }
 
+#ifdef __PSP__
+// The glyph pages are PSP T4 textures (psp/src/dolphin/gx_texture_layout.h):
+// the first of two texels in a byte is its low nibble, and the 256-texel rows
+// are swizzled in blocks of 32 texels (16 bytes) by 8 rows.
+void pack_ci4_texels(u8 *dst, u32 pixel) {
+    dst[0] = ((pixel >> 6) & 3) | (((pixel >> 4) & 3) << 4);
+    dst[1] = ((pixel >> 2) & 3) | ((pixel & 3) << 4);
+}
+
+s32 calc_ci4_tile_offset(u32 x, u32 y) {
+    return (((y >> 3) * 8 + (x >> 5)) << 7) + ((y & 7) << 4) + ((x & 31) >> 1);
+}
+#else
 void pack_ci4_texels(u8 *dst, u32 pixel) {
     dst[0] = (pixel >> 4) & 3;
     dst[0] |= (pixel >> 2) & 0x30;
@@ -303,6 +316,7 @@ s32 calc_ci4_tile_offset(u32 x, u32 y) {
     r += (s32)((y & 7) << 3) >> 1;
     return r;
 }
+#endif
 
 void upload_font_glyph(u16 c, MenuGlyphEntry *g) {
     u8 *tex;
@@ -541,10 +555,18 @@ void load_menu_font(void) {
     }
     menu_font_palette = new s16[128];
     clear_words((u32 *)menu_font_palette, 64);
+#ifdef __PSP__
+    // GX_TL_RGB5A3 palettes are 4444 on the PSP (ABGR): white at alpha 0, 3/7, 5/7, 7/7.
+    menu_font_palette[0] = 0x0FFF;
+    menu_font_palette[1] = 0x6FFF;
+    menu_font_palette[2] = (s16)0xBFFF;
+    menu_font_palette[3] = (s16)0xFFFF;
+#else
     menu_font_palette[0] = 0xFFF;
     menu_font_palette[1] = 0x3FFF;
     menu_font_palette[2] = 0x5FFF;
     menu_font_palette[3] = 0x7FFF;
+#endif
     set_texture_list(menu_font_texture_list);
     for (i = 0; i < 2; i++) {
         set_context_texture_palette_bank(i, 0);
