@@ -454,6 +454,9 @@ next:
 }
 
 void bswap_u32_in_place(u32 *p) {
+#ifdef PSO_LITTLE_ENDIAN_HOST
+    return;
+#endif
     u32 v = *p;
     *p = (v >> 24) | ((v >> 8) & 0xFF00) | ((v << 8) & 0xFF0000) | (v << 24);
 }
@@ -536,11 +539,17 @@ s32 open_afs_file_wait_render(s32 id, const char *name, void *buf, s32 size) {
     return handle;
 }
 void bswap_16(u16 *val) {
+#ifdef PSO_LITTLE_ENDIAN_HOST
+    return;
+#endif
     u32 v = *val;
     *val = (u16) (((v >> 8) & 0xFF) | ((v << 8) & 0xFF00));
 }
 
 void bswap_32(u32 *val) {
+#ifdef PSO_LITTLE_ENDIAN_HOST
+    return;
+#endif
     u32 v = *val;
     *val = (v >> 24) | ((v >> 8) & 0xFF00) | ((v << 8) & 0xFF0000) | (v << 24);
 }

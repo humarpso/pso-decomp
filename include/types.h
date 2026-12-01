@@ -69,6 +69,14 @@ typedef __SIZE_TYPE__ size_t;
 #define DECL_WEAK __declspec(weak)
 #define __REGISTER register
 
+/* The game's byte-swap helpers turn the little-endian data it reads (files
+ * from the Dreamcast and PC versions, network packets) into the GameCube's big
+ * endian. On a little-endian CPU that data is already native and they do
+ * nothing. CodeWarrior does not define __BYTE_ORDER__. */
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+#define PSO_LITTLE_ENDIAN_HOST 1
+#endif
+
 /* Checks the console's layout at compile time. */
 #define LAYOUT_ASSERT(name, cond) typedef char name[(cond) ? 1 : -1]
 

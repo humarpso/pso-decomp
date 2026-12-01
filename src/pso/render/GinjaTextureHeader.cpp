@@ -15,6 +15,9 @@
 #pragma scheduling off
 #pragma peephole off
 void swap_u32_bytes(u32 *word) {
+#ifdef PSO_LITTLE_ENDIAN_HOST
+    return;
+#endif
     u32 v = *word;
     *word = ((v & 0xFF000000) >> 24) | ((v & 0xFF0000) >> 8) | ((v & 0xFF00) << 8) | ((v & 0xFF) << 24);
 }
