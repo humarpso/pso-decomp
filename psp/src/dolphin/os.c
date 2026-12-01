@@ -32,7 +32,7 @@ void psp_musyx_reserve_memory(void); /* audio/musyx_sas.c */
 
 #define ARENA_ALIGN 32
 #define ARENA_MAX (48u << 20)
-#define KERNEL_MARGIN (1024u << 10)
+#define KERNEL_MARGIN (640u << 10) /* thread stacks and modules came to under 450 KB */
 
 static void *arena_lo;
 static void *arena_hi;

@@ -15,7 +15,7 @@
 #ifdef __PSP__
 /* The PSP port's memory accounting (psp/src/dolphin/memory_report.c). */
 void __psp_heap_alloc_hook(int heap, u32 requested, s32 cell_size, void* ptr, void* caller);
-void __psp_heap_free_hook(int heap, s32 cell_size);
+void __psp_heap_free_hook(int heap, s32 cell_size, void* ptr);
 #endif
 
 #if DEBUG
@@ -355,7 +355,7 @@ void OSFreeToHeap(int heap, void* ptr) {
     hd->payloadBytes -= cell->requested;
 #endif
 #ifdef __PSP__
-    __psp_heap_free_hook(heap, cell->size);
+    __psp_heap_free_hook(heap, cell->size, ptr);
 #endif
     hd->allocated = DLExtract(hd->allocated, cell);
     hd->free = DLInsert(hd->free, cell);

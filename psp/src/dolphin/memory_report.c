@@ -16,6 +16,7 @@
 
 #include <malloc.h>
 #include <stdio.h>
+#include <string.h>
 
 #include <pspsysmem.h>
 
@@ -32,6 +33,105 @@ void psp_aram_usage(u32 *budget, u32 *used);                           /* ar.c *
 int psp_trace_callers(unsigned int *out, int n);                       /* trace.c */
 
 extern char _ftext[];
+
+/* Every live allocation of 1 KB or more, by address, with the call sites
+ * that made it, for the report of what holds the heap (print_live). */
+#ifdef PSO_PSP_TRACE /* call sites come from the trace; 96 KB the plain build keeps */
+#define LIVE_SLOTS 4096
+#else
+#define LIVE_SLOTS 1
+#endif
+#define LIVE_MIN 1024
+#define LIVE_SITES 4
+typedef struct {
+    void *ptr;
+    u32 size;
+    u32 site[LIVE_SITES];
+} LiveBlock;
+static LiveBlock live[LIVE_SLOTS];
+
+static u32 live_hash(void *p) {
+    return ((u32)p >> 5) * 2654435761u % LIVE_SLOTS;
+}
+
+static void live_add(void *p, u32 size, u32 caller) {
+    u32 i = live_hash(p), n;
+    for (n = 0; n < 64; n++, i = (i + 1) % LIVE_SLOTS) {
+        if (live[i].ptr == NULL || live[i].ptr == (void *)1) {
+            unsigned int sites[LIVE_SITES];
+            int k, got = psp_trace_callers(sites, LIVE_SITES);
+            live[i].ptr = p;
+            live[i].size = size;
+            for (k = 0; k < LIVE_SITES; k++) {
+                live[i].site[k] = k < got ? sites[k] : 0;
+            }
+            if (got == 0) {
+                live[i].site[0] = caller;
+            }
+            return;
+        }
+    }
+}
+
+static void live_remove(void *p) {
+    u32 i = live_hash(p), n;
+    for (n = 0; n < 64; n++, i = (i + 1) % LIVE_SLOTS) {
+        if (live[i].ptr == p) {
+            live[i].ptr = (void *)1; /* a tombstone keeps later probes going */
+            return;
+        }
+        if (live[i].ptr == NULL) {
+            return;
+        }
+    }
+}
+
+/* The call-site chains holding the most memory, largest first. */
+static void print_live(void) {
+    static LiveBlock group[256];
+    static u32 group_count[256];
+    int groups = 0, i, g, shown;
+    u32 total = 0;
+    for (i = 0; i < LIVE_SLOTS; i++) {
+        const LiveBlock *b = &live[i];
+        if (b->ptr == NULL || b->ptr == (void *)1) {
+            continue;
+        }
+        total += b->size;
+        for (g = 0; g < groups; g++) {
+            if (memcmp(group[g].site, b->site, sizeof(b->site)) == 0) {
+                break;
+            }
+        }
+        if (g == groups) {
+            if (groups == 256) {
+                continue;
+            }
+            group[g] = *b;
+            group[g].size = 0;
+            group_count[g] = 0;
+            groups++;
+        }
+        group[g].size += b->size;
+        group_count[g]++;
+    }
+    printf("mem: live blocks of 1 KB or more: %u KB in %d call chains\n", (unsigned)(total >> 10), groups);
+    for (shown = 0; shown < 24; shown++) {
+        int best = -1;
+        for (g = 0; g < groups; g++) {
+            if (group[g].size != 0 && (best < 0 || group[g].size > group[best].size)) {
+                best = g;
+            }
+        }
+        if (best < 0) {
+            break;
+        }
+        printf("mem:   %5u KB in %4u from 0x%08x 0x%08x 0x%08x 0x%08x\n", (unsigned)(group[best].size >> 10),
+               (unsigned)group_count[best], (unsigned)group[best].site[0], (unsigned)group[best].site[1],
+               (unsigned)group[best].site[2], (unsigned)group[best].site[3]);
+        group[best].size = 0;
+    }
+}
 
 static s32 heap_used[MAX_HEAPS];
 static s32 heap_peak[MAX_HEAPS];
@@ -64,8 +164,12 @@ void __psp_heap_alloc_hook(int heap, u32 requested, s32 cell_size, void *ptr, vo
         }
         if (failures == 1) {
             report_due = 1;
+            print_live(); /* what fills the heap, while it is full */
         }
         return;
+    }
+    if (requested >= LIVE_MIN) {
+        live_add(ptr, (u32)cell_size, site);
     }
     if (heap >= 0 && heap < MAX_HEAPS) {
         heap_used[heap] += cell_size;
@@ -80,9 +184,12 @@ void __psp_heap_alloc_hook(int heap, u32 requested, s32 cell_size, void *ptr, vo
     }
 }
 
-void __psp_heap_free_hook(int heap, s32 cell_size) {
+void __psp_heap_free_hook(int heap, s32 cell_size, void *ptr) {
     if (heap >= 0 && heap < MAX_HEAPS) {
         heap_used[heap] -= cell_size;
+    }
+    if (cell_size >= LIVE_MIN) {
+        live_remove(ptr);
     }
 }
 
@@ -107,6 +214,7 @@ void psp_memory_report(const char *why) {
     printf("mem: MusyX %u/%u KB (peak %u); ARAM %u/%u KB; C heap %u KB in use; kernel %u KB free\n",
            (unsigned)(used >> 10), (unsigned)(size >> 10), (unsigned)(peak >> 10), (unsigned)(aram_used >> 10),
            (unsigned)(budget >> 10), (unsigned)(mi.uordblks >> 10), (unsigned)(sceKernelTotalFreeMemSize() >> 10));
+    print_live();
 }
 
 /* Once a frame, from GXCopyDisp. */
