@@ -1,0 +1,61 @@
+"""What any archive entry (or file) holds, converted for the PSP: textures,
+Ninja chunk files (models, motions, texture lists) and archives of them, bare
+or PRS-compressed. Used by the archive converters (archives.py) for every
+entry, and by them for the files themselves."""
+
+from __future__ import annotations
+
+import struct
+
+from .. import prs
+from . import ninja, texture
+from .containers import rebuild_afs, rebuild_bml, rebuild_gsl
+
+
+class NotConverted(Exception):
+    """Data this converter knows but cannot convert yet (the reason)."""
+
+
+def convert_plain(name: str, data: bytes) -> bytes | None:
+    """Uncompressed data for the PSP, or None if it is nothing known.
+    Raises NotConverted for known data that cannot be converted yet."""
+    converted = texture.convert_texture_data(data)
+    if converted is not None:
+        return converted
+    if ninja.is_chunk_file(data):
+        converted, skipped = ninja.convert_chunk_file(data)
+        if skipped:
+            raise NotConverted("Ninja chunks not converted yet: " + ", ".join(sorted(set(skipped))))
+        return converted
+    if data[:4] == b"AFS\0":
+        return rebuild_afs(data, convert_entry)
+    if name.lower().endswith(".bml"):
+        try:
+            return rebuild_bml(data, convert_entry, convert_entry)
+        except (ValueError, struct.error):
+            return None
+    if name.lower().endswith(".gsl"):
+        return rebuild_gsl(data, convert_entry)
+    return None
+
+
+def convert_compressed(name: str, data: bytes) -> bytes | None:
+    """PRS-compressed data for the PSP, recompressed; None if it is nothing known."""
+    try:
+        plain = prs.decompress(data, max_output_size=16 << 20)
+    except Exception:
+        return None
+    converted = convert_plain(name, plain)
+    return None if converted is None else prs.compress(converted)
+
+
+def convert_entry(name: str, data: bytes) -> bytes | None:
+    """An archive entry for the PSP, or None to keep it as it is (nothing
+    known, or known but not convertible yet)."""
+    try:
+        converted = convert_plain(name, data)
+        if converted is not None:
+            return converted
+        return convert_compressed(name, data)
+    except NotConverted:
+        return None

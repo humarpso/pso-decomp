@@ -5,4 +5,5 @@ the catch-all comes last."""
 from . import system  # noqa: F401
 from . import audio  # noqa: F401
 from . import texture  # noqa: F401
+from . import archives  # noqa: F401
 from . import fallback  # noqa: F401

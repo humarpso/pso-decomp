@@ -118,7 +118,7 @@ def _bml_layout(data: bytes, count: int, header_size: int, small: bool, align: i
     return slices
 
 
-def rebuild_bml(data: bytes, convert_texture: Convert) -> bytes:
+def rebuild_bml(data: bytes, convert_body: Convert, convert_texture: Convert) -> bytes:
     """Sega BML (src/pso/system/BmlResource.cpp): a 0x40-byte header (entry
     count at 4, 0x50 at 8 when entries are PRS-compressed, the 'small' flag at
     9), then 0x40-byte records (name[32], size, pad, raw size, texture size,
@@ -126,7 +126,8 @@ def rebuild_bml(data: bytes, convert_texture: Convert) -> bytes:
     flag, its PRS-compressed GVM textures. The loader aligns entries to 32
     bytes with the small flag and 2048 without, but some archives (the player
     models) use 2048 with it; the alignment is the one that accounts for every
-    byte of the archive. Model and motion data are left as they are."""
+    byte of the archive. Each entry's data goes through convert_body and its
+    textures through convert_texture (None keeps them)."""
     count = struct.unpack_from(">I", data, 4)[0]
     if count == 0 or 0x40 * (count + 1) > len(data):
         raise ValueError("not a BML archive")
@@ -145,7 +146,12 @@ def rebuild_bml(data: bytes, convert_texture: Convert) -> bytes:
         rec = 0x40 + i * 0x40
         name = header[rec:rec + 32].split(b"\0")[0].decode("latin-1")
         size, pad, raw, tex = struct.unpack_from(">IIII", data, rec + 32)
-        out += data[body[0]:body[1]]
+        body_data = data[body[0]:body[1]]
+        converted_body = convert_body(name, body_data)
+        if converted_body is not None:
+            body_data = converted_body
+            size = len(body_data)
+        out += body_data
         _align(out, align)
         if tex_slice is not None:
             tex_body = data[tex_slice[0]:tex_slice[1]]

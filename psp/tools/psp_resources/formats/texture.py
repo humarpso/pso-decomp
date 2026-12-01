@@ -1,6 +1,6 @@
 """Textures: GVR textures (alone, in GVM archives, with GVPL palettes) in the
-PSP's layouts, wherever they are on the disc: bare, PRS-compressed, in AFS,
-GSL and BML archives.
+PSP's layouts (bare texture files here; in PRS, AFS, GSL and BML archives
+through entries.py and archives.py).
 
 The texels follow psp/src/dolphin/gx_texture_layout.h (DXT1 for CMPR,
 swizzled 4444/5650/indexed for the rest), converted by native/texconv.c; the
@@ -20,10 +20,8 @@ from __future__ import annotations
 import ctypes
 import struct
 
-from .. import prs
-from ..core import Converted, Native, Pending, converter
+from ..core import Converted, Pending, converter
 from ..native import library
-from .containers import rebuild_afs, rebuild_bml, rebuild_gsl
 
 TEXTURE_TAGS = (b"GVMH", b"GBIX", b"GCIX", b"GVRT", b"GVPL")
 MAX_LEVELS = 8
@@ -123,33 +121,8 @@ def convert_texture_data(data: bytes) -> bytes | None:
     return None
 
 
-def _prs_texture(data: bytes) -> bytes | None:
-    """A PRS-compressed GVM/GVR for the PSP, recompressed; None if it is not one."""
-    try:
-        plain = prs.decompress(data, max_output_size=8 << 20)
-    except Exception:
-        return None
-    converted = convert_texture_data(plain)
-    return None if converted is None else prs.compress(converted)
-
-
-def convert_entry(name: str, data: bytes) -> bytes | None:
-    """An archive entry for the PSP if it holds textures (bare or PRS'd), else None."""
-    converted = convert_texture_data(data)
-    if converted is not None:
-        return converted
-    if name.lower().endswith((".bml",)):
-        try:
-            return rebuild_bml(data, lambda n, b: _prs_texture(b))
-        except (ValueError, struct.error):
-            return None
-    if data[:4] == b"AFS\0":
-        return rebuild_afs(data, convert_entry)
-    return _prs_texture(data)
-
-
 # ---------------------------------------------------------------------------
-# Converters
+# Converters (archives that hold textures: archives.py)
 # ---------------------------------------------------------------------------
 
 @converter("texture", ["*.gvm", "*.gvr", "*.gvp"], version=1)
@@ -158,35 +131,4 @@ def texture_file(rel: str, data: bytes):
     converted = convert_texture_data(data)
     if converted is None:
         return Pending("not a GVM/GVR/GVP texture")
-    return Converted(converted)
-
-
-@converter("bml-textures", ["*.bml"], version=1)
-def bml_file(rel: str, data: bytes):
-    """BML archives: little-endian table, textures converted (models pending)."""
-    try:
-        return Converted(rebuild_bml(data, lambda n, b: _prs_texture(b)))
-    except (ValueError, struct.error) as e:
-        return Pending(str(e))
-
-
-@converter("gsl", ["*.gsl"], version=1)
-def gsl_file(rel: str, data: bytes):
-    """GSL archives: little-endian table, textures inside converted."""
-    return Converted(rebuild_gsl(data, convert_entry))
-
-
-@converter("afs-textures", ["ItemTexture.afs", "ItemKT.afs", "pl*tex.afs"], version=1)
-def afs_textures(rel: str, data: bytes):
-    """AFS archives of textures (bare or PRS-compressed)."""
-    converted = rebuild_afs(data, convert_entry)
-    return Converted(converted) if converted is not None else Native()
-
-
-@converter("prs-texture", ["*.prs"], version=1)
-def prs_file(rel: str, data: bytes):
-    """PRS-compressed files: textures converted, others pending."""
-    converted = _prs_texture(data)
-    if converted is None:
-        return Pending("PRS-compressed file that is not a texture")
     return Converted(converted)

@@ -1,0 +1,57 @@
+"""Archives and compressed files: every entry converted that the converters
+know (entries.py); the archives' own tables in the byte order the game reads
+on the PSP (containers.py)."""
+
+from __future__ import annotations
+
+import struct
+
+from ..core import Converted, Native, Pending, converter
+from . import ninja
+from .containers import rebuild_afs, rebuild_bml, rebuild_gsl
+from .entries import NotConverted, convert_compressed, convert_entry, convert_plain
+
+
+@converter("bml", ["*.bml"], version=2)
+def bml_file(rel: str, data: bytes):
+    """BML archives: little-endian table; models, motions and textures converted."""
+    try:
+        return Converted(rebuild_bml(data, convert_entry, convert_entry))
+    except (ValueError, struct.error) as e:
+        return Pending(str(e))
+
+
+@converter("gsl", ["*.gsl"], version=2)
+def gsl_file(rel: str, data: bytes):
+    """GSL archives: little-endian table, the entries converted."""
+    return Converted(rebuild_gsl(data, convert_entry))
+
+
+@converter("afs", ["ItemTexture.afs", "ItemKT.afs", "ItemModel.afs", "pl*tex.afs", "plZsmpnj.afs"], version=2)
+def afs_file(rel: str, data: bytes):
+    """AFS archives of textures and models (bare or PRS-compressed)."""
+    converted = rebuild_afs(data, convert_entry)
+    return Converted(converted) if converted is not None else Native()
+
+
+@converter("prs", ["*.prs"], version=2)
+def prs_file(rel: str, data: bytes):
+    """PRS-compressed files: what entries.py knows converted, others pending."""
+    try:
+        converted = convert_compressed(rel, data)
+    except NotConverted as e:
+        return Pending(str(e))
+    if converted is None:
+        return Pending("PRS-compressed file of a kind not converted yet")
+    return Converted(converted)
+
+
+@converter("ninja", ["*.nj", "*.njm", "*.gj"], version=1)
+def ninja_file(rel: str, data: bytes):
+    """Ninja chunk files: models, motions and texture lists."""
+    if not ninja.is_chunk_file(data):
+        return Pending("not a Ninja chunk file")
+    try:
+        return Converted(convert_plain(rel, data))
+    except NotConverted as e:
+        return Pending(str(e))
