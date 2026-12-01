@@ -43,6 +43,9 @@ static u32 clear_depth;
  * the list draws. When a frame needs more than the ring holds, the list so
  * far is drawn and the ring starts over. */
 #define VERTEX_RING_BYTES (384u << 10)
+/* Room left in a display list for one more draw's commands (state, texture,
+ * matrices, the draw itself): past it the list is drawn and started again. */
+#define LIST_HEADROOM (16u << 10)
 static u8 *vertex_ring;
 static u32 vertex_used;
 
@@ -51,11 +54,11 @@ static void begin_list(void) {
 }
 
 /* Draws what the list holds so far and starts it again, within the frame. */
-static void flush_list(void) {
+static void flush_list(const char *why) {
     static int reported;
-    if (!reported) {
-        OSReport("GX: vertex ring full, drawing the list mid-frame\n");
-        reported = 1;
+    if (reported < 4) {
+        OSReport("GX: %s, drawing the list mid-frame\n", why);
+        reported++;
     }
     sceGuFinish();
     sceGuSync(0, 0);
@@ -75,6 +78,13 @@ void __GXReserveMemory(void) {
     }
 }
 
+/* For draws that bring their own vertices (the converted models' GE lists). */
+void psp_gx_reserve_list(void) {
+    if ((u32)sceGuCheckList() + LIST_HEADROOM > list_size) {
+        flush_list("display list full");
+    }
+}
+
 void *psp_gx_vertex_memory(u32 bytes) {
     void *p;
     bytes = (bytes + 15) & ~15u;
@@ -82,7 +92,11 @@ void *psp_gx_vertex_memory(u32 bytes) {
         return NULL;
     }
     if (vertex_used + bytes > VERTEX_RING_BYTES) {
-        flush_list();
+        flush_list("vertex ring full");
+    } else if ((u32)sceGuCheckList() + LIST_HEADROOM > list_size) {
+        /* The lists sit in the game's FIFO buffer, right below its heap: a
+         * list that ran past its end would write GE commands over the heap. */
+        flush_list("display list full");
     }
     p = vertex_ring + vertex_used;
     vertex_used += bytes;

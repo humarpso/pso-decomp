@@ -43,6 +43,8 @@ extern PspGxChannel psp_gx_channel;
 
 /* gx.c: vertex memory for the GE, from a ring that drawing refills each frame. */
 void *psp_gx_vertex_memory(u32 bytes);
+/* Draws the display list so far when it is nearly full (gx.c). */
+void psp_gx_reserve_list(void);
 
 /* gx_texture.c: points the GE at texture map `map` (GX_TEXMAP0..7); 0 when none is loaded. */
 int psp_gx_bind_texture(int map);

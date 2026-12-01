@@ -732,6 +732,7 @@ static void call_ge_list(PspGeList *h) {
         h->flushed = 1;
         sceKernelDcacheWritebackRange(h, h->size);
     }
+    psp_gx_reserve_list();
     restore_cpu_state();
     state = apply_state(h->flags & GE_LIST_NORMAL);
     ge_list_material(h->flags & GE_LIST_COLOR, state & 2);
@@ -746,6 +747,7 @@ static void call_ge_list(PspGeList *h) {
 void psp_gx_call_ge_list_skinned(void *block, const f32 (*const *bones)[4]) {
     PspGeList *h = (PspGeList *)block;
     int i;
+    psp_gx_reserve_list(); /* the bones and the draw in the same list */
     for (i = 0; i < h->bone_count && i < 8; i++) {
         const f32(*m)[4] = bones[i];
         ScePspFMatrix4 b;
