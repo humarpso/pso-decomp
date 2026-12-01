@@ -300,56 +300,72 @@ def encode_pof0(offsets: list[int]) -> bytes:
     return bytes(out)
 
 
-def _objects(b: Body):
-    stack, seen = [0], []
+def _objects(b: Body, root: int = 0):
+    stack, seen = [root], []
     while stack:
         off = stack.pop()
         if off in seen or not b.valid(off, 52):
             continue
         seen.append(off)
-        child, sibling = b.u32(off + 44), b.u32(off + 48)
-        if sibling:
+        child, sibling = b.ptr(off + 44), b.ptr(off + 48)
+        if sibling is not None:
             stack.append(sibling)
-        if child:
+        if child is not None:
             stack.append(child)
     return seen
 
 
-def convert_ginja(body: bytes, pointers: list[int], stats: dict | None = None) -> tuple[bytes, list[int]]:
-    """A GJCM body for the PSP and its pointer word offsets (for POF0)."""
-    b = Body(body, pointers)
-    blocks: list[tuple[int, int, bytes]] = []  # (record, model's array list, block)
-    dead: list[tuple[int, int]] = []           # GX data the blocks replace
-    tex_entry: dict[int, int] = {}             # array list -> its texture coordinate entry
-    all_converted = True
-    vcd, formats = 0, dict(DEFAULT_FORMATS)
-    done_models = set()
-    for obj in _objects(b):
-        model = b.u32(obj + 4)
-        b.swap32(obj, 13)
-        if not model or model in done_models or not b.valid(model, 0x24):
-            continue
-        done_models.add(model)
-        varrays, primary, secondary = b.u32(model), b.u32(model + 8), b.u32(model + 12)
+class GinjaConverter:
+    """Converts Ginja object trees in a body (convert_tree, any number, at any
+    offset), then lays the body out again (finish): the GX data the GE blocks
+    replace is cut, the blocks appended. finish returns the new body, its
+    pointer word offsets and moved(), mapping old offsets to new ones."""
+
+    def __init__(self, b: Body, stats: dict | None = None):
+        self.b = b
+        self.stats = stats
+        self.blocks: list[tuple[int, int, bytes]] = []  # (record, model's array list, block)
+        self.dead: list[tuple[int, int]] = []           # GX data the blocks replace
+        self.tex_entry: dict[int, int] = {}             # array list -> its texture coordinate entry
+        self.all_converted = True
+        self.vcd, self.formats = 0, dict(DEFAULT_FORMATS)
+        self.done_models: set[int] = set()
+
+    def convert_tree(self, root: int) -> None:
+        b = self.b
+        for obj in _objects(b, root):
+            model = b.ptr(obj + 4)
+            b.swap32(obj, 13)
+            if model is not None:
+                self.convert_model(model)
+
+    def convert_model(self, model: int) -> None:
+        b, stats = self.b, self.stats
+        if model in self.done_models or not b.valid(model, 0x24):
+            return
+        self.done_models.add(model)
+        varrays, primary, secondary = b.ptr(model), b.ptr(model + 8), b.ptr(model + 12)
         counts = (b.u16(model + 16), b.u16(model + 18))
         b.swap32(model, 4)
         b.swap16(model + 16, 2)
         b.swap32(model + 20, 4)
         arrays = {}
         a = varrays
-        while a and b.valid(a, 16):
+        while a is not None and b.valid(a, 16):
             attr = b.orig[a]
+            b.keep(a, 2)  # attribute, stride
             b.swap16(a + 2)
             if attr == 0xFF:
                 break
             b.swap32(a + 4, 3)
             arrays[attr] = (b.u32(a + 8), b.orig[a + 1])
-            dead.append((b.u32(a + 8), b.u32(a + 8) + b.u32(a + 12)))
+            self.dead.append((b.u32(a + 8), b.u32(a + 8) + b.u32(a + 12)))
+            b.keep(b.u32(a + 8), b.u32(a + 12))  # GX data: cut, or kept big-endian
             if attr in (ATTR_TEX0, ATTR_TEX0 + 1):
-                tex_entry[varrays] = a
+                self.tex_entry[varrays] = a
             a += 16
         for records, count in ((primary, counts[0]), (secondary, counts[1])):
-            for r in range(count if records else 0):
+            for r in range(count if records is not None else 0):
                 rec = records + 16 * r
                 if not b.valid(rec, 16):
                     break
@@ -357,93 +373,107 @@ def convert_ginja(body: bytes, pointers: list[int], stats: dict | None = None) -
                 b.swap32(rec, 4)
                 for k in range(pcount if b.valid(params, 8 * pcount) else 0):
                     kind, value = b.orig[params + 8 * k], b.u32(params + 8 * k + 4)
+                    b.keep(params + 8 * k, 4)  # kind, 3 bytes
                     b.swap32(params + 8 * k + 4)
                     if kind == 0:
                         attr = (value >> 16) & 0xFF
                         cnt, typ = (value >> 12) & 15, (value >> 8) & 15
                         if cnt < len(COUNT_TABLE) and typ < len(TYPE_TABLE):
-                            formats[attr] = (COUNT_TABLE[cnt], TYPE_TABLE[typ], value & 0xFF)
+                            self.formats[attr] = (COUNT_TABLE[cnt], TYPE_TABLE[typ], value & 0xFF)
                     elif kind == 1:
-                        vcd = value
+                        self.vcd = value
                 try:
                     if not b.valid(dl, dsize):
                         raise Unsupported("display list out of the body")
-                    dec = Decoder(body, arrays, vcd, formats)
-                    prims = dec.primitives(body[dl:dl + dsize])
-                    frac = formats.get(ATTR_TEX0, ("st", "s16", 8))[2]
-                    blocks.append((rec, varrays, build_block(prims, frac)))
-                    dead.append((dl, dl + dsize))
+                    dec = Decoder(b.orig, arrays, self.vcd, self.formats)
+                    prims = dec.primitives(b.orig[dl:dl + dsize])
+                    frac = self.formats.get(ATTR_TEX0, ("st", "s16", 8))[2]
+                    self.blocks.append((rec, varrays, build_block(prims, frac)))
+                    self.dead.append((dl, dl + dsize))
+                    b.keep(dl, dsize)
                     if stats is not None:
                         stats["converted"] = stats.get("converted", 0) + 1
                 except (Unsupported, struct.error, KeyError, IndexError) as e:
-                    all_converted = False
+                    self.all_converted = False
                     if stats is not None:
                         stats.setdefault("kept", []).append(str(e))
-    out = bytearray(b.finish())
-    ptrs = sorted(b.pointers)
 
-    # The ranges to drop, trimmed to 16 bytes so everything after keeps its alignment.
-    cuts = []
-    if all_converted:
-        for start, end in sorted(dead):
-            start, end = start + (-start % 16), end - end % 16
-            if end <= start:
-                continue
-            if cuts and start <= cuts[-1][1]:
-                cuts[-1][1] = max(cuts[-1][1], end)
-            else:
-                cuts.append([start, end])
-    cut_starts = [c[0] for c in cuts]
-    cut_before = [0]
-    for start, end in cuts:
-        cut_before.append(cut_before[-1] + end - start)
+    def finish(self):
+        b, blocks, tex_entry, all_converted = self.b, self.blocks, self.tex_entry, self.all_converted
+        out = bytearray(b.finish())
+        ptrs = sorted(b.pointers)
 
-    def moved(off: int) -> int:
-        """An offset once the cuts are made (inside a cut: where it was)."""
-        i = bisect.bisect_right(cut_starts, off) - 1
-        if i < 0:
-            return off
-        start, end = cuts[i]
-        return start - cut_before[i] if off < end else off - cut_before[i + 1]
-
-    if all_converted:
-        # Each model's array list: its texture coordinate entry (if any) as the
-        # scroll pair, then the end.
-        for varrays in {v for _, v, _ in blocks if v}:
-            entry = tex_entry.get(varrays)
-            if entry is None:
-                out[varrays] = 0xFF
-                continue
-            # attribute, stride 4, one element, the pair (the spare word),
-            # data -> the pair, 4 bytes; the next entry ends the list
-            out[varrays:varrays + 16] = struct.pack("<BBHIII", ATTR_TEX0, 4, 1, 0, varrays + 4, 4)
-            out[varrays + 16] = 0xFF
-            if varrays + 8 not in b.pointers:
-                ptrs.append(varrays + 8)
-            tex_entry[varrays] = varrays + 4
-        new = bytearray()
-        pos = 0
+        # The ranges to drop, trimmed to 16 bytes so everything after keeps its alignment.
+        cuts = []
+        if all_converted:
+            for start, end in sorted(self.dead):
+                start, end = start + (-start % 16), end - end % 16
+                if end <= start:
+                    continue
+                if cuts and start <= cuts[-1][1]:
+                    cuts[-1][1] = max(cuts[-1][1], end)
+                else:
+                    cuts.append([start, end])
+        cut_starts = [c[0] for c in cuts]
+        cut_before = [0]
         for start, end in cuts:
-            new += out[pos:start]
-            pos = end
-        new += out[pos:]
-        for p in ptrs:
-            if any(s <= p < e for s, e in cuts):
-                continue
-            v = struct.unpack_from("<I", out, p)[0]
-            struct.pack_into("<I", new, moved(p), moved(v))
-        ptrs = [moved(p) for p in ptrs if not any(s <= p < e for s, e in cuts)]
-        out = new
-    else:
-        moved = lambda off: off  # noqa: E731
+            cut_before.append(cut_before[-1] + end - start)
 
-    for rec, varrays, block in blocks:
-        _align(out, 16)
-        at = len(out)
-        struct.pack_into("<II", out, moved(rec) + 8, at, len(block))
-        block = bytearray(block)
-        pair = tex_entry.get(varrays) if all_converted else None
-        if pair is not None and pair == varrays + 4:
-            struct.pack_into("<i", block, 16, moved(pair) - at)
-        out += block
-    return bytes(out), sorted(set(ptrs))
+        def moved(off: int) -> int:
+            """An offset once the cuts are made (inside a cut: where it was)."""
+            i = bisect.bisect_right(cut_starts, off) - 1
+            if i < 0:
+                return off
+            start, end = cuts[i]
+            return start - cut_before[i] if off < end else off - cut_before[i + 1]
+
+        if all_converted:
+            # Each model's array list: its texture coordinate entry (if any) as the
+            # scroll pair, then the end.
+            for varrays in {v for _, v, _ in blocks if v is not None}:
+                entry = tex_entry.get(varrays)
+                if entry is None:
+                    out[varrays] = 0xFF
+                    continue
+                # attribute, stride 4, one element, the pair (the spare word),
+                # data -> the pair, 4 bytes; the next entry ends the list
+                out[varrays:varrays + 16] = struct.pack("<BBHIII", ATTR_TEX0, 4, 1, 0, varrays + 4, 4)
+                out[varrays + 16] = 0xFF
+                if varrays + 8 not in b.pointers:
+                    ptrs.append(varrays + 8)
+                tex_entry[varrays] = varrays + 4
+            new = bytearray()
+            pos = 0
+            for start, end in cuts:
+                new += out[pos:start]
+                pos = end
+            new += out[pos:]
+            inside = lambda p: any(s <= p < e for s, e in cuts)  # noqa: E731
+            for p in ptrs:
+                if inside(p):
+                    continue
+                v = struct.unpack_from("<I", out, p)[0]
+                struct.pack_into("<I", new, moved(p), moved(v))
+            ptrs = [moved(p) for p in ptrs if not inside(p)]
+            out = new
+        else:
+            moved = lambda off: off  # noqa: E731
+
+        for rec, varrays, block in blocks:
+            _align(out, 16)
+            at = len(out)
+            struct.pack_into("<II", out, moved(rec) + 8, at, len(block))
+            block = bytearray(block)
+            pair = tex_entry.get(varrays) if all_converted else None
+            if pair is not None and pair == varrays + 4:
+                struct.pack_into("<i", block, 16, moved(pair) - at)
+            out += block
+        return bytes(out), sorted(set(ptrs)), moved
+
+
+def convert_ginja(body: bytes, pointers: list[int], stats: dict | None = None) -> tuple[bytes, list[int]]:
+    """A GJCM body for the PSP and its pointer word offsets (for POF0)."""
+    c = GinjaConverter(Body(body, pointers), stats)
+    c.convert_tree(0)
+    out, ptrs, _ = c.finish()
+    return out, ptrs

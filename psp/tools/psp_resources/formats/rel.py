@@ -39,6 +39,16 @@ def parse(data: bytes):
     return data[:table], pointers, root, (extra0, extra1)
 
 
+def parse_le(data: bytes):
+    """parse() for a converted (little-endian) file."""
+    table, count, extra0, extra1, root = struct.unpack_from("<5I", data, len(data) - TRAILER)
+    pointers, pos = [], 0
+    for i in range(count):
+        pos += struct.unpack_from("<H", data, table + 2 * i)[0] * 4
+        pointers.append(pos)
+    return data[:table], pointers, root, (extra0, extra1)
+
+
 def pack(image: bytes, pointers: list[int], root: int, extra: tuple[int, int]) -> bytes:
     out = bytearray(image)
     out += bytes(-len(out) % 4)
@@ -326,6 +336,179 @@ def walk_texlist_and_objects(b: Body, root: int) -> None:
             ninja.convert_object_tree(b, tree)
 
 
+# ---------------------------------------------------------------------------
+# Scene files (Scene/map_*): collision (c), models (n, nm), radar (r),
+# texture waves (t). Their models are Ginja (ginja.py), whose conversion
+# lays the image out again: those walkers return (image, pointers, root).
+# ---------------------------------------------------------------------------
+
+def walk_scene_collision(b: Body, root: int) -> None:
+    """*c.rel (CsnGeometry.h): CsnGroup[] {model, f32 center[3], radius, u32
+    flags} up to a null model; CsnModel {s32 n, Vec *v, s32 m, CsnFace *f};
+    CsnFace {u16 vertex[3], u16 flags, f32 normal[3], center[3], radius}."""
+    g = b.ptr(root)
+    while g is not None and b.valid(g, 0x18):
+        model = b.ptr(g)
+        b.swap32(g, 6)
+        if model is None:
+            break
+        if not b.done[model]:
+            nv, verts, nf, faces = b.u32(model), b.ptr(model + 4), b.u32(model + 8), b.ptr(model + 12)
+            b.swap32(model, 4)
+            if verts is not None:
+                b.swap32(verts, 3 * nv)
+            for i in range(nf if faces is not None else 0):
+                f = faces + 0x24 * i
+                b.swap16(f, 4)
+                b.swap32(f + 8, 7)
+        g += 0x18
+
+
+def _uv(b: Body, off: int | None, size: int) -> None:
+    if off is not None:
+        b.swap16(off, 2)
+        b.swap32(off + 4, (size - 4) // 4)
+
+
+def _cycle(b: Body, off: int | None) -> None:
+    if off is not None:
+        b.swap16(off, 4)
+        b.swap32(off + 8)
+
+
+def _scene_node(b: Body, ginja, node: int | None, flags: int) -> None:
+    """A scene entry's node: an NJS_OBJECT, or with flags 0x200 a
+    SceneIndirectRecord {NJS_OBJECT *, effect, u32 sampler, u16 material, u8, u8}."""
+    if node is None:
+        return
+    if flags & 0x200:
+        tree = b.ptr(node)
+        b.swap32(node + 4, 2)
+        b.swap16(node + 12)
+        b.keep(node + 14, 2)
+        node = tree
+        if node is None:
+            return
+    ginja.convert_tree(node)
+
+
+def _orphan_trees(b: Body, ginja) -> None:
+    """NJS_OBJECTs nothing reaches (left in many scene files): an unconverted
+    object whose model pointer is relocated."""
+    def plausible_model(m):
+        if not b.valid(m, 0x24) or b.done[m] or b.ptr(m) is None or b.ptr(m + 8) is None:
+            return False
+        n0, n1 = b.u16(m + 16), b.u16(m + 18)
+        return 0 < n0 < 256 and n1 < 256 and (n1 == 0 or b.ptr(m + 12) is not None)
+
+    def plausible_object(o):
+        for k in (44, 48):  # child, sibling: a pointer or nothing
+            if b.ptr(o + k) is None and b.u32(o + k) != 0:
+                return False
+        for k in range(32, 44, 4):  # a scale
+            v = struct.unpack_from(">f", b.orig, o + k)[0]
+            if not (1e-4 < abs(v) < 1e4):
+                return False
+        return b.u32(o) <= 0xFFFF
+
+    for p in sorted(b.pointers):
+        o = p - 4
+        if o < 0 or b.done[o] or not b.valid(o, 0x34) or not plausible_object(o):
+            continue
+        model = b.ptr(o + 4)
+        if model is not None and plausible_model(model):
+            ginja.convert_tree(o)
+
+
+def walk_scene_models(b: Body, root: int):
+    """*n.rel, *nm.rel (TSceneMaterial.h SceneMaterialRoot): format tag, u32 flags,
+    s16 count, s16, f32 radius, sections, texture list; sections (0x34) of static
+    (0x10) and animated (0x20) entries, with UV (fmt1: 20 bytes, fmt2: 24) and
+    texture cycle (12) records and motions."""
+    from .ginja import GinjaConverter
+    ginja = GinjaConverter(b)
+    uv_size = 20 if b.orig[root:root + 4] == b"fmt1" else 24
+    b.keep(root, 4)
+    b.swap32(root + 4)
+    count = b.u16(root + 8)
+    b.swap16(root + 8, 2)
+    b.swap32(root + 12)
+    sections, texlist = b.ptr(root + 16), b.ptr(root + 20)
+    if texlist is not None:
+        ninja.convert_texlist(b, texlist)
+    for i in range(count if sections is not None else 0):
+        sec = sections + 0x34 * i
+        statics, animated = b.ptr(sec + 0x20), b.ptr(sec + 0x24)
+        ns, na = b.u32(sec + 0x28), b.u32(sec + 0x2C)
+        b.swap32(sec, 8)
+        b.swap32(sec + 0x28, 3)
+        for k in range(ns if statics is not None else 0):
+            e = statics + 16 * k
+            flags = b.u32(e + 12)
+            b.swap32(e + 12)
+            _uv(b, b.ptr(e + 4), uv_size)
+            _cycle(b, b.ptr(e + 8))
+            _scene_node(b, ginja, b.ptr(e), flags)
+        for k in range(na if animated is not None else 0):
+            e = animated + 32 * k
+            flags = b.u32(e + 0x1C)
+            b.swap32(e + 8, 3)
+            b.swap32(e + 0x1C)
+            motion = b.ptr(e + 4)
+            if motion is not None:
+                ninja.convert_motion(b, motion)
+            _uv(b, b.ptr(e + 0x14), uv_size)
+            _cycle(b, b.ptr(e + 0x18))
+            _scene_node(b, ginja, b.ptr(e), flags)
+    _orphan_trees(b, ginja)
+    dead = b.keep_rest()  # orphan motions and record pools nothing reaches
+    out, pointers, moved = ginja.finish()
+    return out, pointers, moved(root), dead
+
+
+def walk_scene_radar(b: Body, root: int):
+    """*r.rel (RadarMapData.h RadarRegionMap): {regions, texture list, s32 count};
+    RadarRegion (0x28) {s16 id, s16 flags, f32 x, y, z, u32 angles[3], f32 fade,
+    f32 radius, NJS_OBJECT * (Ginja)}."""
+    from .ginja import GinjaConverter
+    ginja = GinjaConverter(b)
+    regions, count = b.ptr(root), b.u32(root + 8)
+    b.swap32(root + 8)
+    for i in range(count if regions is not None else 0):
+        r = regions + 0x28 * i
+        b.swap16(r, 2)
+        b.swap32(r + 4, 8)
+        tree = b.ptr(r + 0x24)
+        if tree is not None:
+            ginja.convert_tree(tree)
+    out, pointers, moved = ginja.finish()
+    return out, pointers, moved(root), 0
+
+
+def walk_scene_texture_wave(b: Body, root: int) -> None:
+    """*t.rel (TScene.h TextureWaveEntry): {s16 texture, u8[2], GvrTexture *image,
+    u8 *displacement} up to a negative texture; the image: header (u16 global
+    index[2] at 8, u16 width, height at 0x1C), u16 RGB5A3 texels, linear."""
+    e = b.ptr(root)
+    while e is not None and b.valid(e, 12):
+        index = struct.unpack_from(">h", b.orig, e)[0]
+        b.swap16(e)
+        b.keep(e + 2, 2)
+        if index < 0:
+            b.swap32(e + 4, 2)
+            break
+        image = b.ptr(e + 4)
+        if image is not None:
+            w, h = b.u16(image + 0x1C), b.u16(image + 0x1E)
+            b.keep(image, 8)
+            b.swap16(image + 8, 2)
+            b.keep(image + 12, 0x10)
+            b.swap16(image + 0x1C, 2)
+            b.swap16(image + 0x20, w * h)
+        e += 12
+    b.keep_all_but_pointers()  # the displacement maps: bytes
+
+
 Walker = Callable[[Body, int], None]
 FAMILIES: list[tuple[str, Walker]] = [
     ("effect_*.rel", walk_object_pointer_array),
@@ -353,11 +536,22 @@ FAMILIES: list[tuple[str, Walker]] = [
     ("chatsensor.prs", walk_chat_sensor),
     ("itemmagedit.prs", walk_mag_edit),
     ("itempmt.prs", walk_item_pmt),
+    ("map_*n.rel", walk_scene_models),
+    ("map_*nm.rel", walk_scene_models),
+    ("map_*c.rel", walk_scene_collision),
+    ("map_*r.rel", walk_scene_radar),
+    ("map_*t.rel", walk_scene_texture_wave),
 ]  # technic.rel (never loaded) leaves two bytes unexplained: not listed
+# map_boss01sw[cnr].rel: an older format the game never loads; not listed.
+
+
+NOT_LOADED = ("map_boss01sw*",)  # an older scene format the game never loads
 
 
 def family(name: str) -> Walker | None:
     base = name.replace("\\", "/").split("/")[-1].lower()
+    if any(fnmatch.fnmatch(base, p) for p in NOT_LOADED):
+        return None
     for pattern, walker in FAMILIES:
         if fnmatch.fnmatch(base, pattern):
             return walker
@@ -371,10 +565,14 @@ def convert_rel(name: str, data: bytes, stats: dict | None = None) -> bytes | No
         return None
     image, pointers, root, extra = parse(data)
     b = Body(image, pointers)
-    walker(b, root)
-    out = b.finish()
+    result = walker(b, root)
     if stats is not None:
         stats["uncovered"] = [(o, n) for o, n in b.uncovered() if o not in b.pointers]
+    if result is None:
+        return pack(b.finish(), pointers, root, extra)
+    out, pointers, root, dead = result  # the walker laid the image out again
+    if stats is not None:
+        stats["dead"] = dead
     return pack(out, pointers, root, extra)
 
 
@@ -385,7 +583,7 @@ def convert_rel(name: str, data: bytes, stats: dict | None = None) -> bytes | No
 from ..core import Converted, Pending, converter  # noqa: E402
 
 
-@converter("rel", ["*.rel"], version=1)
+@converter("rel", ["*.rel"], version=2)
 def rel_file(rel: str, data: bytes):
     """REL data files: structures converted by family; a file whose walker
     leaves bytes unexplained stays pending (listing them) rather than half

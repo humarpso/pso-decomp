@@ -117,11 +117,27 @@ class Body:
             if not inside[o]:
                 self.done[o] = 1
 
+    def keep_rest(self) -> int:
+        """Marks every byte not yet handled as needing no swap (data the game
+        never reads); returns how many of them are nonzero."""
+        n = 0
+        inside = bytearray(len(self.orig))
+        for p in self.pointers:  # finish() swaps them
+            inside[p:p + 4] = b"\1\1\1\1"
+        for o in range(len(self.orig)):
+            if not self.done[o] and not inside[o]:
+                n += self.orig[o] != 0
+                self.done[o] = 1
+        return n
+
     def uncovered(self) -> list[tuple[int, int]]:
         """The runs of nonzero bytes no walker claimed: (offset, length)."""
         runs, start = [], None
+        covered = bytearray(self.done)
+        for p in self.pointers:  # finish() swaps them
+            covered[p:p + 4] = b"\1\1\1\1"
         for o in range(len(self.orig) + 1):
-            open_ = o < len(self.orig) and not self.done[o] and self.orig[o] != 0
+            open_ = o < len(self.orig) and not covered[o] and self.orig[o] != 0
             if open_ and start is None:
                 start = o
             elif not open_ and start is not None:
@@ -293,8 +309,11 @@ def convert_motion(b: Body, off: int = 0) -> None:
                 b.swap32(keys, 2 * count)
             elif kind == "a":
                 if _angle_keys_are_short(b, keys, count, frames):
-                    # through the array's end: a few hold more keys than their count
-                    b.swap16(keys, max(4 * count, (b.region_end(keys) - keys) // 2))
+                    # through the array's end (a few hold more keys than their
+                    # count), never into a pointer word
+                    end = b.region_end(keys)
+                    stop = next((q for q in range(keys + 8 * count, end, 4) if q in b.pointers), end)
+                    b.swap16(keys, max(4 * count, (stop - keys) // 2))
                 else:
                     b.swap32(keys, 4 * count)
             elif kind == "p":
