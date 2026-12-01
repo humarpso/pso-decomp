@@ -144,6 +144,23 @@ TAdPlyChrSelPlateGC::~TAdPlyChrSelPlateGC() {}
 
 TAdPlyChrSelPlateGC::TAdPlyChrSelPlateGC(TObject *parent, const ChrSelPlateLayout *layout)
     : TObject(parent) {
+#ifdef __PSP__
+    // SelectionPlateInit mirrors CodeWarrior's object layout (m_name at offset
+    // 0); GCC keeps the vtable pointer there, so the members are named instead.
+    s32 i;
+    m_name = TAdPlyChrSelPlateGC::name;
+    settings = layout->settings;
+    animation_frame = -1;
+    plate_count = 0;
+    for (i = 0; i < ARRAY_COUNT(plate_shown); ++i) {
+        plate_shown[i] = 0;
+        plate_progress[i] = 0.0f;
+        plate_color[i].argb.a = 0;
+        plate_color[i].argb.r = 0;
+        plate_color[i].argb.g = 0;
+        plate_color[i].argb.b = 0;
+    }
+#else
     SelectionPlateInit *state = reinterpret_cast<SelectionPlateInit *>(this);
     s32 i;
     // Keep the initial name store before the settings read in the retail instruction order.
@@ -159,6 +176,7 @@ TAdPlyChrSelPlateGC::TAdPlyChrSelPlateGC(TObject *parent, const ChrSelPlateLayou
         state->color[i][2] = 0;
         state->color[i][3] = 0;
     }
+#endif
     copy_vec2(&plate_size, const_cast<ChrSelPlateLayout *>(layout));
     copy4(&active_color, layout->color);
 }
