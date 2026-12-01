@@ -8,5 +8,6 @@ from . import texture  # noqa: F401
 from . import musyx  # noqa: F401
 from . import rel  # noqa: F401
 from . import encrypted  # noqa: F401
+from . import scene  # noqa: F401
 from . import archives  # noqa: F401
 from . import fallback  # noqa: F401
