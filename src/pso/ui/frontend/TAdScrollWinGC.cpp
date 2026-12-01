@@ -88,11 +88,7 @@ void TAdScrollWinGC::run_task() {
     m_marker.y0 = 353.0f;
     m_marker.x1 = 603.0f;
     m_marker.y1 = 373.0f;
-#ifdef __PSP__
-    d = controller_physical_port_bank.controllers[0].stick_y;  // no C stick on the PSP
-#else
     d = controller_physical_port_bank.controllers[0].cstick_y;
-#endif
     if (d < 0) {
         d += 25;
         if (m_window != NULL) {

@@ -48,12 +48,6 @@ public:
     f32 draw_depth;
 };
 
-#ifdef __PSP__
-// The cursor that moves with the D-pad alone: the PSP's one analog stick
-// scrolls the window beside it (the license agreement). NULL for the others.
-extern TAdSelectCurGC *psp_dpad_only_select_cursor;
-#endif
-
 LAYOUT_ASSERT(TAdSelectCurGC_size, sizeof(TAdSelectCurGC) == 0x708);
 LAYOUT_ASSERT(TAdSelectCurGC_pending_command_offset, offsetof(TAdSelectCurGC, pending_command) == 0x700);
 LAYOUT_ASSERT(TAdSelectCurGC_position_offset, offsetof(TAdSelectCurGC, entry_positions) == 0x1C);
