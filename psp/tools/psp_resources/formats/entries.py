@@ -27,6 +27,13 @@ def convert_plain(name: str, data: bytes) -> bytes | None:
         if skipped:
             raise NotConverted("Ninja chunks not converted yet: " + ", ".join(sorted(set(skipped))))
         return converted
+    base = name.replace("\\", "/").split("/")[-1].lower()
+    if base.endswith(".cpt") or base == "chatsensor.prs":  # encrypted REL data files
+        from .encrypted import _convert_encrypted_rel
+        try:
+            return _convert_encrypted_rel(name, data)
+        except (ValueError, struct.error) as e:
+            raise NotConverted(f"encrypted REL: {e}")
     if rel.family(name) is not None:
         try:
             stats: dict = {}
