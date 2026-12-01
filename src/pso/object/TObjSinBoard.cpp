@@ -111,10 +111,23 @@ void free_global_buffer() {
 void clear_signboard_texture_buffer_pointer(void) { sin_board_texture_buffer = 0; }
 
 void load_sin_board_image(const void *image, u32 size) {
+#ifdef __PSP__
+    // The image comes with the quest (from the disc or a server) in the
+    // GameCube's texture layout: converted here, unlike disc textures.
+    u32 psp_size = psp_gv_texture_size(image, size);
+    void *buffer = psp_size != 0 ? alloc(psp_size) : NULL;
+    if (buffer != NULL && psp_gv_texture_convert(image, size, buffer) != 0) {
+        safe_free(buffer);
+        buffer = NULL;
+    }
+    sin_board_texture_buffer = buffer;
+    if (buffer != NULL) {
+#else
     void *buffer = alloc(size);
     sin_board_texture_buffer = buffer;
     if (buffer != NULL) {
         move_data(buffer, image, size);
+#endif
         signboard_texture_list.textures = &sin_board_texture_name;
         signboard_texture_list.nbTexture = 1;
         sin_board_texture_surface.set_render_rect(sin_board_texture_buffer, 0, 0, 0);

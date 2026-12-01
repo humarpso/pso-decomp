@@ -118,6 +118,13 @@ void psp_unimplemented(const char *name);
  * is full (psp/src/runtime.cpp). */
 const char *psp_intern_texture_name(const char *name);
 
+/* A GameCube GVR texture (GBIX/GVRT/GVPL chunks) in the PSP's layout, for
+ * textures that do not come from the disc (psp/src/render/texture_runtime.c):
+ * the bytes the converted texture takes (0 if it cannot be converted), and
+ * the conversion into a buffer that large (0, or -1 on bad data). */
+u32 psp_gv_texture_size(const void *src, u32 len);
+int psp_gv_texture_convert(const void *src, u32 len, void *dst);
+
 #ifdef __cplusplus
 }
 #endif

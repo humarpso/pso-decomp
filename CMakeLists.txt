@@ -80,6 +80,11 @@ file(GLOB_RECURSE PSO_PSP_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/psp/src/*.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/psp/stubs/*.cpp")
 
+# The runtime texture converter compiles the resource converter's texel code
+# (psp/tools/psp_resources/native/texconv.c), which includes the layout header by name.
+set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/psp/src/render/texture_runtime.c"
+    PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/psp/src/dolphin")
+
 # Dolphin SDK sources that are plain C and work unchanged on the PSP.
 set(PSO_PSP_SDK_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/libs/dolphin/src/os/OSAlloc.c"     # the heap allocator over the arena
