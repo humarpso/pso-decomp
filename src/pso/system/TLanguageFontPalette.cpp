@@ -18,6 +18,14 @@ void TLanguage::decode_font_data(const char *filename, GvplPalette *palette, s32
     entry = (u16 *)palette->data;
     for (i = palette->entry_count; i > 0; i--) {
         color = *entry;
+#ifdef __PSP__
+        // The palette is 4444 on the PSP (formats/texture.py): both GameCube
+        // cases (opaque RGB555 inverted; translucent RGB444 inverted, alpha 7/7)
+        // come to the colour inverted at full alpha.
+        *entry = (u16)((color ^ 0x0FFF) | 0xF000);
+        entry += 1;
+        continue;
+#endif
         if (color & 0x8000) {
             *entry = color ^ 0x7FFF;
         } else {

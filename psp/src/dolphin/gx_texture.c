@@ -8,6 +8,8 @@
  * The GE has one texture unit: the drawing code binds the map the first TEV
  * stage reads (psp_gx_bind_texture) when it draws. */
 
+#include <malloc.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <pspgu.h>
@@ -149,8 +151,41 @@ void GXInitTlutObj(GXTlutObj *tlut_obj, void *lut, GXTlutFmt fmt, u16 n_entries)
     t->count = n_entries;
 }
 
+/* GXLoadTlut copies the palette into texture memory, as the GameCube does:
+ * the game loads palettes from buffers it reuses at once (load_hud_palette_
+ * textures loads ten through one temporary buffer). Each TLUT name keeps its
+ * own copy; palettes of up to 256 entries use the fixed slots. */
+#define TLUT_SLOT_ENTRIES 256
+static u16 tlut_memory[MAX_TLUTS][TLUT_SLOT_ENTRIES] __attribute__((aligned(16)));
+static u16 *tlut_big[MAX_TLUTS];
+static u32 tlut_big_entries[MAX_TLUTS];
+
 void GXLoadTlut(GXTlutObj *obj, u32 idx) {
-    tluts[idx % MAX_TLUTS] = *(PspTlutObj *)obj;
+    const PspTlutObj *src = (const PspTlutObj *)obj;
+    u32 slot = idx % MAX_TLUTS;
+    u32 count = src->count ? src->count : TLUT_SLOT_ENTRIES;
+    u16 *dst = tlut_memory[slot];
+    tluts[slot] = *src;
+    if (src->entries == NULL) {
+        return;
+    }
+    if (count > TLUT_SLOT_ENTRIES) {
+        if (tlut_big_entries[slot] < count) {
+            free(tlut_big[slot]);
+            tlut_big[slot] = (u16 *)memalign(16, count * 2);
+            tlut_big_entries[slot] = tlut_big[slot] != NULL ? count : 0;
+        }
+        if (tlut_big[slot] == NULL) {
+            tluts[slot].entries = NULL;
+            return;
+        }
+        dst = tlut_big[slot];
+    }
+    memcpy(dst, src->entries, count * 2);
+    sceKernelDcacheWritebackRange(dst, (count * 2 + 63) & ~63u);
+    tluts[slot].entries = dst;
+    tluts[slot].count = (u16)count;
+    bound_valid = 0;
 }
 
 /* Texels and palettes come through DCFlushRange, as on the GameCube; the GE

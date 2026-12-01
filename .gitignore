@@ -40,3 +40,4 @@ __pycache__/
 
 # PSP build: the UMD contents the pack target lays out
 pack/
+screenshots/
