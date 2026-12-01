@@ -63,9 +63,19 @@ void premultiply_matrix(MtxP dest, const f32 (*source)[4]) {
 }
 
 extern "C" {
+#ifdef __MWERKS__
 asm f32 normalize_vector(Vec *v) {
 #include "orig_asm/pso/system/MatrixStack/normalize_vector.inc"
 }
+#else
+f32 normalize_vector(Vec *v) {
+    f32 r = 1.0f / sqrtf(v->x * v->x + v->y * v->y + v->z * v->z);
+    v->x *= r;
+    v->y *= r;
+    v->z *= r;
+    return 1.0f / r;
+}
+#endif
 
 s32 push_matrix_from(void *src) {
     GC_Mtx *next = current_matrix + 1;
@@ -89,9 +99,19 @@ s32 pop_matrices(s32 count) {
 }
 extern "C" {
 
+#ifdef __MWERKS__
 asm void transform_point_by_current_matrix(const f32 *src, Vec *dst) {
 #include "orig_asm/pso/system/MatrixStack/transform_point_by_current_matrix.inc"
 }
+#else
+void transform_point_by_current_matrix(const f32 *src, Vec *dst) {
+    f32 (*m)[4] = *current_matrix;
+    f32 x = src[0], y = src[1], z = src[2];
+    dst->x = m[0][0] * x + m[0][1] * y + m[0][2] * z + m[0][3];
+    dst->y = m[1][0] * x + m[1][1] * y + m[1][2] * z + m[1][3];
+    dst->z = m[2][0] * x + m[2][1] * y + m[2][2] * z + m[2][3];
+}
+#endif
 }
 
 void concat_quaternion_rotation(const f32 *quat) {
@@ -121,17 +141,64 @@ void apply_quat_rotation(f32 w, f32 *xyz) {
 static f32 rotation_zero[2] = {0.0f, 0.0f};
 extern "C" {
 
+#ifdef __MWERKS__
 asm void rotate_vector_by_current_matrix(const Vec *src, Vec *dst) {
 #include "orig_asm/pso/system/MatrixStack/rotate_vector_by_current_matrix.inc"
 }
+#else
+void rotate_vector_by_current_matrix(const Vec *src, Vec *dst) {
+    f32 (*m)[4] = *current_matrix;
+    f32 x = src->x, y = src->y, z = src->z;
+    dst->x = m[0][0] * x + m[0][1] * y + m[0][2] * z;
+    dst->y = m[1][0] * x + m[1][1] * y + m[1][2] * z;
+    dst->z = m[2][0] * x + m[2][1] * y + m[2][2] * z;
+}
+#endif
 
+#ifdef __MWERKS__
 asm void rotate_matrix_by_node_angles(const s32 *ang, u32 zxy) {
 #include "orig_asm/pso/system/MatrixStack/rotate_matrix_by_node_angles.inc"
 }
+#else
+void rotate_matrix_by_node_angles(const s32 *ang, u32 zxy) {
+    // M = M * Rz * Ry * Rx, or M * Ry * Rx * Rz when zxy is set; ang[] is {x, y, z}.
+    // Each axis turns one pair of columns: z turns (0, 1), y turns (2, 0), x turns (1, 2).
+    static const s32 order[2][3] = {{2, 1, 0}, {1, 0, 2}};
+    static const s32 col_a[3] = {1, 2, 0};
+    static const s32 col_b[3] = {2, 0, 1};
+    f32 (*m)[4] = *current_matrix;
+    s32 step;
+    for (step = 0; step < 3; step++) {
+        s32 axis = order[zxy != 0][step];
+        u32 index = (u32)ang[axis] & 0xFFFF;
+        s32 a = col_a[axis], b = col_b[axis], i;
+        f32 s, c;
+        if (index == 0) {
+            continue;
+        }
+        s = sin_cos_table[index].sin;
+        c = sin_cos_table[index].cos;
+        for (i = 0; i < 3; i++) {
+            f32 ma = m[i][a], mb = m[i][b];
+            m[i][a] = c * ma + s * mb;
+            m[i][b] = c * mb - s * ma;
+        }
+    }
+}
+#endif
 
+#ifdef __MWERKS__
 asm s32 push_matrix(void) {
 #include "orig_asm/pso/system/MatrixStack/push_matrix.inc"
 }
+#else
+s32 push_matrix(void) {
+    GC_Mtx *top = current_matrix;
+    memcpy(top + 1, top, sizeof(GC_Mtx));
+    current_matrix = top + 1;
+    return 1;
+}
+#endif
 
 s32 pop_matrix(void) {
     GC_Mtx *new_top;
@@ -143,13 +210,35 @@ s32 pop_matrix(void) {
     return 1;
 }
 
+#ifdef __MWERKS__
 asm void scale_current_matrix(const f32 *v) {
 #include "orig_asm/pso/system/MatrixStack/scale_current_matrix.inc"
 }
+#else
+void scale_current_matrix(const f32 *v) {
+    f32 (*m)[4] = *current_matrix;
+    s32 i;
+    for (i = 0; i < 3; i++) {
+        m[i][0] *= v[0];
+        m[i][1] *= v[1];
+        m[i][2] *= v[2];
+    }
+}
+#endif
 
+#ifdef __MWERKS__
 asm void post_translate_matrix(const f32 *v) {
 #include "orig_asm/pso/system/MatrixStack/post_translate_matrix.inc"
 }
+#else
+void post_translate_matrix(const f32 *v) {
+    f32 (*m)[4] = *current_matrix;
+    s32 i;
+    for (i = 0; i < 3; i++) {
+        m[i][3] += m[i][0] * v[0] + m[i][1] * v[1] + m[i][2] * v[2];
+    }
+}
+#endif
 }
 
 void swap_gvrt_word(u32 *p) {

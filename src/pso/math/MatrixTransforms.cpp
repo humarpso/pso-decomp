@@ -26,9 +26,18 @@ void copy_matrix(MtxP dest, const f32 (*source)[4]) {
 }
 }
 
+#ifdef __MWERKS__
 asm Vec *subtract_vector(Vec *v, const Vec *sub) {
 #include "orig_asm/pso/math/MatrixTransforms/subtract_vector.inc"
 }
+#else
+Vec *subtract_vector(Vec *v, const Vec *sub) {
+    v->x -= sub->x;
+    v->y -= sub->y;
+    v->z -= sub->z;
+    return v;
+}
+#endif
 
 void euler_zyx_to_quaternion(const s32 *ang, f32 *quat) {
     f32 cos_z;

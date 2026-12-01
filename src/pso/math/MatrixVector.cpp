@@ -16,9 +16,15 @@ void scale_matrix_vec3(u8 *matrix, u8 *vec) {
     scale_matrix((MtxP)matrix, scale->x, scale->y, scale->z);
 }
 
+#ifdef __MWERKS__
 asm f32 vector_length(const Vec *v) {
 #include "orig_asm/pso/math/MatrixVector/vector_length.inc"
 }
+#else
+f32 vector_length(const Vec *v) {
+    return sqrtf(v->x * v->x + v->y * v->y + v->z * v->z);
+}
+#endif
 
 #pragma push
 #pragma scheduling off
@@ -45,9 +51,16 @@ void translate_matrix_vec3(u8 *matrix, u8 *vec) {
 // {0.0f, 1.0f}: matrix_identity reads its 1.0f (the Dolphin SDK keeps the same table as Unit01 in mtx.c).
 static f32 Unit01[] = {0.0f, 1.0f};
 
+#ifdef __MWERKS__
 asm void matrix_identity(MtxP m) {
 #include "orig_asm/pso/math/MatrixVector/matrix_identity.inc"
 }
+#else
+void matrix_identity(MtxP m) {
+    memset(m, 0, sizeof(GC_Mtx));
+    m[0][0] = m[1][1] = m[2][2] = 1.0f;
+}
+#endif
 
 #pragma push
 #pragma scheduling off

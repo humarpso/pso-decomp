@@ -78,17 +78,48 @@ void calc_sphere_bounds(CollisionSphere *sphere, Vec *min, Vec *max) {
 // so the zero word before it is the pair's first element.
 f32 translate_matrix_ps_constants[2] = {0.0f, 1.0f};
 
+#ifdef __MWERKS__
 asm void translate_current_matrix_ps(f32 x, f32 y, f32 z) {
 #include "orig_asm/pso/render/GinjaDrawUtil/translate_current_matrix_ps.inc"
 }
+#else
+void translate_current_matrix_ps(f32 x, f32 y, f32 z) {
+    f32 (*m)[4] = *current_matrix;
+    s32 i;
+    for (i = 0; i < 3; i++) {
+        m[i][3] += m[i][0] * x + m[i][1] * y + m[i][2] * z;
+    }
+}
+#endif
 
+#ifdef __MWERKS__
 asm f32 lookup_sin_cos(s32 angle) {
 #include "orig_asm/pso/render/GinjaDrawUtil/lookup_sin_cos.inc"
 }
+#else
+f32 lookup_sin_cos(s32 angle) {
+    // The assembly also returns the cosine in f2 for rotate_current_matrix_x_ps.
+    return sin_cos_table[(u32)angle & 0xFFFF].sin;
+}
+#endif
 
+#ifdef __MWERKS__
 asm void rotate_current_matrix_x_ps(s32 angle) {
 #include "orig_asm/pso/render/GinjaDrawUtil/rotate_current_matrix_x_ps.inc"
 }
+#else
+void rotate_current_matrix_x_ps(s32 angle) {
+    f32 (*m)[4] = *current_matrix;
+    f32 s = sin_cos_table[(u32)angle & 0xFFFF].sin;
+    f32 c = sin_cos_table[(u32)angle & 0xFFFF].cos;
+    s32 i;
+    for (i = 0; i < 3; i++) {
+        f32 y = m[i][1], z = m[i][2];
+        m[i][1] = c * y + s * z;
+        m[i][2] = c * z - s * y;
+    }
+}
+#endif
 
 #pragma push
 #pragma scheduling off
@@ -125,10 +156,40 @@ void load_list_texture(s32 index, s32 wrap_s, s32 wrap_t, s32 map) {
     GXLoadTexObj(&list_texture_tex_obj, list_texture_map_table[map]);
 }
 
+#ifdef __MWERKS__
 asm void reorder_current_matrix_ps(void) {
 #include "orig_asm/pso/render/GinjaDrawUtil/reorder_current_matrix_ps.inc"
 }
+#else
+void reorder_current_matrix_ps(void) {
+    // Rewrites the current 3x4 in place as its four columns (the paired layout the chunk transforms read).
+    f32 (*m)[4] = *current_matrix;
+    f32 t[12];
+    s32 i;
+    for (i = 0; i < 4; i++) {
+        t[i * 3 + 0] = m[0][i];
+        t[i * 3 + 1] = m[1][i];
+        t[i * 3 + 2] = m[2][i];
+    }
+    memcpy(m, t, sizeof(t));
+}
+#endif
 
+#ifdef __MWERKS__
 asm void push_reordered_matrix_ps(void) {
 #include "orig_asm/pso/render/GinjaDrawUtil/push_reordered_matrix_ps.inc"
 }
+#else
+void push_reordered_matrix_ps(void) {
+    // Pushes the current 3x4 rewritten as its four columns.
+    f32 (*m)[4] = *current_matrix;
+    f32 *dst = (f32 *)*(current_matrix + 1);
+    s32 i;
+    for (i = 0; i < 4; i++) {
+        dst[i * 3 + 0] = m[0][i];
+        dst[i * 3 + 1] = m[1][i];
+        dst[i * 3 + 2] = m[2][i];
+    }
+    current_matrix++;
+}
+#endif

@@ -15,13 +15,28 @@ s8 scene_fog_enable_flag;
 // {0.0f, 1.0f} in .sdata; identity_current_matrix_ps loads the 1.0f.
 f32 identity_matrix_ps_constants[2] = {0.0f, 1.0f};
 
+#ifdef __MWERKS__
 asm void identity_current_matrix_ps(void) {
 #include "orig_asm/pso/render/SceneFog/identity_current_matrix_ps.inc"
 }
+#else
+void identity_current_matrix_ps(void) {
+    f32 (*m)[4] = *current_matrix;
+    memset(m, 0, sizeof(GC_Mtx));
+    m[0][0] = m[1][1] = m[2][2] = 1.0f;
+}
+#endif
 
+#ifdef __MWERKS__
 asm void push_identity_matrix_ps(void) {
 #include "orig_asm/pso/render/SceneFog/push_identity_matrix_ps.inc"
 }
+#else
+void push_identity_matrix_ps(void) {
+    current_matrix++;
+    identity_current_matrix_ps();
+}
+#endif
 
 void enable_scene_fog() {
     scene_fog_enable_flag = 1;

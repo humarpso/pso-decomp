@@ -83,13 +83,25 @@ static const float value0_3 = 0.3f;
 static const float value0_6 = 0.6f;
 static const double i2fMagic = 4.503601774854144E15;
 
+#ifdef __MWERKS__
 asm void DoCrossTalk(s32 *a, s32 *b, f32 start, f32 end) {
 #include "orig_asm/musyx/runtime/StdReverb/reverb/DoCrossTalk.inc"
 }
+#else
+void DoCrossTalk(s32 *a, s32 *b, f32 start, f32 end) {
+    PSP_UNIMPLEMENTED();
+}
+#endif
 
+#ifdef __MWERKS__
 asm void HandleReverb(s32 *sptr, SoundReverb *rv, s32 k) {
 #include "orig_asm/musyx/runtime/StdReverb/reverb/HandleReverb.inc"
 }
+#else
+void HandleReverb(s32 *sptr, SoundReverb *rv, s32 k) {
+    PSP_UNIMPLEMENTED();
+}
+#endif
 
 #pragma push
 #pragma peephole off

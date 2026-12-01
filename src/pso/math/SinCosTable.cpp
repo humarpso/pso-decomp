@@ -13,10 +13,22 @@ f32 round_away_from_zero(f32 value) {
 }
 #pragma pop
 
+#ifdef __MWERKS__
 asm f32 sin_table_lookup(s32 angle) {
 #include "orig_asm/pso/math/SinCosTable/sin_table_lookup.inc"
 }
+#else
+f32 sin_table_lookup(s32 angle) {
+    return sin_cos_table[(u32)angle & 0xFFFF].sin;
+}
+#endif
 
+#ifdef __MWERKS__
 asm f32 cos_table_lookup(s32 angle) {
 #include "orig_asm/pso/math/SinCosTable/cos_table_lookup.inc"
 }
+#else
+f32 cos_table_lookup(s32 angle) {
+    return sin_cos_table[(u32)angle & 0xFFFF].cos;
+}
+#endif

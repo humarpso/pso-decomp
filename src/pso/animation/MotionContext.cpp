@@ -385,13 +385,39 @@ s32 sample_absent_angle_channel(void *out) {
     return 0;
 }
 
+#ifdef __MWERKS__
 asm void convert_color_f32_to_u8(const NJS_ARGB *src, struct _GXColor *dst) {
 #include "orig_asm/pso/animation/MotionContext/convert_color_f32_to_u8.inc"
 }
+#else
+#include <dolphin/gx/GXStruct.h>
 
+// A paired-single store quantized to u8 with scale 8: 1.0 is 256, saturating at 0 and 255.
+static u8 quantize_color_channel(f32 value) {
+    f32 scaled = value * 256.0f;
+    return scaled <= 0.0f ? 0 : scaled >= 255.0f ? 255 : (u8)scaled;
+}
+
+void convert_color_f32_to_u8(const NJS_ARGB *src, struct _GXColor *dst) {
+    dst->a = quantize_color_channel(src->a);
+    dst->r = quantize_color_channel(src->r);
+    dst->g = quantize_color_channel(src->g);
+    dst->b = quantize_color_channel(src->b);
+}
+#endif
+
+#ifdef __MWERKS__
 asm void convert_color_u8_to_f32(const struct _GXColor *src, NJS_ARGB *dst) {
 #include "orig_asm/pso/animation/MotionContext/convert_color_u8_to_f32.inc"
 }
+#else
+void convert_color_u8_to_f32(const struct _GXColor *src, NJS_ARGB *dst) {
+    dst->a = src->a / 256.0f;
+    dst->r = src->r / 256.0f;
+    dst->g = src->g / 256.0f;
+    dst->b = src->b / 256.0f;
+}
+#endif
 
 MotionKeySampler motion_sampler_function_table[3] = {
     interpolate_motion_vector_keys, interpolate_spline_cyclic_cubic, interpolate_motion_vector_keys_xy

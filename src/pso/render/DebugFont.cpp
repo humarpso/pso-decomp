@@ -199,9 +199,17 @@ void render_debug_text(u32 enabled) {
 #pragma pop
 extern "C" {
 
+#ifdef __MWERKS__
 asm void vec3_add_to(Vec *dst, const Vec *src) {
 #include "orig_asm/pso/render/DebugFont/vec3_add_to.inc"
 }
+#else
+void vec3_add_to(Vec *dst, const Vec *src) {
+    dst->x += src->x;
+    dst->y += src->y;
+    dst->z += src->z;
+}
+#endif
 
 #pragma push
 #pragma scheduling off
@@ -236,9 +244,15 @@ void get_current_matrix(GC_Mtx *dest) {
 }
 #pragma pop
 
+#ifdef __MWERKS__
 asm f32 vec3_dot(const Vec *a, const Vec *b) {
 #include "orig_asm/pso/render/DebugFont/vec3_dot.inc"
 }
+#else
+f32 vec3_dot(const Vec *a, const Vec *b) {
+    return a->x * b->x + a->y * b->y + a->z * b->z;
+}
+#endif
 
 #pragma push
 #pragma scheduling off
@@ -251,9 +265,22 @@ void invert_matrix_in_place(MtxP matrix) {
 }
 #pragma pop
 
+#ifdef __MWERKS__
 asm f32 vec3_cross(const Vec *a, const Vec *b, Vec *out) {
 #include "orig_asm/pso/render/DebugFont/vec3_cross.inc"
 }
+#else
+f32 vec3_cross(const Vec *a, const Vec *b, Vec *out) {
+    // Writes a x b and returns its length.
+    f32 x = a->y * b->z - a->z * b->y;
+    f32 y = a->z * b->x - a->x * b->z;
+    f32 z = a->x * b->y - a->y * b->x;
+    out->x = x;
+    out->y = y;
+    out->z = z;
+    return sqrtf(x * x + y * y + z * z);
+}
+#endif
 
 #pragma push
 #pragma scheduling off
