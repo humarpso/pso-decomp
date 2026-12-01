@@ -1,0 +1,192 @@
+# PSP build of the Phantasy Star Online Episode I & II Plus decompilation.
+#
+# Compiles the game code under src/ with the PSP toolchain into EBOOT.PBP. The
+# GameCube SDK, MSL C library, PowerPC runtime and MetroTRK under libs/ are not
+# built: psp/ provides the platform layer the game calls instead.
+#
+# The game data is not linked into the executable. The `pack` target lays out
+# the contents of a PSP UMD under pack/psp/ (the executable, PARAM.SFO and the
+# disc files from orig/GPOE8P/), ready to be turned into an ISO.
+#
+# Configure and build (PSPDEV must point at the PSP toolchain):
+#   psp-cmake -S . -B build/psp -G Ninja
+#   cmake --build build/psp            # EBOOT.PBP
+#   cmake --build build/psp -t pack    # pack/psp/
+
+cmake_minimum_required(VERSION 3.20)
+
+project(pso_psp C CXX)
+
+if(NOT PSP)
+    message(FATAL_ERROR
+        "This CMakeLists.txt builds the PSP version only. Configure with psp-cmake:\n"
+        "  psp-cmake -S . -B build/psp -G Ninja\n"
+        "The GameCube build uses configure.py and ninja.")
+endif()
+
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE RelWithDebInfo CACHE STRING "" FORCE)
+endif()
+
+set(PSO_TITLE "Phantasy Star Online Episode I and II Plus" CACHE STRING "Title shown in the PSP menu (no shell metacharacters: pspsdk passes it to a shell)")
+set(PSO_DISC_ID "ULUS99999" CACHE STRING "Disc ID written to PARAM.SFO and UMD_DATA.BIN")
+set(PSO_PACK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/pack/psp" CACHE PATH "Where the pack target lays out the UMD contents")
+
+# The extracted GameCube disc: orig/GPOE8P/P-GPOE/ (wit) or orig/GPOE8P/full-extract/P-GPOE/.
+set(PSO_DISC_FILES "" CACHE PATH "files/ directory of the extracted GameCube disc")
+if(NOT PSO_DISC_FILES)
+    foreach(candidate
+            "${CMAKE_CURRENT_SOURCE_DIR}/orig/GPOE8P/P-GPOE/files"
+            "${CMAKE_CURRENT_SOURCE_DIR}/orig/GPOE8P/full-extract/P-GPOE/files")
+        if(IS_DIRECTORY "${candidate}")
+            set(PSO_DISC_FILES "${candidate}" CACHE PATH "files/ directory of the extracted GameCube disc" FORCE)
+            break()
+        endif()
+    endforeach()
+endif()
+
+# ---------------------------------------------------------------------------
+# Sources
+# ---------------------------------------------------------------------------
+
+file(GLOB_RECURSE PSO_GAME_SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/*.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp")
+
+include(psp/cmake/excluded_sources.cmake)
+foreach(excluded IN LISTS PSO_PSP_EXCLUDED_SOURCES)
+    list(REMOVE_ITEM PSO_GAME_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/${excluded}")
+endforeach()
+
+# The PSP platform layer: hand-written code (psp/src/) and the generated stubs
+# for what it does not implement yet (psp/stubs/, psp/tools/gen_stubs.py).
+file(GLOB_RECURSE PSO_PSP_SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/psp/src/*.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/psp/src/*.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/psp/stubs/*.cpp")
+
+# ---------------------------------------------------------------------------
+# Compiler settings shared by the game code and the platform layer
+# ---------------------------------------------------------------------------
+
+add_library(pso_code_settings INTERFACE)
+
+target_include_directories(pso_code_settings INTERFACE
+    "${CMAKE_CURRENT_SOURCE_DIR}/psp/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${CMAKE_CURRENT_SOURCE_DIR}/libs/dolphin/include")
+
+# The game's own view of the C library goes last, so newlib's headers (the C
+# library that is actually linked) win and only the extras come from here.
+target_compile_options(pso_code_settings INTERFACE
+    "SHELL:-idirafter ${CMAKE_CURRENT_SOURCE_DIR}/include/clib"
+    "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/psp/include/psp_compat.h"
+    -G0                 # no $gp-relative small data: far more small globals than its 64 KB reach
+    -fsigned-char       # the game code was built with -char signed
+    -fno-strict-aliasing
+    $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions -fno-rtti -fno-threadsafe-statics>)
+
+option(PSO_PSP_LAYOUT_ASSERTS "Keep the GameCube struct layout checks (LAYOUT_ASSERT)" OFF)
+if(PSO_PSP_LAYOUT_ASSERTS)
+    target_compile_definitions(pso_code_settings INTERFACE PSO_PSP_LAYOUT_ASSERTS)
+endif()
+
+# ---------------------------------------------------------------------------
+# Game code
+# ---------------------------------------------------------------------------
+
+add_library(pso_game OBJECT ${PSO_GAME_SOURCES})
+target_link_libraries(pso_game PRIVATE pso_code_settings)
+
+# MusyX was compiled as C++ (-lang=c++), .c files included.
+file(GLOB_RECURSE PSO_MUSYX_C_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/musyx/*.c")
+set_source_files_properties(${PSO_MUSYX_C_SOURCES} PROPERTIES LANGUAGE CXX)
+
+set_target_properties(pso_game PROPERTIES
+    C_STANDARD 11
+    C_EXTENSIONS ON
+    CXX_STANDARD 98
+    CXX_EXTENSIONS ON)
+
+# CodeWarrior accepted what GCC calls errors in a few places (mismatched
+# redeclarations, narrowing); the GameCube build is the one that checks them.
+target_compile_options(pso_game PRIVATE -fpermissive -w)
+
+# The game's main() becomes pso_main(); psp/src/main.cpp is the PSP entry point.
+target_compile_definitions(pso_game PRIVATE main=pso_main)
+
+# ---------------------------------------------------------------------------
+# Executable
+# ---------------------------------------------------------------------------
+
+add_executable(pso ${PSO_PSP_SOURCES} $<TARGET_OBJECTS:pso_game>)
+target_link_libraries(pso PRIVATE pso_code_settings)
+set_target_properties(pso PROPERTIES
+    C_STANDARD 11
+    C_EXTENSIONS ON
+    CXX_STANDARD 11
+    CXX_EXTENSIONS ON)
+
+target_link_libraries(pso PRIVATE
+    pspdebug pspdisplay pspge pspctrl pspaudio pspgu pspgum psppower pspumd psprtc
+    pspnet pspnet_inet pspnet_apctl pspnet_resolver psputility
+    m)
+
+create_pbp_file(
+    TARGET pso
+    TITLE "${PSO_TITLE}"
+    BUILD_PRX)
+
+# ---------------------------------------------------------------------------
+# UMD contents: pack/psp/
+# ---------------------------------------------------------------------------
+#
+#   UMD_DATA.BIN              disc ID
+#   PSP_GAME/PARAM.SFO        title, disc ID, category UG (UMD game)
+#   PSP_GAME/SYSDIR/EBOOT.BIN the executable (PRX)
+#   PSP_GAME/SYSDIR/BOOT.BIN  same, for loaders that boot it
+#   PSP_GAME/USRDIR/          the game data, as on the GameCube disc's files/
+
+set(PSO_PACK_SFO "${CMAKE_CURRENT_BINARY_DIR}/pack/PARAM.SFO")
+add_custom_command(
+    OUTPUT "${PSO_PACK_SFO}"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/pack"
+    COMMAND "${PSPDEV}/bin/mksfoex" -d MEMSIZE=1 -s CATEGORY=UG -s "DISC_ID=${PSO_DISC_ID}"
+            -s DISC_VERSION=1.00 -s APP_VER=01.00 -s PSP_SYSTEM_VER=6.60
+            "${PSO_TITLE}" "${PSO_PACK_SFO}"
+    VERBATIM)
+
+set(PSO_PACK_UMD_DATA "${CMAKE_CURRENT_BINARY_DIR}/pack/UMD_DATA.BIN")
+add_custom_command(
+    OUTPUT "${PSO_PACK_UMD_DATA}"
+    COMMAND ${CMAKE_COMMAND} -DID=${PSO_DISC_ID} -DOUT=${PSO_PACK_UMD_DATA}
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/psp/cmake/umd_data.cmake"
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/psp/cmake/umd_data.cmake"
+    VERBATIM)
+
+add_custom_target(pack_exe
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${PSO_PACK_DIR}/PSP_GAME/SYSDIR"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:pso>.prx" "${PSO_PACK_DIR}/PSP_GAME/SYSDIR/EBOOT.BIN"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:pso>.prx" "${PSO_PACK_DIR}/PSP_GAME/SYSDIR/BOOT.BIN"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PSO_PACK_SFO}" "${PSO_PACK_DIR}/PSP_GAME/PARAM.SFO"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PSO_PACK_UMD_DATA}" "${PSO_PACK_DIR}/UMD_DATA.BIN"
+    DEPENDS pso "${PSO_PACK_SFO}" "${PSO_PACK_UMD_DATA}"
+    COMMENT "Laying out the executable under ${PSO_PACK_DIR}"
+    VERBATIM)
+
+if(PSO_DISC_FILES)
+    add_custom_target(pack_data
+        COMMAND ${CMAKE_COMMAND} -DSRC=${PSO_DISC_FILES} -DDST=${PSO_PACK_DIR}/PSP_GAME/USRDIR
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/psp/cmake/pack_data.cmake"
+        COMMENT "Copying the game data from ${PSO_DISC_FILES}"
+        VERBATIM)
+else()
+    add_custom_target(pack_data
+        COMMAND ${CMAKE_COMMAND} -E echo
+                "No extracted disc found under orig/GPOE8P/; set PSO_DISC_FILES to its files/ directory."
+        COMMAND ${CMAKE_COMMAND} -E false
+        VERBATIM)
+endif()
+
+add_custom_target(pack DEPENDS pack_exe pack_data)

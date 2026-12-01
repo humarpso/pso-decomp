@@ -37,3 +37,6 @@ __pycache__/
 .idea/
 *.swp
 .DS_Store
+
+# PSP build: the UMD contents the pack target lays out
+pack/
