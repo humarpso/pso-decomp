@@ -8,7 +8,7 @@ from __future__ import annotations
 import struct
 
 from .. import prs
-from . import ninja, texture
+from . import ninja, rel, texture
 from .containers import rebuild_afs, rebuild_bml, rebuild_gsl
 
 
@@ -26,6 +26,15 @@ def convert_plain(name: str, data: bytes) -> bytes | None:
         converted, skipped = ninja.convert_chunk_file(data)
         if skipped:
             raise NotConverted("Ninja chunks not converted yet: " + ", ".join(sorted(set(skipped))))
+        return converted
+    if rel.family(name) is not None:
+        try:
+            stats: dict = {}
+            converted = rel.convert_rel(name, data, stats)
+        except (ValueError, struct.error) as e:
+            raise NotConverted(f"REL: {e}")
+        if stats.get("uncovered"):
+            raise NotConverted(f"REL walker leaves bytes unexplained in {name}")
         return converted
     if data[:4] == b"AFS\0":
         return rebuild_afs(data, convert_entry)

@@ -72,6 +72,16 @@ class Body:
         self.pointers = set(p for p in pointers if p + 4 <= len(data))
         self.targets = sorted({self.u32(p) for p in self.pointers if 0 < self.u32(p) < len(data)})
 
+    def ptr(self, off: int) -> int | None:
+        """The target of the pointer word at off, or None if it holds none.
+        With a pointer list, a listed word is a pointer whatever it holds (0
+        is the start of the data); without one, 0 is NULL."""
+        if not self.valid(off):
+            return None
+        if self.pointers:
+            return self.u32(off) if off in self.pointers else None
+        return self.u32(off) or None
+
     def u32(self, off: int) -> int:
         return struct.unpack_from(">I", self.orig, off)[0]
 
@@ -92,6 +102,32 @@ class Body:
             if self.valid(o, 2) and not self.done[o]:
                 self.out[o:o + 2] = self.orig[o:o + 2][::-1]
                 self.done[o:o + 2] = b"\1\1"
+
+    def keep(self, off: int, size: int) -> None:
+        """Marks bytes that need no swapping (bytes, strings) as handled."""
+        for o in range(max(0, off), min(off + size, len(self.orig))):
+            self.done[o] = 1
+
+    def keep_all_but_pointers(self) -> None:
+        """Marks every byte outside the pointer words as needing no swap."""
+        inside = bytearray(len(self.orig))
+        for p in self.pointers:
+            inside[p:p + 4] = b"\1\1\1\1"
+        for o in range(len(self.orig)):
+            if not inside[o]:
+                self.done[o] = 1
+
+    def uncovered(self) -> list[tuple[int, int]]:
+        """The runs of nonzero bytes no walker claimed: (offset, length)."""
+        runs, start = [], None
+        for o in range(len(self.orig) + 1):
+            open_ = o < len(self.orig) and not self.done[o] and self.orig[o] != 0
+            if open_ and start is None:
+                start = o
+            elif not open_ and start is not None:
+                runs.append((start, o - start))
+                start = None
+        return runs
 
     def region_end(self, off: int) -> int:
         """Where the block at off ends: the next pointer target, or the body's end."""
@@ -160,11 +196,11 @@ def convert_polygon_list(b: Body, off: int) -> None:
 def convert_chunk_model(b: Body, off: int) -> None:
     if not b.valid(off, 24) or b.done[off]:
         return
-    vlist, plist = b.u32(off), b.u32(off + 4)
+    vlist, plist = b.ptr(off), b.ptr(off + 4)
     b.swap32(off, 6)
-    if vlist and b.valid(vlist):
+    if vlist is not None and b.valid(vlist):
         convert_vertex_list(b, vlist)
-    if plist and b.valid(plist, 2):
+    if plist is not None and b.valid(plist, 2):
         convert_polygon_list(b, plist)
 
 
@@ -175,13 +211,13 @@ def convert_object_tree(b: Body, root: int = 0) -> int:
         if off in seen or not b.valid(off, 52):
             continue
         seen.add(off)
-        model, child, sibling = b.u32(off + 4), b.u32(off + 44), b.u32(off + 48)
+        model, child, sibling = b.ptr(off + 4), b.ptr(off + 44), b.ptr(off + 48)
         b.swap32(off, 13)
-        if model:
+        if model is not None:
             convert_chunk_model(b, model)
-        if sibling:
+        if sibling is not None:
             stack.append(sibling)
-        if child:
+        if child is not None:
             stack.append(child)
     return len(seen)
 
@@ -193,10 +229,16 @@ def convert_object_tree(b: Body, root: int = 0) -> int:
 def convert_texlist(b: Body, off: int = 0) -> None:
     if not b.valid(off, 8):
         return
-    names, count = b.u32(off), b.u32(off + 4)
+    names, count = b.ptr(off), b.u32(off + 4)
     b.swap32(off, 2)
-    if names and count < 4096:
-        b.swap32(names, 3 * count)
+    if names is not None and count < 4096:
+        for i in range(count):
+            t = names + 12 * i
+            name = b.ptr(t)
+            b.swap32(t, 3)
+            if name is not None:  # the file name: bytes, NUL-terminated
+                end = b.orig.find(b"\0", name)
+                b.keep(name, (end if end >= 0 else len(b.orig)) - name + 1)
 
 
 # ---------------------------------------------------------------------------
@@ -226,13 +268,13 @@ def _angle_keys_are_short(b: Body, keys: int, count: int, frames: int) -> bool:
 def convert_motion(b: Body, off: int = 0) -> None:
     if not b.valid(off, 12):
         return
-    mdata, frames = b.u32(off), b.u32(off + 4)
+    mdata, frames = b.ptr(off), b.u32(off + 4)
     mtype, inp_fn = b.u16(off + 8), b.u16(off + 10)
     b.swap32(off, 2)
     b.swap16(off + 8, 2)
     channels = inp_fn & ~0xC0 & 0xFF
     kinds = [kind for bit, kind in MOTION_CHANNELS if mtype & bit][:channels]
-    if not mdata or not channels or not b.valid(mdata, channels * 8):
+    if mdata is None or not channels or not b.valid(mdata, channels * 8):
         return
     row_bytes = channels * 8
     rows = (b.region_end(mdata) - mdata) // row_bytes
@@ -240,8 +282,8 @@ def convert_motion(b: Body, off: int = 0) -> None:
         row = mdata + r * row_bytes
         b.swap32(row, 2 * channels)
         for c, kind in enumerate(kinds):
-            keys, count = b.u32(row + 4 * c), b.u32(row + 4 * (channels + c))
-            if not keys or not count or count > 0x10000 or not b.valid(keys):
+            keys, count = b.ptr(row + 4 * c), b.u32(row + 4 * (channels + c))
+            if keys is None or not count or count > 0x10000 or not b.valid(keys):
                 continue
             if kind == "f":
                 b.swap32(keys, 4 * count)
@@ -251,14 +293,15 @@ def convert_motion(b: Body, off: int = 0) -> None:
                 b.swap32(keys, 2 * count)
             elif kind == "a":
                 if _angle_keys_are_short(b, keys, count, frames):
-                    b.swap16(keys, 4 * count)
+                    # through the array's end: a few hold more keys than their count
+                    b.swap16(keys, max(4 * count, (b.region_end(keys) - keys) // 2))
                 else:
                     b.swap32(keys, 4 * count)
             elif kind == "p":
                 for k in range(count):
                     b.swap32(keys + 8 * k, 2)
-                    arr = b.u32(keys + 8 * k + 4)
-                    if arr and b.valid(arr):
+                    arr = b.ptr(keys + 8 * k + 4)
+                    if arr is not None and b.valid(arr):
                         b.swap32(arr, (b.region_end(arr) - arr) // 4)
 
 

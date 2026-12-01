@@ -117,10 +117,21 @@ def _sha1(path: Path) -> str:
     return h.hexdigest()
 
 
+SOURCE_ROOT: Path | None = None
+
+
+def read_source(rel: str) -> bytes:
+    """Another source file, for converters whose input spans two files
+    (Text*.pr2 needs its .pr3's pointer list)."""
+    return (Path(SOURCE_ROOT) / rel).read_bytes()
+
+
 def _convert_one(args: tuple[str, str, str]) -> tuple[Outcome, bytes | None]:
     """Runs in a worker process: converts one file, returns the outcome and
     the converted bytes (None when the input is copied or dropped)."""
+    global SOURCE_ROOT
     src_root, rel, _ = args
+    SOURCE_ROOT = Path(src_root)
     from . import formats  # noqa: F401  (registers the converters in the worker)
     c = find_converter(rel)
     data = (Path(src_root) / rel).read_bytes()
