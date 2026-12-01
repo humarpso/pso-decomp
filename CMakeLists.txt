@@ -134,7 +134,8 @@ find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
 set(PSO_EMBEDDED_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
 set(PSO_EMBEDDED_FILES
     "${PSO_EMBEDDED_DIR}/psp_embedded/lobby_font_texture_prs_data.inc"
-    "${PSO_EMBEDDED_DIR}/psp_embedded/debug_font_texture_i4.inc")
+    "${PSO_EMBEDDED_DIR}/psp_embedded/debug_font_texture_i4.inc"
+    "${PSO_EMBEDDED_DIR}/psp_embedded/tables.inc")
 file(GLOB PSO_RESOURCE_TOOL_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/psp/tools/psp_resources/*.py"
     "${CMAKE_CURRENT_SOURCE_DIR}/psp/tools/psp_resources/formats/*.py"

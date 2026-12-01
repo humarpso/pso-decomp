@@ -228,6 +228,17 @@ void get_render_mode_for_tv_format(GXRenderModeObj *render_mode, GXRenderModeObj
     GXAdjustForOverscan(render_mode, out, 0, 0);
 }
 
+#ifdef __PSP__
+/* Built at build time (psp/tools/embedded_resources.py): the same table,
+ * as read-only data. */
+static const SinCosPair psp_sin_cos_table[0x10000] = {
+#include "psp_embedded/tables.inc"
+};
+
+void init_sin_cos_table(void) {
+    sin_cos_table = (SinCosPair *)psp_sin_cos_table;
+}
+#else
 #pragma push
 #pragma optimize_for_size on
 #pragma use_lmw_stmw off
@@ -249,6 +260,7 @@ void init_sin_cos_table(void) {
     }
 }
 #pragma pop
+#endif
 
 u32 lbl_8058D520[2];
 ScreenProjection screen_projection;
