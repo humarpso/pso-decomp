@@ -248,10 +248,12 @@ s32 ADXF_Stop(AdxfHandle *adxf) {
 }
 
 s32 ADXF_ReadNw(AdxfHandle *file, s32 sectors, void *destination) {
+#ifndef __PSP__  // the GameCube's DVD DMA needs 32-byte alignment; the PSP's sceIo reads do not
     if ((uaddr)destination & 0x1F) {
         adxerr_report("E0120401:'buf' isn't 32byte alignment.(ADXF_ReadNw)");
         return -3;
     }
+#endif
     return ADXF_ReadNw32(file, sectors, destination);
 }
 // ADXF_ReadNw32 (named by its messages)
