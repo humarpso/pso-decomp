@@ -84,7 +84,7 @@ def _pr3_pointers(pr3: bytes) -> list[int]:
     return out
 
 
-@converter("text-pr2", ["Text*.pr2"], version=1)
+@converter("text-pr2", ["Text*.pr2"], version=2)
 def text_pr2(rel: str, data: bytes):
     """Text tables: char pointers (little-endian) and single-byte text."""
     try:
@@ -93,8 +93,32 @@ def text_pr2(rel: str, data: bytes):
     except (OSError, ValueError, struct.error) as e:
         return Pending(f"text: {e}")
     b = Body(image, _pr3_pointers(pr3))
+    _swap_keyboard_layout(b, struct.unpack_from(">I", pr3, 0x10)[0])
     b.keep_all_but_pointers()  # text; finish() swaps the pointer words
     return Converted(encrypt(b.finish(), seed))
+
+
+KEYBOARD_PAGE_KEYS = 7 * 16  # TWindowKeyBoardSoft: 7 rows of 16 keys
+
+
+def _swap_keyboard_layout(b: Body, root: int) -> None:
+    """The root's first entry is the soft keyboard's layout (TLanguage.cpp,
+    SoftKeyboardLayout): page count and tab width bytes, then the page table,
+    each page 7 x 16 u16 Shift-JIS key codes the game reads as numbers."""
+    layout = b.ptr(root)
+    if layout is None:
+        return
+    b.keep(layout, 4)
+    pages = b.ptr(layout + 4)
+    if pages is None:
+        return
+    end = min(b.region_end(pages), pages + 4 * b.orig[layout])  # page_count entries
+    entry = pages
+    while entry + 4 <= end and entry in b.pointers:
+        page = b.ptr(entry)
+        if page is not None:
+            b.swap16(page, min(KEYBOARD_PAGE_KEYS, (b.region_end(page) - page) // 2))
+        entry += 4
 
 
 @converter("text-pr3", ["Text*.pr3"], version=1)
