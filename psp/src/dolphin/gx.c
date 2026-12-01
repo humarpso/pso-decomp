@@ -246,51 +246,6 @@ u32 GXSetDispCopyYScale(f32 vscale) {
     return (u32)(480.0f * vscale);
 }
 
-/* ---------------------------------------------------------------------------
- * Textures
- * ------------------------------------------------------------------------- */
-
-/* The bytes a texture takes in GX's tiled layout: 32-byte tiles of 8x8 texels
- * (4-bit formats), 8x4 (8-bit) or 4x4 (16-bit), and 4x4 tiles of 64 bytes
- * for RGBA8. With mipmaps, every level down to max_lod. */
-u32 GXGetTexBufferSize(u16 width, u16 height, u32 format, GXBool mipmap, u8 max_lod) {
-    u32 shift_w, shift_h, tile_bytes = 32, size = 0, levels, i;
-    u32 w = width, h = height;
-    switch (format) {
-    case GX_TF_I4:
-    case GX_TF_C4:
-    case GX_TF_CMPR:
-        shift_w = 3;
-        shift_h = 3;
-        break;
-    case GX_TF_I8:
-    case GX_TF_IA4:
-    case GX_TF_C8:
-        shift_w = 3;
-        shift_h = 2;
-        break;
-    case GX_TF_RGBA8:
-        shift_w = 2;
-        shift_h = 2;
-        tile_bytes = 64;
-        break;
-    default:
-        shift_w = 2;
-        shift_h = 2;
-        break;
-    }
-    levels = mipmap ? max_lod : 1;
-    for (i = 0; i < levels; i++) {
-        size += ((w + (1u << shift_w) - 1) >> shift_w) * ((h + (1u << shift_h) - 1) >> shift_h) * tile_bytes;
-        if (w == 1 && h == 1) {
-            break;
-        }
-        w = w > 1 ? w >> 1 : 1;
-        h = h > 1 ? h >> 1 : 1;
-    }
-    return size;
-}
-
 GXTlutRegionCallback GXSetTlutRegionCallback(GXTlutRegionCallback f) {
     GXTlutRegionCallback previous = tlut_region_callback;
     tlut_region_callback = f;

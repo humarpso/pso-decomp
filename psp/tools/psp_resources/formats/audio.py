@@ -39,6 +39,7 @@ import tempfile
 
 from ..core import Converted, Pending, converter
 from ..native import tool
+from .containers import rebuild_afs
 
 RATE = 44100
 BITRATE = 128
@@ -46,7 +47,6 @@ FRAME_SAMPLES = 1152
 ENCODER_DELAY = 576  # LAME's, for MPEG-1 Layer III
 DECODER_DELAY = 529  # a standard Layer III decoder's (528 + 1)
 RESTART_FRAMES = 3   # frames decoded before a loop start: reservoir (<= 511 bytes) and overlap
-AFS_ALIGN = 0x800
 
 _BITRATES = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0]
 _RATES = [44100, 48000, 32000, 0]
@@ -131,36 +131,10 @@ def adx(rel: str, data: bytes):
     return Converted(adx_to_mp3(data))
 
 
-@converter("afs-audio", ["slbgm_*.afs"], version=3)
+@converter("afs-audio", ["slbgm_*.afs"], version=4)
 def afs_audio(rel: str, data: bytes):
     """AFS archive of ADX streams: every entry re-encoded as MP3."""
-    if data[:4] != b"AFS\0":
-        return Pending("not an AFS archive")
-    count = struct.unpack_from("<I", data, 4)[0]
-    entries = [struct.unpack_from("<II", data, 8 + 8 * i) for i in range(count)]
-    dir_offset, dir_size = struct.unpack_from("<II", data, 8 + 8 * count)
-    bodies = []
-    for offset, size in entries:
-        body = data[offset:offset + size]
-        bodies.append(adx_to_mp3(body) if is_adx(body) else body)
-
-    header_size = entries[0][0] if entries else AFS_ALIGN
-    out = bytearray(data[:header_size])
-    table = []
-    for body in bodies:
-        table.append((len(out), len(body)))
-        out += body
-        out += bytes(-len(out) % AFS_ALIGN)
-    if dir_offset:
-        directory = bytearray(data[dir_offset:dir_offset + dir_size])
-        # Each 0x30-byte record ends with the entry's size.
-        for i, (_, size) in enumerate(table):
-            if i * 0x30 + 0x30 <= len(directory):
-                struct.pack_into("<I", directory, i * 0x30 + 0x2C, size)
-        dir_offset = len(out)
-        out += directory
-        out += bytes(-len(out) % AFS_ALIGN)
-    for i, (offset, size) in enumerate(table):
-        struct.pack_into("<II", out, 8 + 8 * i, offset, size)
-    struct.pack_into("<II", out, 8 + 8 * count, dir_offset, dir_size)
-    return Converted(bytes(out))
+    converted = rebuild_afs(data, lambda name, body: adx_to_mp3(body) if is_adx(body) else None)
+    if converted is None:
+        return Pending("AFS archive without ADX streams")
+    return Converted(converted)

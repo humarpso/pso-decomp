@@ -1,0 +1,242 @@
+/* Dolphin SDK GX textures on the PSP. The game's textures arrive already in
+ * the PSP's layouts (psp/tools/psp_resources/formats/texture.py, layout in
+ * gx_texture_layout.h): GXGetTexBufferSize gives the game those sizes, so it
+ * allocates and copies the converted texels exactly, and GXLoadTexObj points
+ * the GE at them. Palettes (TLUTs) are converted the same way: GX_TL_RGB565
+ * entries are 5650, GX_TL_IA8 and GX_TL_RGB5A3 entries 4444.
+ *
+ * The GE has one texture unit: GX_TEXMAP0 is bound; the other maps are kept
+ * for the drawing code, which decides what a TEV setup turns into. */
+
+#include <string.h>
+
+#include <pspgu.h>
+#include <psputils.h>
+
+#include <dolphin/gx.h>
+#include <dolphin/os.h>
+
+#include "gx_internal.h"
+#include "gx_texture_layout.h"
+
+#define MAX_TLUTS 128
+#define MAX_MAPS 8
+
+/* What a GXTexObj (32 bytes the game allocates) holds here. */
+typedef struct {
+    void *image;
+    u16 width, height;
+    u8 format;   /* GX texture format */
+    u8 wrap_s, wrap_t;
+    u8 levels;   /* mipmap levels in the data */
+    u8 min_filter, mag_filter;
+    u8 indexed;
+    u8 pad;
+    u32 tlut_name;
+    f32 lod_bias;
+} PspTexObj;
+
+/* What a GXTlutObj (12 bytes) holds here. */
+typedef struct {
+    void *entries;
+    u16 format; /* GX TLUT format */
+    u16 count;
+} PspTlutObj;
+
+static PspTlutObj tluts[MAX_TLUTS];
+static PspTexObj maps[MAX_MAPS];
+
+/* The fixed palettes of the formats that are not indexed on the GameCube:
+ * I4 and I8 as grey (intensity in every channel), IA4 as 4444 (intensity in
+ * the colour, alpha in the top bits). */
+static u32 grey16[16] __attribute__((aligned(16)));
+static u32 grey256[256] __attribute__((aligned(16)));
+static u16 ia4_palette[256] __attribute__((aligned(16)));
+static int palettes_ready;
+
+static void init_palettes(void) {
+    int i;
+    for (i = 0; i < 16; i++) {
+        u32 v = (u32)(i * 17);
+        grey16[i] = v | v << 8 | v << 16 | v << 24;
+    }
+    for (i = 0; i < 256; i++) {
+        u32 v = (u32)i;
+        u16 intensity = (u16)(i & 0xF), alpha = (u16)(i >> 4);
+        grey256[i] = v | v << 8 | v << 16 | v << 24;
+        ia4_palette[i] = (u16)(intensity | intensity << 4 | intensity << 8 | alpha << 12);
+    }
+    sceKernelDcacheWritebackRange(grey16, sizeof(grey16));
+    sceKernelDcacheWritebackRange(grey256, sizeof(grey256));
+    sceKernelDcacheWritebackRange(ia4_palette, sizeof(ia4_palette));
+    palettes_ready = 1;
+}
+
+static PspTexObj *tex(GXTexObj *obj) {
+    return (PspTexObj *)obj;
+}
+
+/* ---------------------------------------------------------------------------
+ * Sizes
+ * ------------------------------------------------------------------------- */
+
+static int level_count(u16 width, u16 height, GXBool mipmap, u8 max_lod) {
+    int levels;
+    if (!mipmap) {
+        return 1;
+    }
+    levels = gxl_full_chain(width, height);
+    if (max_lod >= 1 && max_lod < levels) {
+        levels = max_lod;
+    }
+    return levels;
+}
+
+/* The bytes the texture's texels take in its PSP layout. */
+u32 GXGetTexBufferSize(u16 width, u16 height, u32 format, GXBool mipmap, u8 max_lod) {
+    GxlLayout layout;
+    gxl_layout((int)format, width, height, level_count(width, height, mipmap, max_lod), &layout);
+    return layout.total;
+}
+
+/* ---------------------------------------------------------------------------
+ * Texture objects
+ * ------------------------------------------------------------------------- */
+
+void GXInitTexObj(GXTexObj *obj, void *image_ptr, u16 width, u16 height, GXTexFmt format, GXTexWrapMode wrap_s,
+                  GXTexWrapMode wrap_t, u8 mipmap) {
+    PspTexObj *t = tex(obj);
+    memset(t, 0, sizeof(*t));
+    t->image = image_ptr;
+    t->width = width;
+    t->height = height;
+    t->format = (u8)format;
+    t->wrap_s = (u8)wrap_s;
+    t->wrap_t = (u8)wrap_t;
+    t->levels = (u8)level_count(width, height, mipmap, 100);
+    t->min_filter = mipmap ? GX_LIN_MIP_LIN : GX_LINEAR;
+    t->mag_filter = GX_LINEAR;
+    t->tlut_name = 0xFFFFFFFF;
+}
+
+void GXInitTexObjCI(GXTexObj *obj, void *image_ptr, u16 width, u16 height, GXCITexFmt format, GXTexWrapMode wrap_s,
+                    GXTexWrapMode wrap_t, u8 mipmap, u32 tlut_name) {
+    GXInitTexObj(obj, image_ptr, width, height, (GXTexFmt)format, wrap_s, wrap_t, mipmap);
+    tex(obj)->indexed = 1;
+    tex(obj)->tlut_name = tlut_name;
+}
+
+void GXInitTexObjLOD(GXTexObj *obj, GXTexFilter min_filt, GXTexFilter mag_filt, f32 min_lod, f32 max_lod,
+                     f32 lod_bias, GXBool bias_clamp, GXBool do_edge_lod, GXAnisotropy max_aniso) {
+    PspTexObj *t = tex(obj);
+    (void)min_lod;
+    (void)bias_clamp;
+    (void)do_edge_lod;
+    (void)max_aniso;
+    t->min_filter = (u8)min_filt;
+    t->mag_filter = (u8)mag_filt;
+    t->lod_bias = lod_bias;
+    if (max_lod >= 0.0f && (int)max_lod + 1 < t->levels) {
+        t->levels = (u8)((int)max_lod + 1);
+    }
+}
+
+void GXInitTlutObj(GXTlutObj *tlut_obj, void *lut, GXTlutFmt fmt, u16 n_entries) {
+    PspTlutObj *t = (PspTlutObj *)tlut_obj;
+    t->entries = lut;
+    t->format = (u16)fmt;
+    t->count = n_entries;
+}
+
+void GXLoadTlut(GXTlutObj *obj, u32 idx) {
+    tluts[idx % MAX_TLUTS] = *(PspTlutObj *)obj;
+}
+
+/* Texels and palettes come through DCFlushRange, as on the GameCube; the GE
+ * also caches textures, which this empties. */
+void GXInvalidateTexAll(void) {
+    sceGuTexFlush();
+}
+
+/* ---------------------------------------------------------------------------
+ * Binding
+ * ------------------------------------------------------------------------- */
+
+static int psp_filter(u8 filter) {
+    switch (filter) {
+    case GX_NEAR:
+        return GU_NEAREST;
+    case GX_LINEAR:
+        return GU_LINEAR;
+    case GX_NEAR_MIP_NEAR:
+        return GU_NEAREST_MIPMAP_NEAREST;
+    case GX_LIN_MIP_NEAR:
+        return GU_LINEAR_MIPMAP_NEAREST;
+    case GX_NEAR_MIP_LIN:
+        return GU_NEAREST_MIPMAP_LINEAR;
+    default:
+        return GU_LINEAR_MIPMAP_LINEAR;
+    }
+}
+
+/* The GE has no mirrored repeat. */
+static int psp_wrap(u8 wrap) {
+    return wrap == GX_CLAMP ? GU_CLAMP : GU_REPEAT;
+}
+
+static void load_palette(const PspTexObj *t, int psm) {
+    if (!palettes_ready) {
+        init_palettes();
+    }
+    if (t->indexed) {
+        const PspTlutObj *p = &tluts[t->tlut_name % MAX_TLUTS];
+        int clut_psm = p->format == GX_TL_RGB565 ? GU_PSM_5650 : GU_PSM_4444;
+        int count = p->count ? p->count : (psm == PSPL_T4 ? 16 : 256);
+        if (p->entries == NULL) {
+            return;
+        }
+        sceGuClutMode(clut_psm, 0, 0xFF, 0);
+        sceGuClutLoad((count + 7) / 8, p->entries);
+    } else if (t->format == GXL_I4) {
+        sceGuClutMode(GU_PSM_8888, 0, 0xFF, 0);
+        sceGuClutLoad(16 / 8, grey16);
+    } else if (t->format == GXL_IA4) {
+        sceGuClutMode(GU_PSM_4444, 0, 0xFF, 0);
+        sceGuClutLoad(256 / 8, ia4_palette);
+    } else {
+        sceGuClutMode(GU_PSM_8888, 0, 0xFF, 0);
+        sceGuClutLoad(256 / 8, grey256);
+    }
+}
+
+static void bind(const PspTexObj *t) {
+    GxlLayout layout;
+    int i;
+    if (t->image == NULL) {
+        return;
+    }
+    gxl_layout(t->format, t->width, t->height, t->levels, &layout);
+    if (layout.psm == PSPL_T4 || layout.psm == PSPL_T8 || layout.psm == PSPL_T16) {
+        load_palette(t, layout.psm);
+    }
+    sceGuTexMode(layout.psm == PSPL_DXT1 ? GU_PSM_DXT1 : layout.psm, layout.levels - 1, 0, layout.swizzled);
+    for (i = 0; i < layout.levels; i++) {
+        const GxlLevel *l = &layout.level[i];
+        sceGuTexImage(i, (int)l->width, (int)l->height, (int)l->bufw, (u8 *)t->image + l->offset);
+    }
+    sceGuTexFilter(psp_filter(t->min_filter), psp_filter(t->mag_filter));
+    sceGuTexWrap(psp_wrap(t->wrap_s), psp_wrap(t->wrap_t));
+    if (layout.levels > 1) {
+        sceGuTexLevelMode(GU_TEXTURE_AUTO, t->lod_bias);
+    }
+}
+
+void GXLoadTexObj(GXTexObj *obj, GXTexMapID id) {
+    if ((u32)id >= MAX_MAPS) {
+        return;
+    }
+    maps[id] = *tex(obj);
+    if (id == GX_TEXMAP0) {
+        bind(&maps[id]);
+    }
+}

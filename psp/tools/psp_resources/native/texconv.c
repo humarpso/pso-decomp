@@ -1,0 +1,291 @@
+/* GameCube GX texels and palettes to the PSP's layouts, for the resource
+ * converter (formats/texture.py, through ctypes). The PSP layout is
+ * psp/src/dolphin/gx_texture_layout.h, which the game's runtime uses too.
+ *
+ * GameCube textures are stored in tiles (8x8 texels for 4-bit formats, 8x4
+ * for 8-bit, 4x4 for 16- and 32-bit; CMPR as 8x8 tiles of four DXT1 blocks),
+ * big-endian; RGBA8 tiles hold the AR pairs, then the GB pairs. Mipmap levels
+ * follow each other, each padded to whole tiles. */
+
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "gx_texture_layout.h"
+
+typedef uint8_t u8;
+typedef uint16_t u16;
+typedef uint32_t u32;
+
+static u16 be16(const u8 *p) { return (u16)(p[0] << 8 | p[1]); }
+
+/* ---------------------------------------------------------------------------
+ * Colours
+ * ------------------------------------------------------------------------- */
+
+static u8 expand4(unsigned v) { return (u8)(v << 4 | v); }
+static u8 expand5(unsigned v) { return (u8)(v << 3 | v >> 2); }
+
+/* A GX 16-bit colour in a given TLUT/texel format, as 8-bit RGBA. */
+static void decode16(int gx_format, u16 v, u8 rgba[4]) {
+    switch (gx_format) {
+    case GXL_IA8: /* alpha in the high byte, intensity in the low */
+        rgba[0] = rgba[1] = rgba[2] = (u8)v;
+        rgba[3] = (u8)(v >> 8);
+        break;
+    case GXL_RGB565:
+        rgba[0] = expand5((v >> 11) & 31);
+        rgba[1] = (u8)(((v >> 5) & 63) << 2 | ((v >> 5) & 63) >> 4);
+        rgba[2] = expand5(v & 31);
+        rgba[3] = 255;
+        break;
+    default: /* RGB5A3 */
+        if (v & 0x8000) {
+            rgba[0] = expand5((v >> 10) & 31);
+            rgba[1] = expand5((v >> 5) & 31);
+            rgba[2] = expand5(v & 31);
+            rgba[3] = 255;
+        } else {
+            rgba[0] = expand4((v >> 8) & 15);
+            rgba[1] = expand4((v >> 4) & 15);
+            rgba[2] = expand4(v & 15);
+            rgba[3] = (u8)(((v >> 12) & 7) * 255 / 7);
+        }
+        break;
+    }
+}
+
+/* Rounds an 8-bit channel to n bits. */
+static unsigned round_to(u8 v, int bits) {
+    unsigned max = (1u << bits) - 1;
+    return (v * max + 127) / 255;
+}
+
+static u16 pack4444(const u8 rgba[4]) {
+    return (u16)(round_to(rgba[0], 4) | round_to(rgba[1], 4) << 4 | round_to(rgba[2], 4) << 8 |
+                 round_to(rgba[3], 4) << 12);
+}
+
+static u16 pack5650(const u8 rgba[4]) {
+    return (u16)(round_to(rgba[0], 5) | round_to(rgba[1], 6) << 5 | round_to(rgba[2], 5) << 11);
+}
+
+static void put16(u8 *p, u16 v) {
+    p[0] = (u8)v;
+    p[1] = (u8)(v >> 8);
+}
+
+/* ---------------------------------------------------------------------------
+ * GameCube tiles
+ * ------------------------------------------------------------------------- */
+
+static void tile_size(int gx_format, unsigned *tw, unsigned *th, unsigned *bytes) {
+    switch (gx_format) {
+    case GXL_I4:
+    case GXL_C4:
+    case GXL_CMPR:
+        *tw = 8, *th = 8, *bytes = 32;
+        break;
+    case GXL_I8:
+    case GXL_IA4:
+    case GXL_C8:
+        *tw = 8, *th = 4, *bytes = 32;
+        break;
+    case GXL_RGBA8:
+        *tw = 4, *th = 4, *bytes = 64;
+        break;
+    default:
+        *tw = 4, *th = 4, *bytes = 32;
+        break;
+    }
+}
+
+/* Bytes of one GameCube mipmap level. */
+static unsigned gc_level_bytes(int gx_format, unsigned w, unsigned h) {
+    unsigned tw, th, tb;
+    tile_size(gx_format, &tw, &th, &tb);
+    return ((w + tw - 1) / tw) * ((h + th - 1) / th) * tb;
+}
+
+/* Copies a linear image (rows of `stride` bytes, height a multiple of 8) into
+ * the GE's swizzled layout: blocks of 16 bytes by 8 rows. */
+static void swizzle(const u8 *linear, unsigned stride, unsigned rows, u8 *out) {
+    unsigned bx, by, r;
+    for (by = 0; by < rows / 8; by++) {
+        for (bx = 0; bx < stride / 16; bx++) {
+            for (r = 0; r < 8; r++) {
+                memcpy(out, linear + (by * 8 + r) * stride + bx * 16, 16);
+                out += 16;
+            }
+        }
+    }
+}
+
+/* The GameCube's 2-bit indices run from the high bits of each row byte, the
+ * PSP's from the low bits. */
+static u8 reverse_pairs(u8 v) {
+    return (u8)((v >> 6) | ((v >> 2) & 0x0C) | ((v << 2) & 0x30) | (v << 6));
+}
+
+static void convert_cmpr_level(const u8 *src, unsigned w, unsigned h, const GxlLevel *l, u8 *dst) {
+    unsigned bw = (w + 3) / 4, bh = (h + 3) / 4;
+    unsigned tiles_x = (w + 7) / 8, tiles_y = (h + 7) / 8;
+    unsigned tx, ty, sub;
+    for (ty = 0; ty < tiles_y; ty++) {
+        for (tx = 0; tx < tiles_x; tx++) {
+            for (sub = 0; sub < 4; sub++) {
+                const u8 *b = src + ((ty * tiles_x + tx) * 4 + sub) * 8;
+                unsigned x = tx * 2 + (sub & 1), y = ty * 2 + (sub >> 1);
+                u8 *o;
+                int i;
+                if (x >= bw || y >= bh) {
+                    continue;
+                }
+                o = dst + (y * (l->bufw / 4) + x) * 8;
+                for (i = 0; i < 4; i++) {
+                    o[i] = reverse_pairs(b[4 + i]);
+                }
+                put16(o + 4, be16(b));
+                put16(o + 6, be16(b + 2));
+            }
+        }
+    }
+}
+
+/* The texel at (x, y) of a tiled GameCube level, for formats up to 16 bits. */
+static unsigned gc_texel(int gx_format, const u8 *src, unsigned w, unsigned x, unsigned y) {
+    unsigned tw, th, tb, tiles_x, tile, ix, iy, i;
+    const u8 *t;
+    tile_size(gx_format, &tw, &th, &tb);
+    tiles_x = (w + tw - 1) / tw;
+    tile = (y / th) * tiles_x + x / tw;
+    ix = x % tw;
+    iy = y % th;
+    t = src + tile * tb;
+    i = iy * tw + ix;
+    switch (gx_format) {
+    case GXL_I4:
+    case GXL_C4:
+        return (i & 1) ? (t[i / 2] & 15) : (t[i / 2] >> 4);
+    case GXL_I8:
+    case GXL_IA4:
+    case GXL_C8:
+        return t[i];
+    default:
+        return be16(t + i * 2);
+    }
+}
+
+static void gc_rgba8(const u8 *src, unsigned w, unsigned x, unsigned y, u8 rgba[4]) {
+    unsigned tiles_x = (w + 3) / 4;
+    const u8 *t = src + ((y / 4) * tiles_x + x / 4) * 64;
+    unsigned i = (y % 4) * 4 + x % 4;
+    rgba[3] = t[i * 2];
+    rgba[0] = t[i * 2 + 1];
+    rgba[1] = t[32 + i * 2];
+    rgba[2] = t[32 + i * 2 + 1];
+}
+
+static int convert_level(int gx_format, const u8 *src, const GxlLevel *l, int bits, u8 *dst) {
+    unsigned stride = l->bufw * bits / 8, rows = (l->height + 7) & ~7u;
+    unsigned x, y;
+    u8 *linear = calloc(1, stride * rows);
+    if (linear == NULL) {
+        return -1;
+    }
+    for (y = 0; y < l->height; y++) {
+        u8 *row = linear + y * stride;
+        for (x = 0; x < l->width; x++) {
+            u8 rgba[4];
+            switch (gx_format) {
+            case GXL_I4:
+            case GXL_C4: {
+                unsigned v = gc_texel(gx_format, src, l->width, x, y);
+                row[x / 2] |= (u8)((x & 1) ? v << 4 : v); /* the PSP's first texel is the low nibble */
+                break;
+            }
+            case GXL_I8:
+            case GXL_IA4:
+            case GXL_C8:
+                row[x] = (u8)gc_texel(gx_format, src, l->width, x, y);
+                break;
+            case GXL_C14X2:
+                put16(row + x * 2, (u16)(gc_texel(gx_format, src, l->width, x, y) & 0x3FFF));
+                break;
+            case GXL_RGB565:
+                decode16(GXL_RGB565, (u16)gc_texel(gx_format, src, l->width, x, y), rgba);
+                put16(row + x * 2, pack5650(rgba));
+                break;
+            case GXL_RGBA8:
+                gc_rgba8(src, l->width, x, y, rgba);
+                put16(row + x * 2, pack4444(rgba));
+                break;
+            default: /* IA8, RGB5A3 */
+                decode16(gx_format, (u16)gc_texel(gx_format, src, l->width, x, y), rgba);
+                put16(row + x * 2, pack4444(rgba));
+                break;
+            }
+        }
+    }
+    swizzle(linear, stride, rows, dst);
+    free(linear);
+    return 0;
+}
+
+/* ---------------------------------------------------------------------------
+ * Entry points
+ * ------------------------------------------------------------------------- */
+
+/* The PSP layout's size, for the converter to allocate. */
+unsigned texconv_size(int gx_format, unsigned width, unsigned height, int levels) {
+    GxlLayout layout;
+    gxl_layout(gx_format, width, height, levels, &layout);
+    return layout.total;
+}
+
+/* The bytes the GameCube data of `levels` levels takes. */
+unsigned texconv_gc_size(int gx_format, unsigned width, unsigned height, int levels) {
+    unsigned total = 0;
+    int i;
+    for (i = 0; i < levels; i++) {
+        unsigned w = width >> i, h = height >> i;
+        total += gc_level_bytes(gx_format, w ? w : 1, h ? h : 1);
+    }
+    return total;
+}
+
+/* Converts `levels` levels from src (GameCube) into dst (PSP, texconv_size
+ * bytes). Returns 0, or -1 when src is short. */
+int texconv_convert(int gx_format, unsigned width, unsigned height, int levels, const u8 *src, unsigned src_len,
+                    u8 *dst) {
+    GxlLayout layout;
+    int i;
+    gxl_layout(gx_format, width, height, levels, &layout);
+    if (texconv_gc_size(gx_format, width, height, layout.levels) > src_len) {
+        return -1;
+    }
+    memset(dst, 0, layout.total);
+    for (i = 0; i < layout.levels; i++) {
+        const GxlLevel *l = &layout.level[i];
+        if (layout.psm == PSPL_DXT1) {
+            convert_cmpr_level(src, l->width, l->height, l, dst + l->offset);
+        } else if (convert_level(gx_format, src, l, layout.bits, dst + l->offset) < 0) {
+            return -1;
+        }
+        src += gc_level_bytes(gx_format, l->width, l->height);
+    }
+    return 0;
+}
+
+/* Converts a TLUT of `count` big-endian entries in place to the PSP's CLUT
+ * format: 5650 for GX_TL_RGB565 (1), 4444 for GX_TL_IA8 (0) and GX_TL_RGB5A3 (2). */
+void texconv_palette(int tlut_format, u8 *entries, unsigned count) {
+    static const int gx_of_tlut[3] = {GXL_IA8, GXL_RGB565, GXL_RGB5A3};
+    unsigned i;
+    int gx = gx_of_tlut[tlut_format < 3 ? tlut_format : 2];
+    for (i = 0; i < count; i++) {
+        u8 rgba[4];
+        decode16(gx, be16(entries + i * 2), rgba);
+        put16(entries + i * 2, gx == GXL_RGB565 ? pack5650(rgba) : pack4444(rgba));
+    }
+}

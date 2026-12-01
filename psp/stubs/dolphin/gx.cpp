@@ -16,7 +16,6 @@
 #include "dolphin/gx/GXLighting.h"
 #include "dolphin/gx/GXPixel.h"
 #include "dolphin/gx/GXTev.h"
-#include "dolphin/gx/GXTexture.h"
 #include "dolphin/gx/GXTransform.h"
 
 extern "C" {
@@ -49,26 +48,6 @@ void GXInitLightSpot(GXLightObj* lt_obj, f32 cutoff, GXSpotFn spot_func) {
     PSP_UNIMPLEMENTED();
 }
 
-void GXInitTexObj(GXTexObj* obj, void* image_ptr, u16 width, u16 height, GXTexFmt format, GXTexWrapMode wrap_s, GXTexWrapMode wrap_t, u8 mipmap) {
-    PSP_UNIMPLEMENTED();
-}
-
-void GXInitTexObjCI(GXTexObj* obj, void* image_ptr, u16 width, u16 height, GXCITexFmt format, GXTexWrapMode wrap_s, GXTexWrapMode wrap_t, u8 mipmap, u32 tlut_name) {
-    PSP_UNIMPLEMENTED();
-}
-
-void GXInitTexObjLOD(GXTexObj* obj, GXTexFilter min_filt, GXTexFilter mag_filt, f32 min_lod, f32 max_lod, f32 lod_bias, GXBool bias_clamp, GXBool do_edge_lod, GXAnisotropy max_aniso) {
-    PSP_UNIMPLEMENTED();
-}
-
-void GXInitTlutObj(GXTlutObj* tlut_obj, void* lut, GXTlutFmt fmt, u16 n_entries) {
-    PSP_UNIMPLEMENTED();
-}
-
-void GXInvalidateTexAll() {
-    PSP_UNIMPLEMENTED();
-}
-
 void GXInvalidateVtxCache(void) {
     PSP_UNIMPLEMENTED();
 }
@@ -82,14 +61,6 @@ void GXLoadPosMtxImm(f32 mtx[3][4], u32 id) {
 }
 
 void GXLoadTexMtxImm(f32 mtx[][4], u32 id, GXTexMtxType type) {
-    PSP_UNIMPLEMENTED();
-}
-
-void GXLoadTexObj(GXTexObj* obj, GXTexMapID id) {
-    PSP_UNIMPLEMENTED();
-}
-
-void GXLoadTlut(GXTlutObj* obj, u32 idx) {
     PSP_UNIMPLEMENTED();
 }
 
