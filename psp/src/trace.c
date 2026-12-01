@@ -28,6 +28,14 @@ static volatile unsigned int last_fn, last_site, calls;
 static volatile SceUID last_thread;
 static int watchdog_started;
 
+/* The main thread's call stack, for the memory report's allocation lines
+ * (psp_trace_callers). Only entries whose frame lies on the main thread's
+ * stack are pushed, so other threads leave it alone without a syscall. */
+#define SHADOW_DEPTH 256
+static unsigned int shadow_site[SHADOW_DEPTH];
+static unsigned int shadow_depth;
+static unsigned int main_stack_lo, main_stack_hi;
+
 static NO_TRACE char *put_hex(char *p, unsigned int v) {
     int i;
     *p++ = '0';
@@ -88,14 +96,43 @@ NO_TRACE void __cyg_profile_func_enter(void *fn, void *site) {
     last_fn = f;
     last_site = (unsigned int)site;
     calls++;
+    {
+        unsigned int sp = (unsigned int)__builtin_frame_address(0);
+        if (sp - main_stack_lo < main_stack_hi - main_stack_lo) {
+            if (shadow_depth < SHADOW_DEPTH) {
+                shadow_site[shadow_depth] = (unsigned int)site;
+            }
+            shadow_depth++;
+        }
+    }
     if (first_time(f)) {
         log_line("T+ ", f, (unsigned int)site, 0, 0);
     }
 }
 
 NO_TRACE void __cyg_profile_func_exit(void *fn, void *site) {
+    unsigned int sp = (unsigned int)__builtin_frame_address(0);
     (void)fn;
     (void)site;
+    if (sp - main_stack_lo < main_stack_hi - main_stack_lo && shadow_depth > 0) {
+        shadow_depth--;
+    }
+}
+
+/* Up to n call sites (module offsets) of the main thread's innermost game
+ * functions, innermost first; 0 when called from another thread. */
+NO_TRACE int psp_trace_callers(unsigned int *out, int n) {
+    unsigned int sp = (unsigned int)__builtin_frame_address(0);
+    int i = 0;
+    unsigned int d;
+    if (sp - main_stack_lo >= main_stack_hi - main_stack_lo) {
+        return 0;
+    }
+    d = shadow_depth < SHADOW_DEPTH ? shadow_depth : SHADOW_DEPTH;
+    while (i < n && d > 0) {
+        out[i++] = offset(shadow_site[--d]);
+    }
+    return i;
 }
 
 static NO_TRACE int watchdog(SceSize args, void *argp) {
@@ -115,6 +152,14 @@ NO_TRACE void psp_trace_start(void) {
         return;
     }
     watchdog_started = 1;
+    {
+        SceKernelThreadInfo info;
+        info.size = sizeof(info);
+        if (sceKernelReferThreadStatus(sceKernelGetThreadId(), &info) >= 0) {
+            main_stack_lo = (unsigned int)info.stack;
+            main_stack_hi = main_stack_lo + (unsigned int)info.stackSize;
+        }
+    }
     thread = sceKernelCreateThread("trace watchdog", watchdog, 0x11, 0x1000, PSP_THREAD_ATTR_USER, NULL);
     if (thread >= 0) {
         sceKernelStartThread(thread, 0, NULL);

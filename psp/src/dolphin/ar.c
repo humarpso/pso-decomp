@@ -218,3 +218,9 @@ void ARQPostRequest(ARQRequest *request, uaddr owner, u32 type, u32 priority, ua
 void ARQRemoveRequest(ARQRequest *request) {
     (void)request;
 }
+
+/* The memory report (os.c): the budget and the pages written so far. */
+void psp_aram_usage(u32 *budget, u32 *used) {
+    *budget = ARAM_BUDGET;
+    *used = (BUDGET_PAGES - free_count) << PAGE_SHIFT;
+}

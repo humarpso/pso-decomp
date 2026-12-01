@@ -36,6 +36,7 @@ static int list_index;
 static void *draw_buffer; /* the buffer drawn to (VRAM offset), the other one shows */
 
 void psp_card_frame(void); /* card.c: saves the card once the game stops writing */
+void psp_memory_frame(void); /* memory_report.c: the periodic memory report */
 static u32 clear_color;
 static u32 clear_depth;
 
@@ -177,6 +178,7 @@ void GXCopyDisp(void *dest, GXBool clear) {
     vertex_used = 0;
     begin_list();
     psp_card_frame();
+    psp_memory_frame();
     if (clear) {
         sceGuClearColor(clear_color);
         sceGuClearDepth(clear_depth);

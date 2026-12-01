@@ -569,3 +569,10 @@ void psp_afs_file_sizes(const char *name, u32 *sizes, u32 count) {
 }
 
 } /* extern "C" */
+
+// The memory report (psp/src/dolphin/os.c): the sample pool's size, use and peak.
+extern "C" void psp_musyx_pool_usage(u32 *size, u32 *used, u32 *peak) {
+    *size = SAMPLE_POOL_SIZE;
+    *used = pool_used;
+    *peak = pool_peak;
+}

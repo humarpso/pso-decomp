@@ -12,6 +12,12 @@
 #define HEADERSIZE 32u
 #define MINOBJSIZE 64u
 
+#ifdef __PSP__
+/* The PSP port's memory accounting (psp/src/dolphin/memory_report.c). */
+void __psp_heap_alloc_hook(int heap, u32 requested, s32 cell_size, void* ptr, void* caller);
+void __psp_heap_free_hook(int heap, s32 cell_size);
+#endif
+
 #if DEBUG
 #define ENABLE_HEAPDESC
 #endif
@@ -177,6 +183,9 @@ void* OSAllocFromHeap(int heap, u32 size) {
 #if DEBUG
         OSReport("OSAllocFromHeap: Warning- failed to allocate %d bytes\n", size);
 #endif
+#ifdef __PSP__
+        __psp_heap_alloc_hook(heap, requested, 0, NULL, __builtin_return_address(0));
+#endif
         return NULL;
     }
     ASSERTMSGLINE(364, !((s32)cell & 0x1F), "OSAllocFromHeap(): heap is broken.");
@@ -212,6 +221,9 @@ void* OSAllocFromHeap(int heap, u32 size) {
     hd->headerBytes += HEADERSIZE;
     hd->paddingBytes += (cell->size - (requested + HEADERSIZE));
     hd->payloadBytes += requested;
+#endif
+#ifdef __PSP__
+    __psp_heap_alloc_hook(heap, requested, cell->size, (u8*)cell + HEADERSIZE, __builtin_return_address(0));
 #endif
     return (u8*)cell + HEADERSIZE;
 }
@@ -341,6 +353,9 @@ void OSFreeToHeap(int heap, void* ptr) {
     hd->headerBytes -= HEADERSIZE;
     hd->paddingBytes -= (cell->size - (cell->requested + HEADERSIZE));
     hd->payloadBytes -= cell->requested;
+#endif
+#ifdef __PSP__
+    __psp_heap_free_hook(heap, cell->size);
 #endif
     hd->allocated = DLExtract(hd->allocated, cell);
     hd->free = DLInsert(hd->free, cell);
@@ -614,3 +629,23 @@ void OSVisitAllocated(void (*visitor)(void*, u32)) {
         }
     }
 }
+
+#ifdef __PSP__
+/* The PSP port's memory report (psp/src/dolphin/os.c): a heap's size, the
+ * bytes on its free list and the largest free block. */
+s32 __psp_heap_stats(int heap, s32* free_bytes, s32* largest) {
+    Cell* cell;
+    *free_bytes = 0;
+    *largest = 0;
+    if (HeapArray == NULL || heap < 0 || heap >= NumHeaps || HeapArray[heap].size < 0) {
+        return -1;
+    }
+    for (cell = HeapArray[heap].free; cell != NULL; cell = cell->next) {
+        *free_bytes += cell->size;
+        if (cell->size > *largest) {
+            *largest = cell->size;
+        }
+    }
+    return HeapArray[heap].size;
+}
+#endif
