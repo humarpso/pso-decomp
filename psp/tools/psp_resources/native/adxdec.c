@@ -1,13 +1,14 @@
 /* Decodes a CRI ADX stream (type 3, unencrypted) to a 16-bit PCM WAV file, the way the game's own decoder does
  * (src/pso/audio/AdxDecode4.cpp, AdxHeader.cpp calc_adx_predictor_coeffs).
  *
- * Usage: adxdec in.adx out.wav
+ * Usage: adxdec [--stereo] in.adx out.wav   (--stereo: a mono stream on both channels)
  * Prints "channels rate samples loop_flag loop_start loop_end" on stdout. */
 
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 static unsigned be16(const unsigned char *p) { return (unsigned)p[0] << 8 | p[1]; }
 static unsigned long be32(const unsigned char *p) {
@@ -29,8 +30,16 @@ int main(int argc, char **argv) {
     int16_t *out;
     long pos;
 
+    int stereo = 0;
+    unsigned out_channels;
+
+    if (argc == 4 && strcmp(argv[1], "--stereo") == 0) {
+        stereo = 1;
+        argv++;
+        argc--;
+    }
     if (argc != 3) {
-        fprintf(stderr, "usage: adxdec in.adx out.wav\n");
+        fprintf(stderr, "usage: adxdec [--stereo] in.adx out.wav\n");
         return 2;
     }
     f = fopen(argv[1], "rb");
@@ -116,13 +125,14 @@ end:
         perror(argv[2]);
         return 1;
     }
+    out_channels = (stereo && channels == 1) ? 2 : channels;
     {
-        unsigned long bytes = done * channels * 2;
+        unsigned long bytes = done * out_channels * 2;
         unsigned char h[44] = {'R', 'I', 'F', 'F', 0, 0, 0, 0, 'W', 'A', 'V', 'E', 'f', 'm', 't', ' ', 16, 0, 0, 0, 1, 0};
-        unsigned long fields[][2] = {{4, bytes + 36}, {24, rate}, {28, rate * channels * 2}, {40, bytes}};
+        unsigned long fields[][2] = {{4, bytes + 36}, {24, rate}, {28, rate * out_channels * 2}, {40, bytes}};
         unsigned i, k;
-        h[22] = (unsigned char)channels;
-        h[32] = (unsigned char)(channels * 2);
+        h[22] = (unsigned char)out_channels;
+        h[32] = (unsigned char)(out_channels * 2);
         h[34] = 16;
         h[36] = 'd';
         h[37] = 'a';
@@ -140,6 +150,9 @@ end:
         for (i = 0; i < done * channels; i++) {
             unsigned char le[2] = {(unsigned char)(out[i] & 0xFF), (unsigned char)((uint16_t)out[i] >> 8)};
             fwrite(le, 1, 2, f);
+            if (out_channels != channels) {
+                fwrite(le, 1, 2, f);
+            }
         }
     }
     fclose(f);

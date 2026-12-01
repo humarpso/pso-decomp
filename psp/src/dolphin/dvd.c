@@ -48,8 +48,13 @@ void psp_dvd_set_boot_path(const char *path) {
     }
 }
 
-/* A disc path, absolute or relative to the current directory, as a PSP path. */
-static void psp_path(const char *name, char *out, size_t size) {
+/* A disc path, absolute or relative to the current directory, as a PSP path.
+ * A CRI device prefix ("GCD:") is dropped. Also used by the audio player. */
+void psp_dvd_path(const char *name, char *out, size_t size) {
+    const char *colon = strchr(name, ':');
+    if (colon != NULL && colon - name <= 4) {
+        name = colon + 1;
+    }
     if (name[0] == '/') {
         snprintf(out, size, "%s%s", root, name);
     } else if (strcmp(current_dir, "/") == 0) {
@@ -83,7 +88,7 @@ BOOL DVDOpen(char *filename, DVDFileInfo *fileInfo) {
     SceUID fd;
     SceOff size;
 
-    psp_path(filename, path, sizeof(path));
+    psp_dvd_path(filename, path, sizeof(path));
     fd = sceIoOpen(path, PSP_O_RDONLY, 0);
     if (fd < 0) {
         OSReport("DVDOpen: cannot open %s (0x%08x)\n", path, (unsigned)fd);

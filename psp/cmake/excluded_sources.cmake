@@ -8,6 +8,11 @@
 #   psp/ implements the AVE-TCP calls the game makes on top of it.
 #
 #   LaunchDol.cpp: boots another GameCube executable (PowerPC assembly).
+#
+#   CRI's ADX player (ADXT), its decoder, its stream controller (LSC) and its
+#   GameCube output (GCRNA, over MusyX streams): the PSP plays the streams as
+#   MP3 with sceMp3 (psp/src/audio/mp3_stream.cpp, which implements the ADXT
+#   functions the game calls). CRI's file system (ADXF, AdxStream, CvFs) stays.
 set(PSO_PSP_EXCLUDED_SOURCES
     src/pso/network/NetAuthSecrets.c
     src/pso/network/NetworkTransport.c
@@ -57,4 +62,33 @@ set(PSO_PSP_EXCLUDED_SOURCES
     src/pso/network/eth.c
     src/pso/network/mdm.c
     src/pso/system/LaunchDol.cpp
+    src/pso/audio/AdxAiff.cpp
+    src/pso/audio/AdxAu.cpp
+    src/pso/audio/AdxBsc.cpp
+    src/pso/audio/AdxSpsd.cpp
+    src/pso/audio/AdxAmp.cpp
+    src/pso/audio/AdxHeader.cpp
+    src/pso/audio/AdxDecode4.cpp
+    src/pso/audio/AdxEncoder.cpp
+    src/pso/audio/AdxTalk.cpp
+    src/pso/audio/AdxtStart.cpp
+    src/pso/audio/AdxtServer.cpp
+    src/pso/audio/AdxExpand.cpp
+    src/pso/audio/AdxtInit.cpp
+    src/pso/audio/AdxtEntryAfs.cpp
+    src/pso/audio/AdxUiBridge.cpp
+    src/pso/audio/AdxRnaInitBuffer.cpp
+    src/pso/audio/GcrnaBridgeLoop.cpp
+    src/pso/audio/AdxRnaStreamId.cpp
+    src/pso/audio/GcrnaBridgeStatus.cpp
+    src/pso/audio/GcrnaBridgePanId.cpp
+    src/pso/audio/GcrnaBridgeReady.cpp
+    src/pso/audio/GcrnaBridge.cpp
+    src/pso/audio/LscLog.cpp
+    src/pso/audio/LscStream.cpp
+    src/pso/audio/LscInit.cpp
+    src/pso/audio/LscServer.cpp
+    src/pso/audio/GcrnaStreamControl.cpp
+    src/pso/audio/GcrnaStream.cpp
+    src/pso/audio/GcrnaError.cpp
 )
