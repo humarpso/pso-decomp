@@ -179,7 +179,11 @@ target_compile_options(pso_game PRIVATE -fpermissive -w)
 # it slows the game down.
 option(PSO_PSP_TRACE "Trace game function entries to the log" OFF)
 if(PSO_PSP_TRACE)
-    target_compile_options(pso_game PRIVATE -finstrument-functions)
+    # Functions defined in headers (GXWGFifo's operators, GXVert.h, small
+    # inline helpers) are left out: instrumenting every vertex word they
+    # write made traced builds far slower than the game itself.
+    target_compile_options(pso_game PRIVATE -finstrument-functions
+        -finstrument-functions-exclude-file-list=/include/)
 endif()
 
 # The game's main() becomes pso_main(); psp/src/main.cpp is the PSP entry point.
