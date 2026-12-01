@@ -176,8 +176,13 @@ void rotate_matrix_by_node_angles(const s32 *ang, u32 zxy) {
         if (index == 0) {
             continue;
         }
+#ifdef __PSP__
+        s = psp_sin_lookup(index);
+        c = psp_cos_lookup(index);
+#else
         s = sin_cos_table[index].sin;
         c = sin_cos_table[index].cos;
+#endif
         for (i = 0; i < 3; i++) {
             f32 ma = m[i][a], mb = m[i][b];
             m[i][a] = c * ma + s * mb;

@@ -99,7 +99,11 @@ asm f32 lookup_sin_cos(s32 angle) {
 #else
 f32 lookup_sin_cos(s32 angle) {
     // The assembly also returns the cosine in f2 for rotate_current_matrix_x_ps.
+#ifdef __PSP__
+    return psp_sin_lookup((u32)angle);
+#else
     return sin_cos_table[(u32)angle & 0xFFFF].sin;
+#endif
 }
 #endif
 
@@ -110,8 +114,13 @@ asm void rotate_current_matrix_x_ps(s32 angle) {
 #else
 void rotate_current_matrix_x_ps(s32 angle) {
     f32 (*m)[4] = *current_matrix;
+#ifdef __PSP__
+    f32 s = psp_sin_lookup((u32)angle);
+    f32 c = psp_cos_lookup((u32)angle);
+#else
     f32 s = sin_cos_table[(u32)angle & 0xFFFF].sin;
     f32 c = sin_cos_table[(u32)angle & 0xFFFF].cos;
+#endif
     s32 i;
     for (i = 0; i < 3; i++) {
         f32 y = m[i][1], z = m[i][2];

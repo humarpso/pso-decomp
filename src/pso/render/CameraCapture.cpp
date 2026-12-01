@@ -207,6 +207,13 @@ void init_capture_texture(s32 wide) {
         width = 640;
         height = 480;
     }
+#ifdef __PSP__
+    // GXCopyTex does not copy the frame yet on the PSP (psp/src/dolphin/
+    // gx_draw.c), so a 640x480 texture would hold 600 KB of nothing. Whoever
+    // implements the copy sizes this for the PSP's 480x272 frame.
+    width = 8;
+    height = 8;
+#endif
     input.set_render_rect(NULL, format, width, height);
     set_texture_name(shared_capture_texture_list.textures, &input, 0x2EE0, 0x08800000);
     load_texture_list(&shared_capture_texture_list);

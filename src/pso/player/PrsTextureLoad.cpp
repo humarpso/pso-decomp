@@ -43,7 +43,11 @@ s32 load_streamed_prs_texture(const char *name, NJS_TEXLIST *texlist) {
         safe_free(h);
         return 0;
     }
+#ifdef __PSP__
+    buf = alloc(psp_prs_decompressed_size(h)); // GameCube: a fixed 1 MB
+#else
     buf = alloc(0x100000);
+#endif
     prs_decompress_buffer(h, buf);
     load_gvm_texture_archive(buf, texlist);
     safe_free(buf);
@@ -63,7 +67,11 @@ s32 load_disc_prs_texture(const char *name, NJS_TEXLIST *texlist) {
         ADXF_Close(file);
         b = xmalloc(sectors << 11);
         if (read_disc_file(texture_prs_disc_filename_buffer, b) != -1) {
+#ifdef __PSP__
+            c = xmalloc(psp_prs_decompressed_size(b)); // GameCube: a fixed 2 MB
+#else
             c = xmalloc(0x200000);
+#endif
             prs_decompress_buffer(b, c);
             load_gvm_texture_archive(c, texlist);
             xfree(c);

@@ -102,7 +102,17 @@ void init_locked_cache_heap(VideoSystemConfig *config) {
     gx_fifo_buffer = config->fifo_buffer;
     gx_fifo_buffer_size = config->fifo_size;
     heap = config->heap;
+#ifdef __PSP__
+    // One heap for everything on the PSP (SystemBootInit.cpp): textures share
+    // the system heap, so whichever needs more in a scene can have it.
+    {
+        extern OSHeapHandle sys_heap_handle;
+        locked_cache_heap_handle = config->heap_size != 0 ? OSCreateHeap(heap, heap + config->heap_size)
+                                                          : sys_heap_handle;
+    }
+#else
     locked_cache_heap_handle = OSCreateHeap(heap, heap + config->heap_size);
+#endif
     display_heap_size = config->heap_size;
 }
 
@@ -229,14 +239,14 @@ void get_render_mode_for_tv_format(GXRenderModeObj *render_mode, GXRenderModeObj
 }
 
 #ifdef __PSP__
-/* Built at build time (psp/tools/embedded_resources.py): the same table,
- * as read-only data. */
-static const SinCosPair psp_sin_cos_table[0x10000] = {
+/* Built at build time (psp/tools/embedded_resources.py): sin of every
+ * 4/65536 turn in Q15, read through psp_sin_lookup (math/AngleLookup.h). */
+const s16 psp_sin_q15[16385] = {
 #include "psp_embedded/tables.inc"
 };
 
 void init_sin_cos_table(void) {
-    sin_cos_table = (SinCosPair *)psp_sin_cos_table;
+    sin_cos_table = NULL; /* every reader uses psp_sin_lookup */
 }
 #else
 #pragma push

@@ -128,3 +128,47 @@ PrsDecoder::PrsDecoder() {
     user_data = 0;
     error = 0;
 }
+
+#ifdef __PSP__
+// The size PRS data at src decompresses to, without decompressing it: lets
+// the PSP allocate what a file needs instead of the GameCube's fixed 1-2 MB
+// scratch buffers (PrsTextureLoad.cpp).
+u32 psp_prs_decompressed_size(const void *data) {
+    const u8 *src = (const u8 *)data;
+    u32 n = 0;
+    u32 bits = 0;
+    s32 left = 0;
+    for (;;) {
+        u32 bit;
+        u32 size;
+        // literal run
+        for (;;) {
+            if (left == 0) { bits = *src++; left = 8; }
+            bit = bits & 1; bits >>= 1; left--;
+            if (!bit) break;
+            src++;
+            n++;
+        }
+        if (left == 0) { bits = *src++; left = 8; }
+        bit = bits & 1; bits >>= 1; left--;
+        if (bit) {
+            u32 lo = src[0];
+            u32 hi = src[1];
+            src += 2;
+            if ((hi | lo) == 0) break;
+            size = lo & 7;
+            size = size != 0 ? size + 2 : (u32)(*src++) + 1;
+        } else {
+            u32 a, b;
+            if (left == 0) { bits = *src++; left = 8; }
+            a = bits & 1; bits >>= 1; left--;
+            if (left == 0) { bits = *src++; left = 8; }
+            b = bits & 1; bits >>= 1; left--;
+            size = (a << 1) + b + 2;
+            src++;
+        }
+        n += size;
+    }
+    return n;
+}
+#endif

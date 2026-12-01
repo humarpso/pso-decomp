@@ -47,5 +47,8 @@ public:
 // Decompress the PRS data at src into dst with a temporary decoder; both return the decompressed size.
 u32 prs_decompress_buffer(const void *src, void *dst);
 s32 prs_decompress_alloc(const void *src, void *dst, s32 size_limit);
+#ifdef __PSP__
+u32 psp_prs_decompressed_size(const void *src);
+#endif
 
 #endif

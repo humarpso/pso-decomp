@@ -19,7 +19,11 @@ asm f32 sin_table_lookup(s32 angle) {
 }
 #else
 f32 sin_table_lookup(s32 angle) {
+#ifdef __PSP__
+    return psp_sin_lookup((u32)angle);
+#else
     return sin_cos_table[(u32)angle & 0xFFFF].sin;
+#endif
 }
 #endif
 
@@ -29,6 +33,10 @@ asm f32 cos_table_lookup(s32 angle) {
 }
 #else
 f32 cos_table_lookup(s32 angle) {
+#ifdef __PSP__
+    return psp_cos_lookup((u32)angle);
+#else
     return sin_cos_table[(u32)angle & 0xFFFF].cos;
+#endif
 }
 #endif

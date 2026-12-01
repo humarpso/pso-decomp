@@ -43,7 +43,7 @@ void *psp_alloc_block(const char *name, u32 size, u32 align); /* os.c */
 #define OUTPUT_RATE 44100
 #define MUSYX_RATE 32000
 #define FRAME_SAMPLES 160 /* one MusyX frame at 32 kHz: 5 ms */
-#define SAMPLE_POOL_SIZE (3u << 20)
+#define SAMPLE_POOL_SIZE (2560u << 10) /* the title screen with every bank loaded: 1.8 MB */
 #define SAMPLE_ALIGN 64
 #define STREAM_BUFFERS 8
 
