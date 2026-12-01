@@ -34,9 +34,17 @@ def afs_file(rel: str, data: bytes):
     return Converted(converted) if converted is not None else Native()
 
 
-@converter("prs", ["*.prs"], version=7)
+# PRS files with nothing to convert: symbolchatcolli.prs is little-endian
+# already (TOSymbolchatColli.cpp swaps it with bswap_32, a no-op on the PSP);
+# switcher.prs is a PowerPC DOL the game never loads (it reads switcher.dol).
+PRS_NATIVE = ("symbolchatcolli.prs", "switcher.prs")
+
+
+@converter("prs", ["*.prs"], version=8)
 def prs_file(rel: str, data: bytes):
     """PRS-compressed files: what entries.py knows converted, others pending."""
+    if rel.replace("\\", "/").split("/")[-1].lower() in PRS_NATIVE:
+        return Native()
     try:
         converted = convert_compressed(rel, data)
     except NotConverted as e:

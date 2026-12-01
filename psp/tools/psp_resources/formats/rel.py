@@ -251,6 +251,21 @@ def walk_mag_edit(b: Body, root: int) -> None:
     b.keep_all_but_pointers()
 
 
+def walk_draw_lines(b: Body, root: int) -> None:
+    """AdDrawLineTask.prs (DrawLineResource.h): DrawLineGroup {s32 count,
+    DrawLineKey *keys, DrawLineRecord *lines} up to the end of the array;
+    count keys {s32, s32} and count 0x2C-byte records, all 32-bit words."""
+    g = root
+    while g + 12 <= len(b.orig) and g + 4 in b.pointers:
+        b.swap32(g)
+        n, keys, lines = b.u32(g), b.ptr(g + 4), b.ptr(g + 8)
+        if keys is not None:
+            b.swap32(keys, 2 * n)
+        if lines is not None:
+            b.swap32(lines, 11 * n)
+        g += 12
+
+
 def walk_item_pmt(b: Body, root: int) -> None:
     """ItemPMT.prs (item_pmt.h ItemPmt): 23 pointers to the item parameter tables."""
     P = lambda k: b.ptr(root + 4 * k)  # noqa: E731
@@ -536,6 +551,7 @@ FAMILIES: list[tuple[str, Walker]] = [
     ("chatsensor.prs", walk_chat_sensor),
     ("itemmagedit.prs", walk_mag_edit),
     ("itempmt.prs", walk_item_pmt),
+    ("addrawlinetask.prs", walk_draw_lines),
     ("map_*n.rel", walk_scene_models),
     ("map_*nm.rel", walk_scene_models),
     ("map_*c.rel", walk_scene_collision),
