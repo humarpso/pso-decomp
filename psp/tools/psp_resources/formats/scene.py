@@ -190,3 +190,17 @@ def indirect_file(rel: str, data: bytes):
 def native_dat(rel: str, data: bytes):
     """Data files the PSP reads unchanged (little-endian already, or never read)."""
     return Native()
+
+
+# Other files the PSP reads as they are:
+#   *.evt  floor event sets, little-endian (bswap_floor_event_set)
+#   *.fon  2-bit glyph bitmaps, bytes (TNECFontEORFunction.cpp)
+#   *.tp, *.tpl  memory card banners and icons, only copied into save files
+#   opening.bnr  the disc banner, which the game does not load
+#   fe_obj_hira_kage.bml  a PC-format archive the game does not load (Volopt
+#       takes fe_obj_hira_kage.nj from its own archive)
+
+@converter("native-misc", ["*.evt", "*.fon", "*.tp", "*.tpl", "opening.bnr", "fe_obj_hira_kage.bml"], version=1)
+def native_misc(rel: str, data: bytes):
+    """Files the PSP reads unchanged (bytes, little-endian, or never read)."""
+    return Native()
