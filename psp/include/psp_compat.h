@@ -35,6 +35,11 @@ typedef unsigned int uint;
  * registers do not exist, so the SDK header that declares them is skipped. */
 #define _DOLPHIN_HW_REGS_H_
 
+/* The GameCube's locked cache: 16 KB of on-chip memory at 0xE0000000 that the
+ * game uses for its matrix stack (init_matrix_stack). The PSP's scratchpad is
+ * the same: 16 KB of on-chip memory, at 0x00010000. */
+#define LC_BASE_PREFIX 0x0001
+
 /* CodeWarrior places a variable at a fixed address (`var : addr`): the OS
  * globals in low memory (__OSBusClock, DiskID, ...) and the GX write pipe.
  * Headers declare them that way, so every file that includes one defines the
