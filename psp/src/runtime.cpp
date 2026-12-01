@@ -99,3 +99,28 @@ __attribute__((constructor)) static void init_ctype_maps() {
 int ansi_fp_abs(int x) { return x < 0 ? -x : x; }
 
 }
+
+// Texture names a GVM gives its entries, in a fixed pool: the same few hundred
+// names come back on every load, so equal names share one copy.
+extern "C" const char *psp_intern_texture_name(const char *name) {
+    static char pool[16 * 1024];
+    static size_t used;
+    size_t n = strnlen(name, 28);
+    char *p = pool;
+    while (p < pool + used) {
+        size_t len = strlen(p);
+        if (len == n && memcmp(p, name, n) == 0) {
+            return p;
+        }
+        p += len + 1;
+    }
+    if (used + n + 1 > sizeof(pool)) {
+        psp_unimplemented("psp_intern_texture_name: pool full");
+        return NULL;  // the caller keeps the name it had
+    }
+    memcpy(pool + used, name, n);
+    pool[used + n] = 0;
+    p = pool + used;
+    used += n + 1;
+    return p;
+}

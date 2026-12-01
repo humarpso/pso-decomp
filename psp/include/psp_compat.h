@@ -114,6 +114,10 @@ static inline double __frsqrte(double x) { return 1.0 / __builtin_sqrt(x); }
 /* Logs the name of a function that has no PSP implementation yet (psp/src/unimplemented.c). */
 void psp_unimplemented(const char *name);
 
+/* A lasting copy of a texture name, shared by equal names; NULL when the pool
+ * is full (psp/src/runtime.cpp). */
+const char *psp_intern_texture_name(const char *name);
+
 #ifdef __cplusplus
 }
 #endif

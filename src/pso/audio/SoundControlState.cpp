@@ -691,7 +691,13 @@ found:
 #pragma opt_propagation off
 #pragma opt_dead_assignments off
 s32 resolve_sound_effect_bank(SoundControlState *owner, s32 kind, s32 bank, s32 index) {
+#ifdef __PSP__
+    // The offsets below are sound_effect_bank_range_routes' fields counted
+    // from sound_bank_file_sizes in the GameCube data layout.
+    u8 *t = (u8 *)&sound_effect_bank_range_routes - 0x728;
+#else
     u8 *t = (u8 *)&sound_bank_file_sizes;
+#endif
     s32 result = -1;
     ResolveSoundEffectBankRange *r = NULL;
     switch (kind) {

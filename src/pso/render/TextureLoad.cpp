@@ -332,7 +332,19 @@ void replace_gvm_texture_directory(NJS_TEXLIST* list, s32 stride, const GvmTextu
         if (names) {
             s32 length = strlen((char*)record);
             if (length > 0) {
+#ifdef __PSP__
+                // The texlists name their entries with string literals, which
+                // GCC merges and packs: copying a longer name over one runs
+                // into its neighbours. Point the entry at its own copy instead.
+                if (texture->filename == NULL || strcmp((const char *)texture->filename, (const char *)record) != 0) {
+                    const char *copy = psp_intern_texture_name((const char *)record);
+                    if (copy != NULL) {
+                        texture->filename = (void *)copy;
+                    }
+                }
+#else
                 move_data(texture->filename, record, length);
+#endif
             }
             record += 28;
         }
