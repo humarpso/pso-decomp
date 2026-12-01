@@ -97,7 +97,7 @@ static struct {
     u16 remaining;      /* vertices still to come */
     u16 total;
     u32 vertex_bytes;   /* bytes of one vertex in the stream */
-    u8 pending[MAX_VERTEX_BYTES];
+    u8 pending[MAX_VERTEX_BYTES + 4];
     u32 pending_len;
     GeVertex *out;
     int out_count, out_capacity;
@@ -112,21 +112,39 @@ static const ScePspFMatrix4 identity = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}
  * vertices assumes: the texture mapping (coordinates as given, scale 1,
  * offset 0), and the material taken from the vertex colour. */
 static int ge_texture_state_dirty = 1;
+static void forget_model(void);
 static int ge_material_state_dirty;
 
 /* ---------------------------------------------------------------------------
  * Vertex description
  * ------------------------------------------------------------------------- */
 
+/* Each format's decode plan (build_plan) stays valid until the vertex
+ * description or that format changes. */
+static u8 plan_valid[NUM_FORMATS];
+
+static void invalidate_plans(void) {
+    memset(plan_valid, 0, sizeof(plan_valid));
+}
+
 void GXClearVtxDesc(void) {
-    memset(vcd, 0, sizeof(vcd));
+    int a;
+    for (a = 0; a < MAX_ATTR; a++) {
+        if (vcd[a] != GX_NONE) {
+            memset(vcd, 0, sizeof(vcd));
+            invalidate_plans();
+            return;
+        }
+    }
 }
 
 void GXSetVtxDesc(GXAttr attr, GXAttrType type) {
     if (attr == GX_VA_NBT) {
-        vcd[GX_VA_NRM] = (u8)type;
-    } else if ((u32)attr < MAX_ATTR) {
+        attr = GX_VA_NRM;
+    }
+    if ((u32)attr < MAX_ATTR && vcd[attr] != (u8)type) {
         vcd[attr] = (u8)type;
+        invalidate_plans();
     }
 }
 
@@ -139,9 +157,13 @@ void GXSetVtxAttrFmt(GXVtxFmt vtxfmt, GXAttr attr, GXCompCnt cnt, GXCompType typ
         cnt = GX_NRM_NBT;
     }
     if ((u32)attr < MAX_ATTR) {
-        vat[vtxfmt][attr].count = (u8)cnt;
-        vat[vtxfmt][attr].type = (u8)type;
-        vat[vtxfmt][attr].frac = frac;
+        AttrFormat *f = &vat[vtxfmt][attr];
+        if (f->count != (u8)cnt || f->type != (u8)type || f->frac != frac) {
+            f->count = (u8)cnt;
+            f->type = (u8)type;
+            f->frac = frac;
+            plan_valid[vtxfmt] = 0;
+        }
     }
 }
 
@@ -200,24 +222,6 @@ static int element_size(int attr, const AttrFormat *f) {
         }
         return 1; /* matrix indices */
     }
-}
-
-static u32 vertex_size(int fmt) {
-    u32 size = 0;
-    int a;
-    for (a = 0; a <= GX_VA_TEX7; a++) {
-        if (vcd[a] == GX_NONE) {
-            continue;
-        }
-        if (a < GX_VA_POS) {
-            size += 1; /* matrix indices are always direct bytes */
-        } else if (vcd[a] == GX_DIRECT) {
-            size += (u32)element_size(a, &vat[fmt][a]);
-        } else {
-            size += vcd[a] == GX_INDEX8 ? 1 : 2;
-        }
-    }
-    return size;
 }
 
 /* ---------------------------------------------------------------------------
@@ -306,45 +310,167 @@ static void transform_dir(f32 m[3][4], const f32 in[3], f32 out[3]) {
     }
 }
 
-/* One vertex from the stream bytes in `p`. */
-static void decode_vertex(const u8 *p, int fmt, GeVertex *v) {
-    f32 pos[3] = {0, 0, 0}, nrm[3] = {0, 0, 1}, tex[MAX_TEXGENS][2];
-    int have_color = 0, have_nrm = 0, a, mtx_index = -1;
-    u32 color = 0xFFFFFFFF;
-    memset(tex, 0, sizeof(tex));
+/* A format's attributes in stream order, with where each one's data starts
+ * in a vertex and the scale its fixed-point components take. */
+typedef struct {
+    u8 attr, mode, offset, pad;
+    f32 scale;
+} PlanEntry;
+
+typedef struct {
+    u8 count;
+    u8 bytes;
+    /* The 2D shape (decode_fast): direct float XYZ position, then optional
+     * direct RGBA8 colour and direct float ST texture coordinates, nothing
+     * else; colour and texture offsets, 0 when absent. */
+    u8 fast, fast_color, fast_tex;
+    PlanEntry entry[MAX_ATTR];
+} DecodePlan;
+
+static DecodePlan plans[NUM_FORMATS];
+
+static f32 read_f32(const u8 *p) {
+    union {
+        u32 u;
+        f32 f;
+    } v;
+    v.u = be32(p);
+    return v.f;
+}
+
+static const DecodePlan *get_plan(int fmt) {
+    DecodePlan *pl = &plans[fmt];
+    u32 offset = 0;
+    int a;
+    if (plan_valid[fmt]) {
+        return pl;
+    }
+    pl->count = 0;
     for (a = 0; a <= GX_VA_TEX7; a++) {
         const AttrFormat *f = &vat[fmt][a];
-        const u8 *e;
+        PlanEntry *e;
         if (vcd[a] == GX_NONE) {
             continue;
         }
+        e = &pl->entry[pl->count++];
+        e->attr = (u8)a;
+        e->mode = vcd[a];
+        e->offset = (u8)offset;
+        e->scale = 1.0f;
+        if (a == GX_VA_POS || (a >= GX_VA_TEX0 && a <= GX_VA_TEX7)) {
+            e->scale = f->type == GX_F32 ? 1.0f : frac_scale(f->frac);
+        } else if (a == GX_VA_NRM) {
+            e->scale = f->type == GX_S8 ? 1.0f / 64 : f->type == GX_S16 ? 1.0f / 16384 : 1.0f;
+        }
+        if (a < GX_VA_POS) {
+            offset += 1;
+        } else if (vcd[a] == GX_DIRECT) {
+            offset += (u32)element_size(a, f);
+        } else {
+            offset += vcd[a] == GX_INDEX8 ? 1 : 2;
+        }
+    }
+    pl->bytes = (u8)(offset <= 255 ? offset : 255);
+    pl->fast = 0;
+    pl->fast_color = pl->fast_tex = 0;
+    if (pl->count >= 1 && pl->entry[0].attr == GX_VA_POS && pl->entry[0].mode == GX_DIRECT &&
+        vat[fmt][GX_VA_POS].type == GX_F32 && vat[fmt][GX_VA_POS].count == GX_POS_XYZ) {
+        int k, ok = 1;
+        for (k = 1; k < pl->count && ok; k++) {
+            const PlanEntry *e = &pl->entry[k];
+            const AttrFormat *f = &vat[fmt][e->attr];
+            if (e->mode != GX_DIRECT) {
+                ok = 0;
+            } else if (e->attr == GX_VA_CLR0 && f->type == GX_RGBA8) {
+                pl->fast_color = e->offset;
+            } else if (e->attr == GX_VA_TEX0 && f->type == GX_F32 && f->count == GX_TEX_ST) {
+                pl->fast_tex = e->offset;
+            } else {
+                ok = 0;
+            }
+        }
+        pl->fast = (u8)ok;
+    }
+    plan_valid[fmt] = 1;
+    return pl;
+}
+
+/* decode_vertex for the 2D shape, when the first texture coordinate
+ * generation is absent or copies TEX0 through the identity. */
+static int fast_texgen(void) {
+    return num_texgens == 0 || (texgens[0].src == GX_TG_TEX0 && texgens[0].mtx == GX_IDENTITY);
+}
+
+static void decode_fast(const u8 *p, const DecodePlan *pl, GeVertex *v) {
+    u32 color;
+    v->x = read_f32(p);
+    v->y = read_f32(p + 4);
+    v->z = read_f32(p + 8);
+    v->nx = v->ny = 0.0f;
+    v->nz = 1.0f;
+    if (num_texgens > 0 && pl->fast_tex != 0) {
+        v->u = read_f32(p + pl->fast_tex);
+        v->v = read_f32(p + pl->fast_tex + 4);
+    } else {
+        v->u = v->v = 0.0f;
+    }
+    if (psp_gx_channel.num_chans == 0) {
+        color = 0xFFFFFFFF;
+    } else if (pl->fast_color == 0 || !psp_gx_channel.mat_from_vertex) {
+        color = psp_gx_color(psp_gx_channel.mat_color);
+    } else {
+        const u8 *c = p + pl->fast_color;
+        color = (u32)c[0] | (u32)c[1] << 8 | (u32)c[2] << 16 | (u32)c[3] << 24;
+    }
+    v->color = color;
+}
+
+/* One vertex from the stream bytes in `p`. */
+static void decode_vertex(const u8 *p, int fmt, GeVertex *v) {
+    f32 pos[3] = {0, 0, 0}, nrm[3] = {0, 0, 1}, tex[MAX_TEXGENS][2];
+    int have_color = 0, have_nrm = 0, a, k, mtx_index = -1;
+    u32 color = 0xFFFFFFFF;
+    const DecodePlan *pl = get_plan(fmt);
+    if (num_texgens > 0 && texgens[0].src >= GX_TG_TEX0 && texgens[0].src < GX_TG_TEX0 + MAX_TEXGENS) {
+        tex[texgens[0].src - GX_TG_TEX0][0] = tex[texgens[0].src - GX_TG_TEX0][1] = 0.0f;
+    }
+    for (k = 0; k < pl->count; k++) {
+        const PlanEntry *pe = &pl->entry[k];
+        const AttrFormat *f = &vat[fmt][pe->attr];
+        const u8 *e = p + pe->offset;
+        a = pe->attr;
         if (a < GX_VA_POS) {
             if (a == GX_VA_PNMTXIDX) {
-                mtx_index = *p / 3;
+                mtx_index = *e / 3;
             }
-            p += 1;
             continue;
         }
-        if (vcd[a] == GX_DIRECT) {
-            e = p;
-            p += element_size(a, f);
-        } else {
-            u32 index = vcd[a] == GX_INDEX8 ? *p : be16(p);
-            p += vcd[a] == GX_INDEX8 ? 1 : 2;
+        if (pe->mode != GX_DIRECT) {
+            u32 index = pe->mode == GX_INDEX8 ? *e : be16(e);
             if (arrays[a] == NULL) {
                 continue;
             }
             e = arrays[a] + index * strides[a];
         }
-        if (a == GX_VA_POS) {
+        if (a == GX_VA_POS && f->type == GX_F32) {
+            pos[0] = read_f32(e);
+            pos[1] = read_f32(e + 4);
+            if (f->count != GX_POS_XY) {
+                pos[2] = read_f32(e + 8);
+            }
+        } else if (a >= GX_VA_TEX0 && f->type == GX_F32) {
+            int t = a - GX_VA_TEX0;
+            tex[t][0] = read_f32(e);
+            tex[t][1] = f->count != GX_TEX_S ? read_f32(e + 4) : 0.0f;
+        } else if (a == GX_VA_POS) {
             int n = f->count == GX_POS_XY ? 2 : 3, i, sz = comp_size(f->type);
-            f32 s = f->type == GX_F32 ? 1.0f : frac_scale(f->frac);
+            f32 s = pe->scale;
             for (i = 0; i < n; i++) {
                 pos[i] = read_comp(e + i * sz, f->type, s);
             }
         } else if (a == GX_VA_NRM) {
             int i, sz = comp_size(f->type);
-            f32 s = f->type == GX_S8 ? 1.0f / 64 : f->type == GX_S16 ? 1.0f / 16384 : 1.0f;
+            f32 s = pe->scale;
             for (i = 0; i < 3; i++) {
                 nrm[i] = read_comp(e + i * sz, f->type, s);
             }
@@ -354,11 +480,9 @@ static void decode_vertex(const u8 *p, int fmt, GeVertex *v) {
             have_color = 1;
         } else if (a >= GX_VA_TEX0) {
             int t = a - GX_VA_TEX0, sz = comp_size(f->type);
-            f32 s = f->type == GX_F32 ? 1.0f : frac_scale(f->frac);
+            f32 s = pe->scale;
             tex[t][0] = read_comp(e, f->type, s);
-            if (f->count != GX_TEX_S) {
-                tex[t][1] = read_comp(e + sz, f->type, s);
-            }
+            tex[t][1] = f->count != GX_TEX_S ? read_comp(e + sz, f->type, s) : 0.0f;
         }
     }
 
@@ -467,29 +591,60 @@ static void restore_cpu_state(void) {
     }
 }
 
+/* What apply_state last sent, so it sends only changes. call_ge_list's
+ * material and lighting changes and a new frame (psp_gx_state_epoch) make
+ * it unknown again. */
+static struct {
+    u32 epoch;
+    int valid;
+    int textured, tfx, lit, light_mask;
+} sent;
+
+static void forget_sent_state(void) {
+    sent.valid = 0;
+}
+
 static int apply_state(int has_normals) {
-    int tfx = GU_TFX_MODULATE, i, textured = 0, lit = 0;
+    int tfx = GU_TFX_MODULATE, i, textured = 0, lit = 0, mask = 0;
     const TevStage *st = &stages[0];
+    if (!sent.valid || sent.epoch != psp_gx_state_epoch) {
+        sent.valid = 1;
+        sent.epoch = psp_gx_state_epoch;
+        sent.textured = sent.tfx = sent.lit = sent.light_mask = -1;
+    }
     if (tev_uses_texture(st, &tfx) && psp_gx_bind_texture(st->map)) {
-        sceGuEnable(GU_TEXTURE_2D);
-        sceGuTexFunc(tfx, GU_TCC_RGBA);
         textured = 1;
-    } else {
+        if (sent.textured != 1) {
+            sceGuEnable(GU_TEXTURE_2D);
+        }
+        if (sent.tfx != tfx) {
+            sceGuTexFunc(tfx, GU_TCC_RGBA);
+            sent.tfx = tfx;
+        }
+    } else if (sent.textured != 0) {
         sceGuDisable(GU_TEXTURE_2D);
     }
+    sent.textured = textured;
     if (psp_gx_channel.num_chans > 0 && psp_gx_channel.lighting && has_normals) {
         lit = 1;
-        sceGuEnable(GU_LIGHTING);
-        for (i = 0; i < 4; i++) {
-            if (psp_gx_channel.light_mask & (1 << i)) {
-                sceGuEnable(GU_LIGHT0 + i);
-            } else {
-                sceGuDisable(GU_LIGHT0 + i);
-            }
+        mask = psp_gx_channel.light_mask & 15;
+        if (sent.lit != 1) {
+            sceGuEnable(GU_LIGHTING);
         }
-    } else {
+        if (sent.light_mask != mask) {
+            for (i = 0; i < 4; i++) {
+                if (mask & (1 << i)) {
+                    sceGuEnable(GU_LIGHT0 + i);
+                } else {
+                    sceGuDisable(GU_LIGHT0 + i);
+                }
+            }
+            sent.light_mask = mask;
+        }
+    } else if (sent.lit != 0) {
         sceGuDisable(GU_LIGHTING);
     }
+    sent.lit = lit;
     return textured | lit << 1;
 }
 
@@ -510,20 +665,96 @@ static int ge_primitive(u8 gx_prim) {
     }
 }
 
+/* The state a primitive draws with, as far as apply_state goes: two
+ * primitives with the same key can be one GE draw. */
+typedef struct {
+    u32 texture[8];
+    int tfx, textured, lit, light_mask, has_normals;
+} DrawKey;
+
+static void draw_key(DrawKey *k, int has_normals) {
+    int tfx = GU_TFX_MODULATE;
+    memset(k, 0, sizeof(*k));
+    k->textured = tev_uses_texture(&stages[0], &tfx);
+    if (k->textured) {
+        k->tfx = tfx;
+        psp_gx_texture_signature(stages[0].map, k->texture);
+    }
+    k->has_normals = has_normals;
+    if (psp_gx_channel.num_chans > 0 && psp_gx_channel.lighting && has_normals) {
+        k->lit = 1;
+        k->light_mask = psp_gx_channel.light_mask & 15;
+    }
+}
+
+/* The batch: primitives of one GE type, with one state, whose vertices sit
+ * one after the other in vertex memory. */
+static struct {
+    int valid;
+    int ge_prim;
+    GeVertex *start;
+    int count;
+    DrawKey key;
+} batch;
+
+static u32 frame_draws, frame_prims; /* the memory report's draw counts (psp_gx_draw_stats) */
+
+void psp_gx_flush_batch(void) {
+    if (!batch.valid) {
+        return;
+    }
+    batch.valid = 0;
+    sceKernelDcacheWritebackRange(batch.start, (u32)batch.count * sizeof(GeVertex));
+    sceGuDrawArray(batch.ge_prim, GE_VERTEX_TYPE, batch.count, NULL, batch.start);
+    frame_draws++;
+}
+
+void psp_gx_draw_stats(u32 *draws, u32 *prims) {
+    *draws = frame_draws;
+    *prims = frame_prims;
+    frame_draws = frame_prims = 0;
+}
+
 static void draw_collected(void) {
+    DrawKey key;
+    int ge_prim, has_normals = vcd[GX_VA_NRM] != GX_NONE;
     if (prim.out == NULL || prim.out_count == 0) {
         return;
     }
-    sceKernelDcacheWritebackRange(prim.out, (u32)prim.out_count * sizeof(GeVertex));
+    frame_prims++;
+    ge_prim = ge_primitive(prim.prim);
+    if (prim.matrix_per_vertex || !(ge_prim == GU_TRIANGLES || ge_prim == GU_LINES || ge_prim == GU_POINTS)) {
+        /* Strips and fans cannot be joined; per-vertex matrices draw with
+         * an identity model matrix. */
+        psp_gx_flush_batch();
+        sceKernelDcacheWritebackRange(prim.out, (u32)prim.out_count * sizeof(GeVertex));
+        restore_cpu_state();
+        apply_state(has_normals);
+        if (prim.matrix_per_vertex) {
+            sceGuSetMatrix(GU_MODEL, &identity);
+            forget_model();
+        }
+        sceGuDrawArray(ge_prim, GE_VERTEX_TYPE, prim.out_count, NULL, prim.out);
+        frame_draws++;
+        if (prim.matrix_per_vertex) {
+            GXSetCurrentMtx((u32)current_mtx * 3);
+        }
+        return;
+    }
+    draw_key(&key, has_normals);
+    if (batch.valid && batch.ge_prim == ge_prim && prim.out == batch.start + batch.count &&
+        !ge_texture_state_dirty && !ge_material_state_dirty && memcmp(&key, &batch.key, sizeof(key)) == 0) {
+        batch.count += prim.out_count;
+        return;
+    }
+    psp_gx_flush_batch();
     restore_cpu_state();
-    apply_state(vcd[GX_VA_NRM] != GX_NONE);
-    if (prim.matrix_per_vertex) {
-        sceGuSetMatrix(GU_MODEL, &identity);
-    }
-    sceGuDrawArray(ge_primitive(prim.prim), GE_VERTEX_TYPE, prim.out_count, NULL, prim.out);
-    if (prim.matrix_per_vertex) {
-        GXSetCurrentMtx((u32)current_mtx * 3);
-    }
+    apply_state(has_normals);
+    batch.valid = 1;
+    batch.ge_prim = ge_prim;
+    batch.start = prim.out;
+    batch.count = prim.out_count;
+    batch.key = key;
 }
 
 static void emit(const GeVertex *v) {
@@ -534,8 +765,12 @@ static void emit(const GeVertex *v) {
 
 static void vertex_done(void) {
     GeVertex v;
-    decode_vertex(prim.pending, prim.fmt, &v);
-    prim.pending_len = 0;
+    const DecodePlan *pl = &plans[prim.fmt];
+    if (pl->fast && fast_texgen()) {
+        decode_fast(prim.pending, pl, &v);
+    } else {
+        decode_vertex(prim.pending, prim.fmt, &v);
+    }
     if (prim.prim == GX_QUADS || prim.prim == 0x88) {
         prim.quad[prim.quad_len++] = v;
         if (prim.quad_len == 4) {
@@ -565,7 +800,7 @@ void GXBegin(GXPrimitive type, GXVtxFmt vtxfmt, u16 nverts) {
     prim.prim = (u8)type;
     prim.fmt = (u8)vtxfmt;
     prim.remaining = prim.total = nverts;
-    prim.vertex_bytes = vertex_size(vtxfmt);
+    prim.vertex_bytes = get_plan(vtxfmt)->bytes;
     prim.pending_len = 0;
     prim.quad_len = 0;
     prim.matrix_per_vertex = 0;
@@ -583,30 +818,60 @@ void GXBegin(GXPrimitive type, GXVtxFmt vtxfmt, u16 nverts) {
  * The collector (GXVert.h)
  * ------------------------------------------------------------------------- */
 
-static void put_byte(u8 b) {
-    if (!prim.active) {
-        return;
-    }
-    prim.pending[prim.pending_len++] = b;
-    if (prim.pending_len == prim.vertex_bytes) {
+/* Called once a write has filled the vertex: decodes it, and keeps any
+ * bytes of the write that belong to the next one. */
+static void vertex_filled(void) {
+    while (prim.active && prim.pending_len >= prim.vertex_bytes) {
+        u32 extra = prim.pending_len - prim.vertex_bytes;
         vertex_done();
+        if (extra != 0) {
+            memmove(prim.pending, prim.pending + prim.vertex_bytes, extra);
+        }
+        prim.pending_len = extra;
+    }
+    if (!prim.active) {
+        prim.pending_len = 0;
     }
 }
 
 void psp_gx_put8(u8 v) {
-    put_byte(v);
+    if (!prim.active) {
+        return;
+    }
+    prim.pending[prim.pending_len++] = v;
+    if (prim.pending_len >= prim.vertex_bytes) {
+        vertex_filled();
+    }
 }
 
 void psp_gx_put16(u16 v) {
-    put_byte((u8)(v >> 8));
-    put_byte((u8)v);
+    u8 *p;
+    if (!prim.active) {
+        return;
+    }
+    p = prim.pending + prim.pending_len;
+    p[0] = (u8)(v >> 8);
+    p[1] = (u8)v;
+    prim.pending_len += 2;
+    if (prim.pending_len >= prim.vertex_bytes) {
+        vertex_filled();
+    }
 }
 
 void psp_gx_put32(u32 v) {
-    put_byte((u8)(v >> 24));
-    put_byte((u8)(v >> 16));
-    put_byte((u8)(v >> 8));
-    put_byte((u8)v);
+    u8 *p;
+    if (!prim.active) {
+        return;
+    }
+    p = prim.pending + prim.pending_len;
+    p[0] = (u8)(v >> 24);
+    p[1] = (u8)(v >> 16);
+    p[2] = (u8)(v >> 8);
+    p[3] = (u8)v;
+    prim.pending_len += 4;
+    if (prim.pending_len >= prim.vertex_bytes) {
+        vertex_filled();
+    }
 }
 
 void psp_gx_putf32(f32 f) {
@@ -616,6 +881,16 @@ void psp_gx_putf32(f32 f) {
     } v;
     v.f = f;
     psp_gx_put32(v.u);
+}
+
+/* Whole vertices of a display list, straight from its bytes. */
+static void put_vertices(const u8 *p, u32 count) {
+    while (count-- != 0 && prim.active) {
+        memcpy(prim.pending, p, prim.vertex_bytes);
+        p += prim.vertex_bytes;
+        prim.pending_len = prim.vertex_bytes;
+        vertex_filled();
+    }
 }
 
 /* The object code writing GXWGFifo directly assigns to (GXVert.h); its
@@ -728,6 +1003,7 @@ static void ge_list_texture(const PspGeList *h) {
 
 static void call_ge_list(PspGeList *h) {
     int state;
+    psp_gx_flush_batch();
     if (!h->flushed) {
         h->flushed = 1;
         sceKernelDcacheWritebackRange(h, h->size);
@@ -740,6 +1016,7 @@ static void call_ge_list(PspGeList *h) {
         ge_list_texture(h);
     }
     sceGuCallList((const u8 *)h + h->list_offset);
+    forget_sent_state(); /* ge_list_material changes lighting and lights */
 }
 
 /* A skinned block (psp_chunk_skin.h): bones[i] is the 3x4 matrix of the
@@ -747,6 +1024,7 @@ static void call_ge_list(PspGeList *h) {
 void psp_gx_call_ge_list_skinned(void *block, const f32 (*const *bones)[4]) {
     PspGeList *h = (PspGeList *)block;
     int i;
+    psp_gx_flush_batch();
     psp_gx_reserve_list(); /* the bones and the draw in the same list */
     for (i = 0; i < h->bone_count && i < 8; i++) {
         const f32(*m)[4] = bones[i];
@@ -771,20 +1049,18 @@ void GXCallDisplayList(void *list, u32 nbytes) {
         u8 op = *p++;
         if (op >= 0x80 && op < 0xC0) {
             u16 count;
-            u32 i, bytes;
+            u32 bytes;
             if (p + 2 > end) {
                 break;
             }
             count = be16(p);
             p += 2;
             GXBegin((GXPrimitive)(op & 0xF8), (GXVtxFmt)(op & 7), count);
-            bytes = (u32)count * vertex_size(op & 7);
+            bytes = (u32)count * get_plan(op & 7)->bytes;
             if (p + bytes > end) {
                 break;
             }
-            for (i = 0; i < bytes; i++) {
-                put_byte(p[i]);
-            }
+            put_vertices(p, count);
             p += bytes;
             continue;
         }
@@ -823,8 +1099,24 @@ void GXCallDisplayList(void *list, u32 nbytes) {
  * Matrices
  * ------------------------------------------------------------------------- */
 
+/* The model matrix the GE has, so an unchanged one is not sent again. */
+static f32 sent_model[3][4];
+static int sent_model_valid;
+static u32 sent_model_epoch;
+
+static void forget_model(void) {
+    sent_model_valid = 0;
+}
+
 static void load_model(f32 m[3][4]) {
     ScePspFMatrix4 ge;
+    if (sent_model_valid && sent_model_epoch == psp_gx_state_epoch && memcmp(sent_model, m, sizeof(sent_model)) == 0) {
+        return;
+    }
+    psp_gx_flush_batch();
+    memcpy(sent_model, m, sizeof(sent_model));
+    sent_model_valid = 1;
+    sent_model_epoch = psp_gx_state_epoch;
     ge.x.x = m[0][0], ge.x.y = m[1][0], ge.x.z = m[2][0], ge.x.w = 0;
     ge.y.x = m[0][1], ge.y.y = m[1][1], ge.y.z = m[2][1], ge.y.w = 0;
     ge.z.x = m[0][2], ge.z.y = m[1][2], ge.z.z = m[2][2], ge.z.w = 0;
@@ -988,6 +1280,14 @@ static int ge_compare(GXCompare c) {
 }
 
 void GXSetZMode(GXBool compare_enable, GXCompare func, GXBool update_enable) {
+    static u32 last = 0xFFFFFFFF, last_epoch;
+    u32 key = (u32)compare_enable | (u32)func << 8 | (u32)update_enable << 16;
+    if (key == last && last_epoch == psp_gx_state_epoch) {
+        return;
+    }
+    last = key;
+    last_epoch = psp_gx_state_epoch;
+    psp_gx_flush_batch();
     if (compare_enable) {
         sceGuEnable(GU_DEPTH_TEST);
         sceGuDepthFunc(ge_compare(func));
@@ -1002,6 +1302,14 @@ void GXSetZCompLoc(GXBool before_tex) {
 }
 
 void GXSetColorUpdate(GXBool update_enable) {
+    static int last = -1;
+    static u32 last_epoch;
+    if (last == (int)update_enable && last_epoch == psp_gx_state_epoch) {
+        return;
+    }
+    last = (int)update_enable;
+    last_epoch = psp_gx_state_epoch;
+    psp_gx_flush_batch();
     sceGuPixelMask(update_enable ? 0 : 0x00FFFFFF);
 }
 
@@ -1009,6 +1317,14 @@ void GXSetAlphaCompare(GXCompare comp0, u8 ref0, GXAlphaOp op, GXCompare comp1, 
     /* One comparison is what the GE has; GX's second is usually "always". */
     GXCompare comp = comp0;
     u8 ref = ref0;
+    static u32 last = 0xFFFFFFFF, last_epoch;
+    u32 key = (u32)comp0 | (u32)ref0 << 4 | (u32)op << 12 | (u32)comp1 << 16 | (u32)ref1 << 20;
+    if (key == last && last_epoch == psp_gx_state_epoch) {
+        return;
+    }
+    last = key;
+    last_epoch = psp_gx_state_epoch;
+    psp_gx_flush_batch();
     if (comp0 == GX_ALWAYS && op == GX_AOP_AND) {
         comp = comp1, ref = ref1;
     }
@@ -1056,7 +1372,15 @@ static void ge_factor(GXBlendFactor f, int source, int *factor, u32 *fix) {
 void GXSetBlendMode(GXBlendMode type, GXBlendFactor src_factor, GXBlendFactor dst_factor, GXLogicOp op) {
     int src, dst;
     u32 src_fix, dst_fix;
+    static u32 last = 0xFFFFFFFF, last_epoch;
+    u32 key = (u32)type | (u32)src_factor << 8 | (u32)dst_factor << 16;
     (void)op;
+    if (key == last && last_epoch == psp_gx_state_epoch) {
+        return;
+    }
+    last = key;
+    last_epoch = psp_gx_state_epoch;
+    psp_gx_flush_batch();
     if (type == GX_BM_NONE || type == GX_BM_LOGIC) {
         sceGuDisable(GU_BLEND);
         return;

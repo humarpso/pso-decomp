@@ -48,5 +48,19 @@ void psp_gx_reserve_list(void);
 
 /* gx_texture.c: points the GE at texture map `map` (GX_TEXMAP0..7); 0 when none is loaded. */
 int psp_gx_bind_texture(int map);
+/* gx_texture.c: what decides texture map `map`'s binding (its texture object
+ * and palette version), for telling whether two draws can share one batch. */
+void psp_gx_texture_signature(int map, u32 sig[8]);
+
+/* gx_draw.c: consecutive primitives drawn with the same state are sent to
+ * the GE as one draw. Every GX call that sends GE state or matrices sends
+ * the batch first, so the GE sees commands in the order the game made them. */
+void psp_gx_flush_batch(void);
+/* gx_draw.c: GE draws and GX primitives since the last call (the frame report in gx.c). */
+void psp_gx_draw_stats(u32 *draws, u32 *prims);
+
+/* Bumped whenever the GE state is not known (a new frame, a system dialog):
+ * the state setters that skip unchanged values send them again. */
+extern u32 psp_gx_state_epoch;
 
 #endif

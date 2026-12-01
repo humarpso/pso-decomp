@@ -50,13 +50,17 @@ static u32 clear_depth;
 static u8 *vertex_ring;
 static u32 vertex_used;
 
+u32 psp_gx_state_epoch;
+
 static void begin_list(void) {
     sceGuStart(GU_DIRECT, lists[list_index]);
+    psp_gx_state_epoch++; /* send all state again in the new list */
 }
 
 /* Draws what the list holds so far and starts it again, within the frame. */
 static void flush_list(const char *why) {
     static int reported;
+    psp_gx_flush_batch();
     if (reported < 4) {
         OSReport("GX: %s, drawing the list mid-frame\n", why);
         reported++;
@@ -88,7 +92,9 @@ void psp_gx_reserve_list(void) {
 
 void *psp_gx_vertex_memory(u32 bytes) {
     void *p;
-    bytes = (bytes + 15) & ~15u;
+    /* Word alignment is all float vertices need; keeping allocations
+     * back to back lets consecutive primitives share one draw (gx_draw.c). */
+    bytes = (bytes + 3) & ~3u;
     if (bytes > VERTEX_RING_BYTES) {
         return NULL;
     }
@@ -165,12 +171,40 @@ void GXSetCopyClear(GXColor clear_clr, u32 clear_z) {
  * and the next frame's list starts, cleared when the game asks. */
 static unsigned frames;
 
+/* Every REPORT_FRAMES frames: the average and worst time between frames,
+ * and how many GE draws and GX primitives a frame had on average:
+ *   perf: 24.3 fps (avg 41.1 ms, worst 66.7 ms), 38 draws / 412 primitives a frame */
+#define REPORT_FRAMES 120
+
+static void frame_report(void) {
+    static u32 last, total, worst, count, draws_total, prims_total;
+    u32 now = sceKernelGetSystemTimeLow(), draws, prims;
+    psp_gx_draw_stats(&draws, &prims);
+    if (last != 0) {
+        u32 dt = now - last;
+        total += dt;
+        worst = dt > worst ? dt : worst;
+        draws_total += draws;
+        prims_total += prims;
+        if (++count == REPORT_FRAMES) {
+            u32 avg = total / count;
+            OSReport("perf: %u.%u fps (avg %u.%u ms, worst %u.%u ms), %u draws / %u primitives a frame\n",
+                     avg ? 1000000u / avg : 0, avg ? (10000000u / avg) % 10 : 0, avg / 1000, avg / 100 % 10,
+                     worst / 1000, worst / 100 % 10, draws_total / count, prims_total / count);
+            total = worst = count = draws_total = prims_total = 0;
+        }
+    }
+    last = now;
+}
+
 void GXCopyDisp(void *dest, GXBool clear) {
     (void)dest;
+    psp_gx_flush_batch();
     if (frames < 5 || frames % 300 == 0) {
         OSReport("GXCopyDisp: frame %u\n", frames);
     }
     frames++;
+    frame_report();
     sceGuFinish();
     sceGuSync(0, 0);
     draw_buffer = sceGuSwapBuffers();
@@ -205,6 +239,7 @@ static void *vram(u32 offset) {
  * its list starts again afterwards. */
 void psp_gx_run_dialog(int (*step)(void *), void *context) {
     u32 shown = (uaddr)draw_buffer == 0 ? FRAME_BYTES : 0;
+    psp_gx_flush_batch();
     sceGuFinish();
     sceGuSync(0, 0);
     sceGuStart(GU_DIRECT, lists[list_index]);
@@ -291,6 +326,16 @@ void GXAdjustForOverscan(GXRenderModeObj *rmin, GXRenderModeObj *rmout, u16 hor,
  * ------------------------------------------------------------------------- */
 
 void GXSetViewport(f32 left, f32 top, f32 wd, f32 ht, f32 nearz, f32 farz) {
+    static f32 last[6];
+    static u32 last_epoch;
+    f32 now[6];
+    now[0] = left, now[1] = top, now[2] = wd, now[3] = ht, now[4] = nearz, now[5] = farz;
+    if (last_epoch == psp_gx_state_epoch && memcmp(last, now, sizeof(now)) == 0) {
+        return;
+    }
+    memcpy(last, now, sizeof(now));
+    last_epoch = psp_gx_state_epoch;
+    psp_gx_flush_batch();
     viewport[0] = left;
     viewport[1] = top;
     viewport[2] = wd;
@@ -307,6 +352,14 @@ void GXSetViewport(f32 left, f32 top, f32 wd, f32 ht, f32 nearz, f32 farz) {
 void GXSetScissor(u32 left, u32 top, u32 wd, u32 ht) {
     int x0 = (int)(left * PSP_SCALE_X), y0 = (int)(top * PSP_SCALE_Y);
     int x1 = (int)((left + wd) * PSP_SCALE_X + 0.5f), y1 = (int)((top + ht) * PSP_SCALE_Y + 0.5f);
+    static int last[4] = {-1, -1, -1, -1};
+    static u32 last_epoch;
+    if (last_epoch == psp_gx_state_epoch && last[0] == x0 && last[1] == y0 && last[2] == x1 && last[3] == y1) {
+        return;
+    }
+    last[0] = x0, last[1] = y0, last[2] = x1, last[3] = y1;
+    last_epoch = psp_gx_state_epoch;
+    psp_gx_flush_batch();
     sceGuScissor(x0, y0, x1, y1);
 }
 
@@ -324,9 +377,21 @@ void GXGetViewportv(f32 *vp) {
  * the depth row becomes twice itself plus the w row. The GE multiplies row
  * vectors, so its matrix is GX's transposed. */
 static void load_projection(f32 m[4][4]) {
+    static f32 last[4][4];
+    static u32 last_epoch;
+    static int last_valid;
     ScePspFMatrix4 ge;
     f32 z[4];
     int i;
+    /* The game sets the projection before most draws; only a change goes
+     * to the GE (and ends the batch). */
+    if (last_valid && last_epoch == psp_gx_state_epoch && memcmp(last, m, sizeof(last)) == 0) {
+        return;
+    }
+    memcpy(last, m, sizeof(last));
+    last_valid = 1;
+    last_epoch = psp_gx_state_epoch;
+    psp_gx_flush_batch();
     for (i = 0; i < 4; i++) {
         z[i] = 2.0f * m[2][i] + m[3][i];
     }

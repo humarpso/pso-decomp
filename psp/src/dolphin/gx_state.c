@@ -61,6 +61,7 @@ void GXLoadLightObjImm(GXLightObj *lt_obj, GXLightID id) {
     if (index >= PSP_LIGHTS) {
         return;
     }
+    psp_gx_flush_batch();
     pos.x = l->pos[0];
     pos.y = l->pos[1];
     pos.z = l->pos[2];
@@ -92,6 +93,7 @@ void GXSetChanAmbColor(GXChannelID chan, GXColor amb_color) {
     } else {
         psp_gx_channel.amb_color = amb_color;
     }
+    psp_gx_flush_batch();
     sceGuAmbient(psp_gx_color(psp_gx_channel.amb_color));
 }
 
@@ -158,6 +160,14 @@ void GXInitLightDistAttn(GXLightObj *lt_obj, f32 ref_distance, f32 ref_brightnes
 
 /* GX's front faces wind clockwise on screen. */
 void GXSetCullMode(GXCullMode mode) {
+    static int last = -1;
+    static u32 last_epoch;
+    if (last == (int)mode && last_epoch == psp_gx_state_epoch) {
+        return;
+    }
+    last = (int)mode;
+    last_epoch = psp_gx_state_epoch;
+    psp_gx_flush_batch();
     switch (mode) {
     case GX_CULL_NONE:
         sceGuDisable(GU_CULL_FACE);
@@ -177,8 +187,24 @@ void GXSetCullMode(GXCullMode mode) {
  * fog is (startz and endz are view-space distances); the exponential kinds
  * become linear over the same range. */
 void GXSetFog(GXFogType type, f32 startz, f32 endz, f32 nearz, f32 farz, GXColor color) {
+    static struct {
+        u32 epoch;
+        int type;
+        f32 startz, endz;
+        GXColor color;
+    } last = {0, -1, 0, 0, {0, 0, 0, 0}};
     (void)nearz;
     (void)farz;
+    if (last.epoch == psp_gx_state_epoch && last.type == (int)type && last.startz == startz && last.endz == endz &&
+        memcmp(&last.color, &color, sizeof(color)) == 0) {
+        return;
+    }
+    last.epoch = psp_gx_state_epoch;
+    last.type = (int)type;
+    last.startz = startz;
+    last.endz = endz;
+    last.color = color;
+    psp_gx_flush_batch();
     if (type == GX_FOG_NONE || endz <= startz) {
         sceGuDisable(GU_FOG);
         return;

@@ -158,11 +158,14 @@ void GXInitTlutObj(GXTlutObj *tlut_obj, void *lut, GXTlutFmt fmt, u16 n_entries)
 #define TLUT_SLOT_ENTRIES 256
 static u16 tlut_memory[MAX_TLUTS][TLUT_SLOT_ENTRIES] __attribute__((aligned(16)));
 static u16 *tlut_big[MAX_TLUTS];
+static u32 tlut_version[MAX_TLUTS];
 static u32 tlut_big_entries[MAX_TLUTS];
 
 void GXLoadTlut(GXTlutObj *obj, u32 idx) {
     const PspTlutObj *src = (const PspTlutObj *)obj;
     u32 slot = idx % MAX_TLUTS;
+    psp_gx_flush_batch();
+    tlut_version[slot]++;
     u32 count = src->count ? src->count : TLUT_SLOT_ENTRIES;
     u16 *dst = tlut_memory[slot];
     tluts[slot] = *src;
@@ -191,6 +194,7 @@ void GXLoadTlut(GXTlutObj *obj, u32 idx) {
 /* Texels and palettes come through DCFlushRange, as on the GameCube; the GE
  * also caches textures, which this empties. */
 void GXInvalidateTexAll(void) {
+    psp_gx_flush_batch();
     sceGuTexFlush();
     bound_valid = 0;
 }
@@ -282,10 +286,24 @@ int psp_gx_bind_texture(int map) {
         return 0;
     }
     t = &maps[map];
-    if (!bound_valid || memcmp(&bound, t, sizeof(bound)) != 0 || t->indexed) {
+    /* GXLoadTlut and GXInvalidateTexAll clear bound_valid, so a palette that
+     * changes is loaded again; an unchanged one is not (indexed textures,
+     * the menu font among them, used to reload theirs on every draw). */
+    if (!bound_valid || memcmp(&bound, t, sizeof(bound)) != 0) {
         bind(t);
         bound = *t;
         bound_valid = 1;
     }
     return 1;
+}
+
+void psp_gx_texture_signature(int map, u32 sig[8]) {
+    memset(sig, 0, 8 * sizeof(u32));
+    if (map < 0 || map >= MAX_MAPS || maps[map].image == NULL) {
+        return;
+    }
+    memcpy(sig, &maps[map], sizeof(PspTexObj) <= 7 * sizeof(u32) ? sizeof(PspTexObj) : 7 * sizeof(u32));
+    if (maps[map].indexed) {
+        sig[7] = tlut_version[maps[map].tlut_name % MAX_TLUTS] | 0x80000000u;
+    }
 }

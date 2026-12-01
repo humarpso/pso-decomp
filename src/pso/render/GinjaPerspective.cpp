@@ -1,3 +1,4 @@
+#include <string.h>
 #include "pso/render/GinjaView.h"
 #include "types.h"
 #include "pso/render/gjSystem.h"
@@ -27,6 +28,43 @@ void set_perspective_projection_from_fov(s32 fov, f32 aspect, f32 near_z, f32 fa
     f32 scale_y;
     f32 scale_x;
     f32 one;
+#ifdef __PSP__
+    // The game sets the same projection before most draws: a call with the
+    // inputs of the last one stores the outputs it computed (other code
+    // writes some of them in between) without the trigonometry again.
+    static struct {
+        int valid;
+        s32 fov;
+        f32 aspect, near_z, far_z, angle_scale, half_scale, screen_aspect, unit;
+        u32 efb_height;
+        Mtx44 matrix;
+        f32 screen_scale, inv_screen_scale, width, scale_x, scale_y, inv_scale_x, inv_scale_y;
+    } memo;
+    if (memo.valid && memo.fov == fov && memo.aspect == aspect && memo.near_z == near_z && memo.far_z == far_z &&
+        memo.angle_scale == fov_angle_scale && memo.half_scale == screen_half_scale &&
+        memo.screen_aspect == screen_aspect_ratio && memo.unit == projection_unit &&
+        memo.efb_height == active_gx_render_mode->efbHeight) {
+        memcpy(scene_projection_state.matrix, memo.matrix, sizeof(memo.matrix));
+        GXSetProjection(scene_projection_state.matrix, GX_PERSPECTIVE);
+        scene_projection_state.type = 0;
+        scene_projection_state.near_z = near_z;
+        scene_projection_state.far_z = far_z;
+        scene_projection_state.aspect = aspect;
+        scene_projection_state.screen_scale = memo.screen_scale;
+        scene_projection_state.inv_screen_scale = memo.inv_screen_scale;
+        screen_projection.distance = memo.screen_scale;
+        screen_projection.width = memo.width;
+        screen_projection.height = memo.unit;
+        screen_projection.aspect = memo.unit / aspect;
+        screen_projection.scale_x = memo.scale_x;
+        screen_projection.scale_y = memo.scale_y;
+        screen_projection.inv_scale_x = memo.inv_scale_x;
+        screen_projection.inv_scale_y = memo.inv_scale_y;
+        camera_clip_parameters[0] = far_z;
+        camera_clip_parameters[1] = near_z;
+        return;
+    }
+#endif
     half = (s32)((f32)fov * fov_angle_scale) / 2;
     c = cos_table_lookup(half);
     r = atan((sin_table_lookup(half) / c) / aspect);
@@ -53,6 +91,26 @@ void set_perspective_projection_from_fov(s32 fov, f32 aspect, f32 near_z, f32 fa
     screen_projection.inv_scale_y = one / (f32)(f64)scale_y;
     camera_clip_parameters[0] = far_z;
     camera_clip_parameters[1] = near_z;
+#ifdef __PSP__
+    memo.valid = 1;
+    memo.fov = fov;
+    memo.aspect = aspect;
+    memo.near_z = near_z;
+    memo.far_z = far_z;
+    memo.angle_scale = fov_angle_scale;
+    memo.half_scale = screen_half_scale;
+    memo.screen_aspect = screen_aspect_ratio;
+    memo.unit = projection_unit;
+    memo.efb_height = active_gx_render_mode->efbHeight;
+    memcpy(memo.matrix, scene_projection_state.matrix, sizeof(memo.matrix));
+    memo.screen_scale = scene_projection_state.screen_scale;
+    memo.inv_screen_scale = scene_projection_state.inv_screen_scale;
+    memo.width = screen_projection.width;
+    memo.scale_x = screen_projection.scale_x;
+    memo.scale_y = screen_projection.scale_y;
+    memo.inv_scale_x = screen_projection.inv_scale_x;
+    memo.inv_scale_y = screen_projection.inv_scale_y;
+#endif
 }
 #pragma pop
 
