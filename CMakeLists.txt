@@ -119,7 +119,10 @@ target_compile_options(pso_code_settings INTERFACE
     # ones nothing uses (--gc-sections below); no unwind tables (no exceptions).
     -ffunction-sections -fdata-sections
     -fno-asynchronous-unwind-tables -fno-unwind-tables
-    $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions -fno-rtti -fno-threadsafe-statics>)
+    # -fcheck-new: CodeWarrior skips the constructor when operator new returns
+    # NULL (TParticle's full heap, say), and the game relies on it; GCC does not
+    # check unless told to.
+    $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions -fno-rtti -fno-threadsafe-statics -fcheck-new>)
 
 option(PSO_PSP_LAYOUT_ASSERTS "Keep the GameCube struct layout checks (LAYOUT_ASSERT)" OFF)
 if(PSO_PSP_LAYOUT_ASSERTS)
