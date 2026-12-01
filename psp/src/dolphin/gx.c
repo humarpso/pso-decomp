@@ -12,6 +12,7 @@
  * The game draws in the GameCube's 640x480 frame; the viewport and scissor
  * scale it to the PSP's 480x272 (stretched to the full screen). */
 
+#include <malloc.h>
 #include <string.h>
 
 #include <pspdisplay.h>
@@ -27,14 +28,44 @@
 #define FRAME_BYTES (FRAME_STRIDE * PSP_SCREEN_HEIGHT * 2)
 
 static GXFifoObj fifo;
+static const ScePspFMatrix4 identity_matrix = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}};
 static u32 *lists[2];
 static u32 list_size;
 static int list_index;
 static u32 clear_color;
 static u32 clear_depth;
 
+/* Vertices for the GE, written by the drawing code (gx_draw.c) and read when
+ * the list draws. When a frame needs more than the ring holds, the list so
+ * far is drawn and the ring starts over. */
+#define VERTEX_RING_BYTES (384u << 10)
+static u8 *vertex_ring;
+static u32 vertex_used;
+
 static void begin_list(void) {
     sceGuStart(GU_DIRECT, lists[list_index]);
+}
+
+/* Draws what the list holds so far and starts it again, within the frame. */
+static void flush_list(void) {
+    sceGuFinish();
+    sceGuSync(0, 0);
+    vertex_used = 0;
+    begin_list();
+}
+
+void *psp_gx_vertex_memory(u32 bytes) {
+    void *p;
+    bytes = (bytes + 15) & ~15u;
+    if (bytes > VERTEX_RING_BYTES) {
+        return NULL;
+    }
+    if (vertex_used + bytes > VERTEX_RING_BYTES) {
+        flush_list();
+    }
+    p = vertex_ring + vertex_used;
+    vertex_used += bytes;
+    return p;
 }
 
 static f32 viewport[6] = {0.0f, 0.0f, 640.0f, 480.0f, 0.0f, 1.0f};
@@ -49,6 +80,10 @@ GXFifoObj *GXInit(void *base, u32 size) {
     lists[1] = (u32 *)(start + list_size);
     list_index = 0;
     memset(&fifo, 0, sizeof(fifo));
+    vertex_ring = (u8 *)memalign(64, VERTEX_RING_BYTES);
+    if (vertex_ring == NULL) {
+        OSPanic(__FILE__, __LINE__, "GX: no memory for vertices\n");
+    }
 
     sceGuInit();
     begin_list();
@@ -64,6 +99,10 @@ GXFifoObj *GXInit(void *base, u32 size) {
     sceGuDepthFunc(GU_LEQUAL);
     sceGuEnable(GU_DEPTH_TEST);
     sceGuShadeModel(GU_SMOOTH);
+    sceGuColorMaterial(GU_AMBIENT | GU_DIFFUSE);
+    sceGuSetMatrix(GU_VIEW, &identity_matrix);
+    sceGuSetMatrix(GU_MODEL, &identity_matrix);
+    sceGuSetMatrix(GU_PROJECTION, &identity_matrix);
     sceGuClearColor(0);
     sceGuClearDepth(65535);
     sceGuClear(GU_COLOR_BUFFER_BIT | GU_DEPTH_BUFFER_BIT);
@@ -94,6 +133,7 @@ void GXCopyDisp(void *dest, GXBool clear) {
     sceGuSync(0, 0);
     sceGuSwapBuffers();
     list_index ^= 1;
+    vertex_used = 0;
     begin_list();
     if (clear) {
         sceGuClearColor(clear_color);
@@ -192,7 +232,25 @@ void GXGetViewportv(f32 *vp) {
     memcpy(vp, viewport, sizeof(viewport));
 }
 
+/* GX's clip-space depth runs from -w (near) to 0 (far), the GE's from -w to w:
+ * the depth row becomes twice itself plus the w row. The GE multiplies row
+ * vectors, so its matrix is GX's transposed. */
+static void load_projection(f32 m[4][4]) {
+    ScePspFMatrix4 ge;
+    f32 z[4];
+    int i;
+    for (i = 0; i < 4; i++) {
+        z[i] = 2.0f * m[2][i] + m[3][i];
+    }
+    ge.x.x = m[0][0], ge.x.y = m[1][0], ge.x.z = z[0], ge.x.w = m[3][0];
+    ge.y.x = m[0][1], ge.y.y = m[1][1], ge.y.z = z[1], ge.y.w = m[3][1];
+    ge.z.x = m[0][2], ge.z.y = m[1][2], ge.z.z = z[2], ge.z.w = m[3][2];
+    ge.w.x = m[0][3], ge.w.y = m[1][3], ge.w.z = z[3], ge.w.w = m[3][3];
+    sceGuSetMatrix(GU_PROJECTION, &ge);
+}
+
 void GXSetProjection(f32 mtx[4][4], GXProjectionType type) {
+    load_projection(mtx);
     projection[0] = (f32)type;
     projection[1] = mtx[0][0];
     projection[3] = mtx[1][1];

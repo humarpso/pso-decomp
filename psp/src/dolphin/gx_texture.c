@@ -5,8 +5,8 @@
  * the GE at them. Palettes (TLUTs) are converted the same way: GX_TL_RGB565
  * entries are 5650, GX_TL_IA8 and GX_TL_RGB5A3 entries 4444.
  *
- * The GE has one texture unit: GX_TEXMAP0 is bound; the other maps are kept
- * for the drawing code, which decides what a TEV setup turns into. */
+ * The GE has one texture unit: the drawing code binds the map the first TEV
+ * stage reads (psp_gx_bind_texture) when it draws. */
 
 #include <string.h>
 
@@ -44,6 +44,7 @@ typedef struct {
 } PspTlutObj;
 
 static PspTlutObj tluts[MAX_TLUTS];
+static int bound_valid;
 static PspTexObj maps[MAX_MAPS];
 
 /* The fixed palettes of the formats that are not indexed on the GameCube:
@@ -156,6 +157,7 @@ void GXLoadTlut(GXTlutObj *obj, u32 idx) {
  * also caches textures, which this empties. */
 void GXInvalidateTexAll(void) {
     sceGuTexFlush();
+    bound_valid = 0;
 }
 
 /* ---------------------------------------------------------------------------
@@ -231,12 +233,24 @@ static void bind(const PspTexObj *t) {
     }
 }
 
+static PspTexObj bound;
+
 void GXLoadTexObj(GXTexObj *obj, GXTexMapID id) {
-    if ((u32)id >= MAX_MAPS) {
-        return;
+    if ((u32)id < MAX_MAPS) {
+        maps[id] = *tex(obj);
     }
-    maps[id] = *tex(obj);
-    if (id == GX_TEXMAP0) {
-        bind(&maps[id]);
+}
+
+int psp_gx_bind_texture(int map) {
+    const PspTexObj *t;
+    if (map < 0 || map >= MAX_MAPS || maps[map].image == NULL) {
+        return 0;
     }
+    t = &maps[map];
+    if (!bound_valid || memcmp(&bound, t, sizeof(bound)) != 0 || t->indexed) {
+        bind(t);
+        bound = *t;
+        bound_valid = 1;
+    }
+    return 1;
 }

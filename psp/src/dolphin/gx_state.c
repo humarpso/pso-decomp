@@ -69,17 +69,91 @@ void GXLoadLightObjImm(GXLightObj *lt_obj, GXLightID id) {
     sceGuLightAtt(index, l->k[0], l->k[1], l->k[2]);
 }
 
-/* GX: colour = material * (ambient + lights). The GE: ambient light *
- * material ambient + lights * material diffuse, so both material colours get
- * GX's material colour. */
+PspGxChannel psp_gx_channel = {{255, 255, 255, 255}, {0, 0, 0, 255}, 0, 0, 0, 1};
+
+/* GX: colour = material * (ambient + lights). The drawing code gives every
+ * vertex the material colour (the vertex's or this one) and has the GE take
+ * its material from the vertex, so only the ambient light goes to the GE.
+ * Channel 1 (GX_COLOR1, specular in the game's use) has no GE counterpart. */
+static int is_channel0(GXChannelID chan) {
+    return chan == GX_COLOR0 || chan == GX_ALPHA0 || chan == GX_COLOR0A0;
+}
+
 void GXSetChanAmbColor(GXChannelID chan, GXColor amb_color) {
-    (void)chan;
-    sceGuAmbient(psp_gx_color(amb_color));
+    if (!is_channel0(chan)) {
+        return;
+    }
+    if (chan == GX_ALPHA0) {
+        psp_gx_channel.amb_color.a = amb_color.a;
+    } else if (chan == GX_COLOR0) {
+        GXColor c = amb_color;
+        c.a = psp_gx_channel.amb_color.a;
+        psp_gx_channel.amb_color = c;
+    } else {
+        psp_gx_channel.amb_color = amb_color;
+    }
+    sceGuAmbient(psp_gx_color(psp_gx_channel.amb_color));
 }
 
 void GXSetChanMatColor(GXChannelID chan, GXColor mat_color) {
-    (void)chan;
-    sceGuMaterial(GU_AMBIENT | GU_DIFFUSE, psp_gx_color(mat_color));
+    if (!is_channel0(chan)) {
+        return;
+    }
+    if (chan == GX_ALPHA0) {
+        psp_gx_channel.mat_color.a = mat_color.a;
+    } else if (chan == GX_COLOR0) {
+        GXColor c = mat_color;
+        c.a = psp_gx_channel.mat_color.a;
+        psp_gx_channel.mat_color = c;
+    } else {
+        psp_gx_channel.mat_color = mat_color;
+    }
+}
+
+void GXSetNumChans(u8 nChans) {
+    psp_gx_channel.num_chans = nChans;
+}
+
+void GXSetChanCtrl(GXChannelID chan, GXBool enable, GXColorSrc amb_src, GXColorSrc mat_src, u32 light_mask,
+                   GXDiffuseFn diff_fn, GXAttnFn attn_fn) {
+    (void)amb_src;
+    (void)diff_fn;
+    (void)attn_fn;
+    if (chan != GX_COLOR0 && chan != GX_COLOR0A0) {
+        return;
+    }
+    psp_gx_channel.lighting = enable != 0;
+    psp_gx_channel.mat_from_vertex = mat_src == GX_SRC_VTX;
+    psp_gx_channel.light_mask = (u8)light_mask;
+}
+
+void GXInitLightSpot(GXLightObj *lt_obj, f32 cutoff, GXSpotFn spot_func) {
+    (void)lt_obj;
+    (void)cutoff;
+    (void)spot_func;
+}
+
+/* The distance attenuation GX computes from a reference distance and brightness,
+ * reduced to the GE's k0 + k1 d + k2 d^2 (the SDK's formulas). */
+void GXInitLightDistAttn(GXLightObj *lt_obj, f32 ref_distance, f32 ref_brightness, GXDistAttnFn dist_func) {
+    f32 k0 = 1.0f, k1 = 0.0f, k2 = 0.0f;
+    if (ref_distance > 0.0f && ref_brightness > 0.0f && ref_brightness < 1.0f) {
+        switch (dist_func) {
+        case GX_DA_GENTLE:
+            k1 = (1.0f - ref_brightness) / (ref_brightness * ref_distance);
+            break;
+        case GX_DA_MEDIUM:
+            k1 = 0.5f * (1.0f - ref_brightness) / (ref_brightness * ref_distance);
+            k2 = 0.5f * (1.0f - ref_brightness) / (ref_brightness * ref_distance * ref_distance);
+            break;
+        case GX_DA_STEEP:
+            k2 = (1.0f - ref_brightness) / (ref_brightness * ref_distance * ref_distance);
+            break;
+        default:
+            break;
+        }
+    }
+    GXInitLightAttnK(lt_obj, k0, k1, k2);
 }
 
 /* GX's front faces wind clockwise on screen. */
