@@ -14,7 +14,6 @@
 #include "dolphin/gx/GXDispList.h"
 #include "dolphin/gx/GXFrameBuffer.h"
 #include "dolphin/gx/GXGeometry.h"
-#include "dolphin/gx/GXGet.h"
 #include "dolphin/gx/GXLighting.h"
 #include "dolphin/gx/GXManage.h"
 #include "dolphin/gx/GXPixel.h"
@@ -50,35 +49,6 @@ void GXCopyTex(void* dest, GXBool clear) {
 
 void GXDrawDone(void) {
     PSP_UNIMPLEMENTED();
-}
-
-void GXGetProjectionv(f32* p) {
-    PSP_UNIMPLEMENTED();
-}
-
-u32 GXGetTexBufferSize(u16 width, u16 height, u32 format, GXBool mipmap, u8 max_lod) {
-    PSP_UNIMPLEMENTED();
-    u32 result;
-    memset(&result, 0, sizeof(result));
-    return result;
-}
-
-void GXGetViewportv(f32 *vp) {
-    PSP_UNIMPLEMENTED();
-}
-
-f32 GXGetYScaleFactor(u16 efbHeight, u16 xfbHeight) {
-    PSP_UNIMPLEMENTED();
-    f32 result;
-    memset(&result, 0, sizeof(result));
-    return result;
-}
-
-GXFifoObj * GXInit(void *base, u32 size) {
-    PSP_UNIMPLEMENTED();
-    GXFifoObj * result;
-    memset(&result, 0, sizeof(result));
-    return result;
 }
 
 void GXInitFogAdjTable(GXFogAdjTable *table, u16 width, f32 projmtx[4][4]) {
@@ -161,21 +131,7 @@ void GXLoadTlut(GXTlutObj* obj, u32 idx) {
     PSP_UNIMPLEMENTED();
 }
 
-GXRenderModeObj GXMpal480IntDf;
-
-GXRenderModeObj GXNtsc480Int;
-
-GXRenderModeObj GXNtsc480IntDf;
-
-GXRenderModeObj GXNtsc480Prog;
-
-GXRenderModeObj GXPal528IntDf;
-
 void GXPixModeSync(void) {
-    PSP_UNIMPLEMENTED();
-}
-
-void GXProject(f32 x, f32 y, f32 z, f32 mtx[3][4], f32 *pm, f32 *vp, f32 *sx, f32 *sy, f32 *sz) {
     PSP_UNIMPLEMENTED();
 }
 
@@ -231,13 +187,6 @@ void GXSetDispCopySrc(u16 left, u16 top, u16 wd, u16 ht) {
     PSP_UNIMPLEMENTED();
 }
 
-u32 GXSetDispCopyYScale(f32 vscale) {
-    PSP_UNIMPLEMENTED();
-    u32 result;
-    memset(&result, 0, sizeof(result));
-    return result;
-}
-
 void GXSetFog(GXFogType type, f32 startz, f32 endz, f32 nearz, f32 farz, GXColor color) {
     PSP_UNIMPLEMENTED();
 }
@@ -279,10 +228,6 @@ void GXSetNumTexGens(u8 nTexGens) {
 }
 
 void GXSetPixelFmt(GXPixelFmt pix_fmt, GXZFmt16 z_fmt) {
-    PSP_UNIMPLEMENTED();
-}
-
-void GXSetProjection(f32 mtx[4][4], GXProjectionType type) {
     PSP_UNIMPLEMENTED();
 }
 
@@ -335,21 +280,6 @@ void GXSetTexCopyDst(u16 wd, u16 ht, GXTexFmt fmt, GXBool mipmap) {
 }
 
 void GXSetTexCopySrc(u16 left, u16 top, u16 wd, u16 ht) {
-    PSP_UNIMPLEMENTED();
-}
-
-GXTlutRegionCallback GXSetTlutRegionCallback(GXTlutRegionCallback f) {
-    PSP_UNIMPLEMENTED();
-    GXTlutRegionCallback result;
-    memset(&result, 0, sizeof(result));
-    return result;
-}
-
-void GXSetViewport(f32 left, f32 top, f32 wd, f32 ht, f32 nearz, f32 farz) {
-    PSP_UNIMPLEMENTED();
-}
-
-void GXSetViewportJitter(f32 left, f32 top, f32 wd, f32 ht, f32 nearz, f32 farz, u32 field) {
     PSP_UNIMPLEMENTED();
 }
 

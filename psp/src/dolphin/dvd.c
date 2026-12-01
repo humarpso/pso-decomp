@@ -1,0 +1,233 @@
+/* Dolphin SDK DVD library on the PSP: the GameCube disc's files/ is the UMD's
+ * PSP_GAME/USRDIR/ (or, for an EBOOT.PBP run from the Memory Stick, a USRDIR/
+ * next to it). Files are read with sceIo.
+ *
+ * Asynchronous reads go to a worker thread that runs above the game's
+ * threads and calls the completion callback when the read is done, where the
+ * GameCube calls it from the DVD interrupt. */
+
+#include <stdio.h>
+#include <string.h>
+
+#include <pspiofilemgr.h>
+#include <pspkernel.h>
+#include <pspthreadman.h>
+
+#include <dolphin/dvd.h>
+#include <dolphin/os.h>
+
+#define MAX_PATH 256
+#define QUEUE_SIZE 64
+#define WORKER_PRIORITY 0x14 /* GameCube priority 2: above the game's threads */
+
+/* The GameCube disc's ID (boot.bin): GPOE8P, disc 0, version 2, streaming
+ * audio on. The game also reads it from low memory as DiskID. */
+DVDDiskID DiskID = {{'G', 'P', 'O', 'E'}, {'8', 'P'}, 0, 2, 1, 0};
+
+static char root[MAX_PATH] = "disc0:/PSP_GAME/USRDIR";
+static char current_dir[MAX_PATH] = "/";
+
+/* Called from main() with the executable's path: the data is in the USRDIR
+ * next to the SYSDIR the executable boots from (or next to the EBOOT.PBP). */
+void psp_dvd_set_boot_path(const char *path) {
+    char *slash;
+    if (path == NULL || path[0] == '\0') {
+        return;
+    }
+    snprintf(root, sizeof(root), "%s", path);
+    slash = strrchr(root, '/');
+    if (slash == NULL) {
+        return;
+    }
+    *slash = '\0';
+    slash = strrchr(root, '/');
+    if (slash != NULL && strcmp(slash + 1, "SYSDIR") == 0) {
+        strcpy(slash + 1, "USRDIR");
+    } else {
+        strncat(root, "/USRDIR", sizeof(root) - strlen(root) - 1);
+    }
+}
+
+/* A disc path, absolute or relative to the current directory, as a PSP path. */
+static void psp_path(const char *name, char *out, size_t size) {
+    if (name[0] == '/') {
+        snprintf(out, size, "%s%s", root, name);
+    } else if (strcmp(current_dir, "/") == 0) {
+        snprintf(out, size, "%s/%s", root, name);
+    } else {
+        snprintf(out, size, "%s%s/%s", root, current_dir, name);
+    }
+}
+
+BOOL DVDChangeDir(char *dirName) {
+    if (dirName[0] == '/') {
+        snprintf(current_dir, sizeof(current_dir), "%s", dirName);
+    } else if (strcmp(current_dir, "/") == 0) {
+        snprintf(current_dir, sizeof(current_dir), "/%s", dirName);
+    } else {
+        strncat(current_dir, "/", sizeof(current_dir) - strlen(current_dir) - 1);
+        strncat(current_dir, dirName, sizeof(current_dir) - strlen(current_dir) - 1);
+    }
+    return TRUE;
+}
+
+/* ---------------------------------------------------------------------------
+ * Files
+ *
+ * A DVDFileInfo keeps the open file's descriptor where the GameCube keeps its
+ * disc offset (startAddr).
+ * ------------------------------------------------------------------------- */
+
+BOOL DVDOpen(char *filename, DVDFileInfo *fileInfo) {
+    char path[MAX_PATH];
+    SceUID fd;
+    SceOff size;
+
+    psp_path(filename, path, sizeof(path));
+    fd = sceIoOpen(path, PSP_O_RDONLY, 0);
+    if (fd < 0) {
+        OSReport("DVDOpen: cannot open %s (0x%08x)\n", path, (unsigned)fd);
+        return FALSE;
+    }
+    size = sceIoLseek(fd, 0, PSP_SEEK_END);
+    memset(fileInfo, 0, sizeof(*fileInfo));
+    fileInfo->startAddr = (u32)fd;
+    fileInfo->length = (u32)size;
+    fileInfo->cb.state = DVD_STATE_END;
+    return TRUE;
+}
+
+BOOL DVDClose(DVDFileInfo *fileInfo) {
+    DVDCancel(&fileInfo->cb);
+    sceIoClose((SceUID)fileInfo->startAddr);
+    return TRUE;
+}
+
+static s32 read_file(DVDFileInfo *fileInfo, void *addr, s32 length, s32 offset) {
+    SceUID fd = (SceUID)fileInfo->startAddr;
+    int n;
+    if (sceIoLseek32(fd, offset, PSP_SEEK_SET) != offset) {
+        return DVD_RESULT_FATAL_ERROR;
+    }
+    n = sceIoRead(fd, addr, (SceSize)length);
+    return n < 0 ? DVD_RESULT_FATAL_ERROR : n;
+}
+
+s32 DVDReadPrio(DVDFileInfo *fileInfo, void *addr, s32 length, s32 offset, s32 prio) {
+    s32 n;
+    (void)prio;
+    fileInfo->cb.state = DVD_STATE_BUSY;
+    n = read_file(fileInfo, addr, length, offset);
+    fileInfo->cb.transferredSize = n < 0 ? 0 : (u32)n;
+    fileInfo->cb.state = n < 0 ? DVD_STATE_FATAL_ERROR : DVD_STATE_END;
+    return n;
+}
+
+/* ---------------------------------------------------------------------------
+ * Asynchronous reads
+ * ------------------------------------------------------------------------- */
+
+static DVDFileInfo *volatile queue[QUEUE_SIZE];
+static volatile int queue_head, queue_tail;
+static SceUID queue_sema = -1;
+static DVDFileInfo *volatile running;
+
+static int run_reads(SceSize args, void *argp) {
+    (void)args;
+    (void)argp;
+    for (;;) {
+        DVDFileInfo *fi;
+        s32 n;
+        sceKernelWaitSema(queue_sema, 1, NULL);
+        if (queue_head == queue_tail) {
+            continue; /* canceled while waiting */
+        }
+        fi = queue[queue_head];
+        queue_head = (queue_head + 1) % QUEUE_SIZE;
+        if (fi == NULL) {
+            continue;
+        }
+        running = fi;
+        n = read_file(fi, fi->cb.addr, (s32)fi->cb.length, (s32)fi->cb.offset);
+        running = NULL;
+        fi->cb.transferredSize = n < 0 ? 0 : (u32)n;
+        fi->cb.state = n < 0 ? DVD_STATE_FATAL_ERROR : DVD_STATE_END;
+        if (fi->callback != NULL) {
+            fi->callback(n, fi);
+        }
+    }
+    return 0;
+}
+
+void DVDInit(void) {
+    SceUID thread;
+    if (queue_sema >= 0) {
+        return;
+    }
+    queue_sema = sceKernelCreateSema("DVD queue", 0, 0, QUEUE_SIZE, NULL);
+    thread = sceKernelCreateThread("DVD reads", run_reads, WORKER_PRIORITY, 0x4000,
+                                   PSP_THREAD_ATTR_USER | PSP_THREAD_ATTR_VFPU, NULL);
+    if (thread >= 0) {
+        sceKernelStartThread(thread, 0, NULL);
+    }
+    OSReport("DVD: files from %s\n", root);
+}
+
+BOOL DVDReadAsyncPrio(DVDFileInfo *fileInfo, void *addr, s32 length, s32 offset, DVDCallback callback, s32 prio) {
+    int next;
+    (void)prio;
+    DVDInit();
+    next = (queue_tail + 1) % QUEUE_SIZE;
+    if (next == queue_head) {
+        OSReport("DVDReadAsyncPrio: more than %d reads queued\n", QUEUE_SIZE - 1);
+        return FALSE;
+    }
+    fileInfo->cb.addr = addr;
+    fileInfo->cb.length = (u32)length;
+    fileInfo->cb.offset = (u32)offset;
+    fileInfo->cb.transferredSize = 0;
+    fileInfo->cb.state = DVD_STATE_BUSY;
+    fileInfo->callback = callback;
+    queue[queue_tail] = fileInfo;
+    queue_tail = next;
+    sceKernelSignalSema(queue_sema, 1);
+    return TRUE;
+}
+
+/* Drops a read that has not started; one in progress finishes. */
+s32 DVDCancel(volatile DVDCommandBlock *block) {
+    int i;
+    for (i = queue_head; i != queue_tail; i = (i + 1) % QUEUE_SIZE) {
+        if (queue[i] != NULL && &queue[i]->cb == block) {
+            queue[i] = NULL;
+            block->state = DVD_STATE_CANCELED;
+            return 0;
+        }
+    }
+    if (running != NULL && &running->cb == block) {
+        while (running != NULL && &running->cb == block) {
+            sceKernelDelayThread(100);
+        }
+    }
+    return 0;
+}
+
+s32 DVDGetCommandBlockStatus(const DVDCommandBlock *block) {
+    return block->state;
+}
+
+s32 DVDGetTransferredSize(DVDFileInfo *fileInfo) {
+    return (s32)fileInfo->cb.transferredSize;
+}
+
+s32 DVDGetDriveStatus(void) {
+    return (queue_head != queue_tail || running != NULL) ? DVD_STATE_BUSY : DVD_STATE_END;
+}
+
+BOOL DVDCheckDisk(void) {
+    return TRUE;
+}
+
+DVDDiskID *DVDGetCurrentDiskID(void) {
+    return &DiskID;
+}

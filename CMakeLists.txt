@@ -68,6 +68,13 @@ file(GLOB_RECURSE PSO_PSP_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/psp/src/*.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/psp/stubs/*.cpp")
 
+# Dolphin SDK sources that are plain C and work unchanged on the PSP.
+set(PSO_PSP_SDK_SOURCES
+    "${CMAKE_CURRENT_SOURCE_DIR}/libs/dolphin/src/os/OSAlloc.c"     # the heap allocator over the arena
+    "${CMAKE_CURRENT_SOURCE_DIR}/libs/dolphin/src/mtx/mtx44.c")     # C_MTXFrustum, C_MTXPerspective, C_MTXOrtho
+# The SDK was built with -char unsigned.
+set_source_files_properties(${PSO_PSP_SDK_SOURCES} PROPERTIES COMPILE_OPTIONS "-funsigned-char")
+
 # ---------------------------------------------------------------------------
 # Compiler settings shared by the game code and the platform layer
 # ---------------------------------------------------------------------------
@@ -123,7 +130,7 @@ target_compile_definitions(pso_game PRIVATE main=pso_main)
 # Executable
 # ---------------------------------------------------------------------------
 
-add_executable(pso ${PSO_PSP_SOURCES} $<TARGET_OBJECTS:pso_game>)
+add_executable(pso ${PSO_PSP_SOURCES} ${PSO_PSP_SDK_SOURCES} $<TARGET_OBJECTS:pso_game>)
 target_link_libraries(pso PRIVATE pso_code_settings)
 set_target_properties(pso PROPERTIES
     C_STANDARD 11
