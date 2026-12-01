@@ -12,6 +12,8 @@ from __future__ import annotations
 import struct
 from typing import Callable
 
+from .. import prs
+
 AFS_ALIGN = 0x800
 GSL_SECTOR = 0x800
 GSL_TABLE = 6 * GSL_SECTOR  # 256 entries of 0x30 bytes
@@ -151,6 +153,13 @@ def rebuild_bml(data: bytes, convert_body: Convert, convert_texture: Convert) ->
         if converted_body is not None:
             body_data = converted_body
             size = len(body_data)
+            # The loader allocates the raw size and decompresses into it
+            # (LoadBmlExec), and converted entries can be larger than the
+            # originals: the raw size must be the converted one.
+            if data[8] == 0x50:
+                raw = len(prs.decompress(body_data))
+            else:
+                raw = size
         out += body_data
         _align(out, align)
         if tex_slice is not None:

@@ -1625,6 +1625,13 @@ void load_ask_dictionary() {
     s32 size;
     s32 aligned;
     s32 aram;
+#ifdef __PSP__
+    // No kana-to-kanji conversion on the PSP: the 670 KB dictionary is not
+    // loaded and the IME is never started, so its requests fail the way the
+    // game expects without one (quest_download_initialized stays 0). Kana
+    // and the other character sets are typed directly.
+    return;
+#endif
     size = TGStream::get_resource_file_size((const char *)ask_dictionary_file);
     aligned = (size + 0x1F) & ~0x1F;
     aram = ARAlloc(aligned);

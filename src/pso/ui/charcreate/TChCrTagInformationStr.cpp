@@ -17,6 +17,23 @@ TChCrTagInformationStr *TChCrTagInformationStr::create(TObject *parent, s32 inde
 
 // Seven lines of text; while fading in, each line also gets rings of faint copies that close in on it.
 void TChCrTagInformationStr::render() {
+#ifdef __PSP__
+    // The PSP draws the lines once, opaque: the fade and the rings of faint
+    // copies (up to 287 strings a frame) are far too slow for it.
+    if (0.0f != alpha) {
+        TCameraCtrl::restore_full_screen_view();
+        set_depth_buffer_settings_1();
+        f32 y = 280.0f;
+        s32 line;
+        for (line = 0; line < 7; line++) {
+            draw_menu_text(315.0f, y, get_localized_text_entry(text_group, first_text_entry + line), 0xFFFFFFFF);
+            y += 20.0f;
+        }
+        restore_saved_depth_alpha_state();
+        TCameraCtrl::restore_saved_view();
+    }
+    return;
+#endif
     if (0.0f != alpha) {
         TCameraCtrl::restore_full_screen_view();
         set_depth_buffer_settings_1();
