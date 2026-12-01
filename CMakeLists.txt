@@ -185,11 +185,16 @@ add_custom_target(pack_exe
     COMMENT "Laying out the executable under ${PSO_PACK_DIR}"
     VERBATIM)
 
+find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+
 if(PSO_DISC_FILES)
+    # Converts every disc file into what the game reads natively on the PSP
+    # (psp/tools/psp_resources.py); unchanged files are not converted again.
     add_custom_target(pack_data
-        COMMAND ${CMAKE_COMMAND} -DSRC=${PSO_DISC_FILES} -DDST=${PSO_PACK_DIR}/PSP_GAME/USRDIR
-                -P "${CMAKE_CURRENT_SOURCE_DIR}/psp/cmake/pack_data.cmake"
-        COMMENT "Copying the game data from ${PSO_DISC_FILES}"
+        COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/psp/tools/psp_resources.py"
+                "${PSO_DISC_FILES}" "${PSO_PACK_DIR}/PSP_GAME/USRDIR"
+                --cache "${CMAKE_CURRENT_BINARY_DIR}/psp_resources.json"
+        COMMENT "Converting the game data from ${PSO_DISC_FILES}"
         VERBATIM)
 else()
     add_custom_target(pack_data
@@ -208,8 +213,6 @@ add_custom_target(pack DEPENDS pack_exe pack_data)
 # An ISO 9660 image of pack/psp/ for PPSSPP and the ISO drivers of custom
 # firmware. EBOOT.BIN is an unsigned PRX: custom firmware and PPSSPP boot it,
 # official firmware does not (PrxEncrypter cannot sign a PRX this large).
-
-find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
 add_custom_target(iso
     COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/psp/tools/mkiso.py"
