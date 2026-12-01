@@ -791,9 +791,23 @@ static void vertex_done(void) {
     }
 }
 
+PspGxCursor psp_gx_cursor;
+
+/* Points GXVert.h's inline writes at the rest of the vertex being collected. */
+static void sync_cursor(void) {
+    if (prim.active) {
+        psp_gx_cursor.cur = prim.pending + prim.pending_len;
+        psp_gx_cursor.end = prim.pending + prim.vertex_bytes;
+    } else {
+        psp_gx_cursor.cur = psp_gx_cursor.end = NULL;
+    }
+}
+
 void GXBegin(GXPrimitive type, GXVtxFmt vtxfmt, u16 nverts) {
     int capacity;
     prim.active = 0;
+    prim.pending_len = 0;
+    sync_cursor();
     if (nverts == 0 || (u32)vtxfmt >= NUM_FORMATS) {
         return;
     }
@@ -812,6 +826,7 @@ void GXBegin(GXPrimitive type, GXVtxFmt vtxfmt, u16 nverts) {
     prim.out_capacity = prim.out != NULL ? capacity : 0;
     prim.out_count = 0;
     prim.active = 1;
+    sync_cursor();
 }
 
 /* ---------------------------------------------------------------------------
@@ -832,55 +847,46 @@ static void vertex_filled(void) {
     if (!prim.active) {
         prim.pending_len = 0;
     }
+    sync_cursor();
 }
 
-void psp_gx_put8(u8 v) {
-    if (!prim.active) {
-        return;
-    }
-    prim.pending[prim.pending_len++] = v;
-    if (prim.pending_len >= prim.vertex_bytes) {
-        vertex_filled();
-    }
-}
-
-void psp_gx_put16(u16 v) {
+/* The writes GXVert.h does not finish inline: n big-endian bytes of v. */
+static void put_slow(u32 v, int n) {
     u8 *p;
     if (!prim.active) {
         return;
     }
+    prim.pending_len = (u32)(psp_gx_cursor.cur - prim.pending);
     p = prim.pending + prim.pending_len;
-    p[0] = (u8)(v >> 8);
-    p[1] = (u8)v;
-    prim.pending_len += 2;
+    switch (n) {
+    case 4:
+        *p++ = (u8)(v >> 24);
+        *p++ = (u8)(v >> 16);
+        /* fall through */
+    case 2:
+        *p++ = (u8)(v >> 8);
+        /* fall through */
+    default:
+        *p = (u8)v;
+    }
+    prim.pending_len += (u32)n;
     if (prim.pending_len >= prim.vertex_bytes) {
         vertex_filled();
+    } else {
+        sync_cursor();
     }
 }
 
-void psp_gx_put32(u32 v) {
-    u8 *p;
-    if (!prim.active) {
-        return;
-    }
-    p = prim.pending + prim.pending_len;
-    p[0] = (u8)(v >> 24);
-    p[1] = (u8)(v >> 16);
-    p[2] = (u8)(v >> 8);
-    p[3] = (u8)v;
-    prim.pending_len += 4;
-    if (prim.pending_len >= prim.vertex_bytes) {
-        vertex_filled();
-    }
+void psp_gx_put8_slow(u8 v) {
+    put_slow(v, 1);
 }
 
-void psp_gx_putf32(f32 f) {
-    union {
-        f32 f;
-        u32 u;
-    } v;
-    v.f = f;
-    psp_gx_put32(v.u);
+void psp_gx_put16_slow(u16 v) {
+    put_slow(v, 2);
+}
+
+void psp_gx_put32_slow(u32 v) {
+    put_slow(v, 4);
 }
 
 /* Whole vertices of a display list, straight from its bytes. */
