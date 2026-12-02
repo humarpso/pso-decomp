@@ -12,6 +12,7 @@
  * The game draws in the GameCube's 640x480 frame; the viewport and scissor
  * scale it to the PSP's 480x272 (stretched to the full screen). */
 
+#include "psp_loading.h"
 #include <malloc.h>
 #include <string.h>
 
@@ -228,6 +229,7 @@ void GXCopyDisp(void *dest, GXBool clear) {
     begin_list();
     psp_card_frame();
     psp_memory_frame();
+    psp_loading_frame();
     if (clear) {
         sceGuClearColor(clear_color);
         sceGuClearDepth(clear_depth);

@@ -23,6 +23,7 @@
  *
  * The aux buses (reverb, chorus) are not processed. */
 
+#include "psp_loading.h"
 #include <string.h>
 
 #include <pspaudio.h>
@@ -601,9 +602,11 @@ s32 psp_afs_read_entry(const char *name, u32 index, void *buf, u32 size) {
     u32 n, length;
     s32 got = -1;
     SceUID fd;
+    psp_loading_begin();
     psp_dvd_path(name, path, sizeof(path));
     fd = sceIoOpen(path, PSP_O_RDONLY, 0);
     if (fd < 0) {
+        psp_loading_end();
         OSReport("psp_afs_read_entry: cannot open %s\n", path);
         return -1;
     }
@@ -615,6 +618,7 @@ s32 psp_afs_read_entry(const char *name, u32 index, void *buf, u32 size) {
         }
     }
     sceIoClose(fd);
+    psp_loading_end();
     return got;
 }
 

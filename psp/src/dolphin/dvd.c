@@ -6,6 +6,7 @@
  * threads and calls the completion callback when the read is done, where the
  * GameCube calls it from the DVD interrupt. */
 
+#include "psp_loading.h"
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
@@ -159,8 +160,10 @@ BOOL DVDOpen(char *filename, DVDFileInfo *fileInfo) {
     SceUID fd;
     SceOff size;
 
+    psp_loading_begin();
     psp_dvd_path(filename, path, sizeof(path));
     fd = sceIoOpen(path, PSP_O_RDONLY, 0);
+    psp_loading_end();
     if (fd < 0) {
         OSReport("DVDOpen: cannot open %s (0x%08x)\n", path, (unsigned)fd);
         return FALSE;
@@ -197,7 +200,9 @@ s32 DVDReadPrio(DVDFileInfo *fileInfo, void *addr, s32 length, s32 offset, s32 p
     (void)prio;
     fileInfo->cb.state = DVD_STATE_BUSY;
     PSP_PROF_PUSH("dvd: synchronous read");
+    psp_loading_begin();
     n = read_file(fileInfo, addr, length, offset);
+    psp_loading_end();
     PSP_PROF_POP();
     fileInfo->cb.transferredSize = n < 0 ? 0 : (u32)n;
     fileInfo->cb.state = n < 0 ? DVD_STATE_FATAL_ERROR : DVD_STATE_END;

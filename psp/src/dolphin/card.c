@@ -234,8 +234,11 @@ static s32 choose_card(void) {
     format_image();
     describe(detail, sizeof(detail));
     if (psp_card_save_create(image, image_size(), slot_name, detail) != 0) {
-        slot_name[0] = 0;
-        return CARD_RESULT_NOCARD;
+        /* The game still gets the card (an empty one, in memory); its saves
+         * try to write it again. A card it cannot mount, it calls damaged. */
+        printf("card: could not create the save; keeping the card in memory\n");
+        strcpy(slot_name, "CARD0");
+        return CARD_RESULT_READY;
     }
     printf("card: new card in %s\n", slot_name);
     return CARD_RESULT_READY;

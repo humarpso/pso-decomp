@@ -1,9 +1,8 @@
 /* The memory card image (card.c) in the PSP's save data, through the system
  * savedata utility, as the PSPSDK sample does (src/samples/savedata/utility):
  * one save per card, named PSO_DISC_ID + "CARDn", holding the image as
- * DATA.BIN. The player picks the card in the system's list when the game
- * first mounts slot A (LISTLOAD), or a place for a new one (LISTSAVE); later
- * saves go to the same one without a list (AUTOSAVE). */
+ * DATA.BIN. The card is CARD0: loaded at boot (AUTOLOAD), or created empty
+ * when there is none; saves go to it (AUTOSAVE). */
 
 #include <stdio.h>
 #include <string.h>
@@ -24,8 +23,6 @@ void psp_gx_run_dialog(int (*step)(void *), void *context); /* gx.c */
 
 static char save_names[][20] = {"CARD0", "CARD1", "CARD2", "CARD3", "CARD4", ""};
 
-static PspUtilitySavedataListSaveNewData new_card;
-static char new_card_title[] = "New memory card";
 
 static void init_param(SceUtilitySavedataParam *p, int mode, void *buf, u32 buf_size, u32 size) {
     memset(p, 0, sizeof(*p));
@@ -78,12 +75,16 @@ static int run(SceUtilitySavedataParam *p) {
     return p->base.result;
 }
 
+/* The card is always the save CARD0 (AUTOLOAD, AUTOSAVE: no list to pick
+ * from). The list dialogs (LISTLOAD, LISTSAVE) answered "invalid parameter"
+ * (0x80110308, 0x80110388) on a real PSP, which PPSSPP lets through. */
 int psp_card_save_pick(void *buf, u32 buf_size, u32 *size, char slot[20]) {
     SceUtilitySavedataParam p;
     int rc;
-    init_param(&p, PSP_UTILITY_SAVEDATA_LISTLOAD, buf, buf_size, buf_size);
+    init_param(&p, PSP_UTILITY_SAVEDATA_AUTOLOAD, buf, buf_size, buf_size);
     rc = run(&p);
-    printf("card: list load -> %08x (%s)\n", rc, p.saveName);
+    printf("card: load %s -> %08x%s\n", p.saveName, rc,
+           rc == (int)0x80110307 ? " (no such save)" : rc == (int)0x80110308 ? " (invalid parameter)" : "");
     if (rc != 0) {
         return rc;
     }
@@ -95,13 +96,11 @@ int psp_card_save_pick(void *buf, u32 buf_size, u32 *size, char slot[20]) {
 int psp_card_save_create(const void *buf, u32 size, char slot[20], const char *detail) {
     SceUtilitySavedataParam p;
     int rc;
-    init_param(&p, PSP_UTILITY_SAVEDATA_LISTSAVE, (void *)buf, size, size);
-    describe(&p, "", detail);
-    new_card.title = new_card_title;
-    p.newData = &new_card;
-    p.focus = PSP_UTILITY_SAVEDATA_FOCUS_FIRSTEMPTY;
+    init_param(&p, PSP_UTILITY_SAVEDATA_AUTOSAVE, (void *)buf, size, size);
+    describe(&p, save_names[0], detail);
     rc = run(&p);
-    printf("card: list save -> %08x (%s)\n", rc, p.saveName);
+    printf("card: create %s -> %08x%s\n", p.saveName, rc,
+           rc == (int)0x80110385 ? " (no space)" : rc == (int)0x80110388 ? " (invalid parameter)" : "");
     if (rc != 0) {
         return rc;
     }
