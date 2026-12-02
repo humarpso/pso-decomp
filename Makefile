@@ -16,8 +16,6 @@
 #                   default. Use it without PSP_TRACE, which slows everything.
 #   PSP_LTO=on      link-time optimisation (about 370 KB smaller); off by default
 #                   (unsafe for now: the decomp's cross-file mismatches break it)
-#   GODMODE=on      new characters start at level 200 with every stat at 1000,
-#                   for testing; off by default
 
 PSPDEV ?= /opt/pspdev
 export PSPDEV
@@ -36,19 +34,17 @@ PSP_PROFILE ?= off
 PROFILE := $(if $(filter on ON On 1 yes YES true TRUE,$(PSP_PROFILE)),ON,OFF)
 PSP_LTO ?= off
 LTO := $(if $(filter on ON On 1 yes YES true TRUE,$(PSP_LTO)),ON,OFF)
-GODMODE ?= off
-GOD := $(if $(filter on ON On 1 yes YES true TRUE,$(GODMODE)),ON,OFF)
 
 # Which options the build directory was configured with: a different
 # PSP_TRACE or PSP_PROFILE configures it again (and rebuilds what it changes).
-CONFIG_STAMP := $(BUILD_DIR)/.configured-trace-$(TRACE)-profile-$(PROFILE)-lto-$(LTO)-god-$(GOD)
+CONFIG_STAMP := $(BUILD_DIR)/.configured-trace-$(TRACE)-profile-$(PROFILE)-lto-$(LTO)
 
 .PHONY: all configure eboot pack iso stubs clean
 
 all: iso
 
 $(CONFIG_STAMP):
-	$(PSP_CMAKE) -S . -B $(BUILD_DIR) $(GENERATOR) -DPSO_PSP_TRACE=$(TRACE) -DPSO_PSP_PROFILE=$(PROFILE) -DPSO_PSP_LTO=$(LTO) -DPSO_PSP_GODMODE=$(GOD)
+	$(PSP_CMAKE) -S . -B $(BUILD_DIR) $(GENERATOR) -DPSO_PSP_TRACE=$(TRACE) -DPSO_PSP_PROFILE=$(PROFILE) -DPSO_PSP_LTO=$(LTO)
 	rm -f $(BUILD_DIR)/.configured-*
 	touch $@
 
