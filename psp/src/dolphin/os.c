@@ -110,15 +110,19 @@ void OSSetArenaHi(void *addr) {
  * Start-up and console settings
  * ------------------------------------------------------------------------- */
 
-/* The bus runs at 162 MHz; the time base counts at a quarter of it. These
- * replace the weak low-memory variables the SDK headers define. */
-u32 __OSBusClock = 162000000;
-u32 __OSCoreClock = 486000000;
+/* The bus runs at 162 MHz; the time base counts at a quarter of it. The SDK
+ * headers declare these weak (psp_compat.h's AT_ADDRESS), which makes the
+ * definitions here weak too: the linker kept a zeroed copy, and every
+ * OSTicksTo... divided by zero. OSInit sets them. */
+u32 __OSBusClock;
+u32 __OSCoreClock;
 
 void __OSThreadInit(void); /* os_thread.c */
 
 void OSInit(void) {
     OSReport("OSInit\n");
+    __OSBusClock = 162000000;
+    __OSCoreClock = 486000000;
     init_arena();
     __OSThreadInit();
     OSReport("OSInit: done\n");

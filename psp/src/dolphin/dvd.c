@@ -26,8 +26,12 @@
 #define COMPLETION_DELAY_US 100
 
 /* The GameCube disc's ID (boot.bin): GPOE8P, disc 0, version 2, streaming
- * audio on. The game also reads it from low memory as DiskID. */
-DVDDiskID DiskID = {{'G', 'P', 'O', 'E'}, {'8', 'P'}, 0, 2, 1, 0};
+ * audio on. The game also reads it from low memory as DiskID. The headers
+ * declare DiskID weak (psp_compat.h's AT_ADDRESS), which makes this
+ * definition weak too, and the linker may keep a zeroed copy: DVDInit fills it
+ * in. */
+static const DVDDiskID disc_id = {{'G', 'P', 'O', 'E'}, {'8', 'P'}, 0, 2, 1, 0};
+DVDDiskID DiskID;
 
 static char root[MAX_PATH] = "disc0:/PSP_GAME/USRDIR";
 static char current_dir[MAX_PATH] = "/";
@@ -255,6 +259,7 @@ void DVDInit(void) {
     if (queue_sema >= 0) {
         return;
     }
+    DiskID = disc_id;
     queue_sema = sceKernelCreateSema("DVD queue", 0, 0, QUEUE_SIZE, NULL);
     thread = sceKernelCreateThread("DVD reads", run_reads, WORKER_PRIORITY, 0x4000,
                                    PSP_THREAD_ATTR_USER | PSP_THREAD_ATTR_VFPU, NULL);

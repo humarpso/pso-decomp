@@ -1,13 +1,13 @@
-/* A spinner while the game waits on a synchronous disc read.
+/* A spinner while the screen stays black during loading.
  *
  * The game loads many files with plain synchronous reads (GameCube discs
  * answer in milliseconds; a memory stick, an ISO driver or PSPLink's USB do
- * not), and draws nothing meanwhile: the screen stays black. While such a
- * read is under way (psp_loading_begin .. psp_loading_end), or no frame has
- * been shown (psp_loading_frame, from GXCopyDisp) for more than DELAY_US, a
- * thread of its own draws a ring of dots with the CPU into the frame the
- * display shows. The GE only draws into the other buffer, so they never
- * meet; the game's next frame replaces the spinner. */
+ * not), and often shows only a black screen meanwhile. A thread of its own
+ * looks at the frame on display every STEP_US; once it has been black for
+ * DELAY_US, it draws a ring of dots into it with the CPU. A frame with
+ * anything on it (the game's own "Now Loading", a fade, a dialog) gets no
+ * spinner, and a new black frame gets it back within a step, so it does not
+ * blink. The GE only draws into the other buffer, so they never meet. */
 
 #include <pspdisplay.h>
 #include <pspkernel.h>
@@ -22,9 +22,6 @@
 #define CENTRE_Y 244
 #define RADIUS 11
 
-static volatile int busy;              /* nesting depth */
-static volatile unsigned int busy_since; /* sceKernelGetSystemTimeLow at the outermost begin */
-static volatile unsigned int last_frame; /* when the game last showed a frame */
 static SceUID thread = -1;
 
 /* x, y of each dot (a circle of RADIUS, from 12 o'clock clockwise). */
@@ -83,14 +80,40 @@ static void draw_hex(void *top, int stride, int format, int x, int y, unsigned i
 }
 #endif
 
-static void draw(int frame) {
+/* The frame on display, uncached (straight from VRAM), or NULL. */
+static void *displayed(int *stride, int *format) {
     void *top;
-    int stride, format, k;
-    if (sceDisplayGetFrameBuf(&top, &stride, &format, PSP_DISPLAY_SETBUF_NEXTFRAME) < 0 || top == NULL ||
-        (format != PSP_DISPLAY_PIXEL_FORMAT_565 && format != PSP_DISPLAY_PIXEL_FORMAT_8888)) {
-        return;
+    if (sceDisplayGetFrameBuf(&top, stride, format, PSP_DISPLAY_SETBUF_NEXTFRAME) < 0 || top == NULL ||
+        (*format != PSP_DISPLAY_PIXEL_FORMAT_565 && *format != PSP_DISPLAY_PIXEL_FORMAT_8888)) {
+        return NULL;
     }
-    top = (void *)((unsigned int)top | 0x40000000u); /* uncached: straight to VRAM */
+    return (void *)((unsigned int)top | 0x40000000u);
+}
+
+/* Whether a grid of pixels over the frame is all black, away from where the
+ * spinner (and in traced builds the numbers) are drawn. */
+static int is_black(const void *top, int stride, int format) {
+    int x, y;
+    for (y = 40; y < 224; y += 12) {
+        for (x = 16; x < 420; x += 12) {
+            unsigned int r, g, b;
+            if (format == PSP_DISPLAY_PIXEL_FORMAT_8888) {
+                unsigned int c = ((const unsigned int *)top)[y * stride + x];
+                r = c & 0xFF, g = (c >> 8) & 0xFF, b = (c >> 16) & 0xFF;
+            } else { /* 5650: to 8 bits a channel */
+                unsigned int c = ((const unsigned short *)top)[y * stride + x];
+                r = (c & 0x1F) << 3, g = ((c >> 5) & 0x3F) << 2, b = ((c >> 11) & 0x1F) << 3;
+            }
+            if (r > 8 || g > 8 || b > 8) {
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
+static void draw(void *top, int stride, int format, int frame) {
+    int k;
     for (k = 0; k < DOTS; k++) {
         int age = (frame - k + DOTS) % DOTS; /* 0: the lit dot, then fading behind it */
         unsigned int level = age == 0 ? 0xFF : age == 1 ? 0xA0 : age == 2 ? 0x60 : 0x30;
@@ -109,14 +132,22 @@ static void draw(int frame) {
 }
 
 static int run(SceSize args, void *argp) {
-    int frame = 0;
+    int frame = 0, stride, format;
+    unsigned int black_since = 0;
     (void)args;
     (void)argp;
     for (;;) {
+        void *top;
         sceKernelDelayThread(STEP_US);
-        unsigned int now = sceKernelGetSystemTimeLow();
-        if ((busy > 0 && now - busy_since > DELAY_US) || (last_frame != 0 && now - last_frame > DELAY_US)) {
-            draw(frame++);
+        top = displayed(&stride, &format);
+        if (top == NULL || !is_black(top, stride, format)) {
+            black_since = 0;
+            continue;
+        }
+        if (black_since == 0) {
+            black_since = sceKernelGetSystemTimeLow() | 1;
+        } else if (sceKernelGetSystemTimeLow() - black_since > DELAY_US) {
+            draw(top, stride, format, frame++);
         }
     }
     return 0;
@@ -132,20 +163,13 @@ static void start_thread(void) {
     }
 }
 
+/* The thread starts with the first frame or read; the screen decides the rest. */
 void psp_loading_begin(void) {
-    if (busy++ == 0) {
-        busy_since = sceKernelGetSystemTimeLow();
-    }
     start_thread();
 }
 
 void psp_loading_frame(void) {
-    last_frame = sceKernelGetSystemTimeLow();
     start_thread();
 }
 
-void psp_loading_end(void) {
-    if (busy > 0) {
-        busy--;
-    }
-}
+void psp_loading_end(void) {}

@@ -1,4 +1,4 @@
-/* A spinner while the game waits on a synchronous disc read
+/* A spinner while the screen stays black during loading
  * (psp/src/loading_indicator.c). Calls nest; only the main thread's waits
  * should use them. */
 
@@ -11,7 +11,7 @@ extern "C" {
 
 void psp_loading_begin(void);
 void psp_loading_end(void);
-/* Once a frame (GXCopyDisp): frames stopping for a while shows it too. */
+/* Once a frame (GXCopyDisp). The spinner shows only on a black screen. */
 void psp_loading_frame(void);
 
 #ifdef __cplusplus
