@@ -205,7 +205,13 @@ void TWindowCtrlPlayer::update_main_menu_request() {
     {
         s32 idx = is_player_input_active(client_id);
         key = get_function_key_menu(this);
+#ifdef __PSP__
+        // START alone (0x8): the GameCube's Z (0x100) is the PSP's SELECT,
+        // kept free for the port's own debug combinations (gx.c).
+        if (!test_pressed_buttons_packed(&controller_input_state.controllers[idx], 0x8) && key == 0x1F) {
+#else
         if (!test_pressed_buttons_packed(&controller_input_state.controllers[idx], 0x108) && key == 0x1F) {
+#endif
             return;
         }
     }
