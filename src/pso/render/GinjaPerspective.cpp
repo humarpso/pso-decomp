@@ -19,6 +19,10 @@ SceneProjectionState scene_projection_state;
 #pragma push
 #pragma use_lmw_stmw off
 
+#ifdef __PSP__
+f32 psp_projection_widen = (480.0f / 272.0f) / (640.0f / 480.0f);
+#endif
+
 void set_perspective_projection_from_fov(s32 fov, f32 aspect, f32 near_z, f32 far_z) {
     s32 half;
     f32 c;
@@ -29,18 +33,22 @@ void set_perspective_projection_from_fov(s32 fov, f32 aspect, f32 near_z, f32 fa
     f32 scale_x;
     f32 one;
 #ifdef __PSP__
+    // The 640x480 picture fills the PSP's 480x272 screen, wider by
+    // psp_projection_widen than 4:3: the matrix gets that much more width at
+    // the same vertical angle, so the scene is not stretched.
+    f32 wide_aspect = aspect * psp_projection_widen;
     // The game sets the same projection before most draws: a call with the
     // inputs of the last one stores the outputs it computed (other code
     // writes some of them in between) without the trigonometry again.
     static struct {
         int valid;
         s32 fov;
-        f32 aspect, near_z, far_z, angle_scale, half_scale, screen_aspect, unit;
+        f32 aspect, wide_aspect, near_z, far_z, angle_scale, half_scale, screen_aspect, unit;
         u32 efb_height;
         Mtx44 matrix;
         f32 screen_scale, inv_screen_scale, width, scale_x, scale_y, inv_scale_x, inv_scale_y;
     } memo;
-    if (memo.valid && memo.fov == fov && memo.aspect == aspect && memo.near_z == near_z && memo.far_z == far_z &&
+    if (memo.valid && memo.fov == fov && memo.aspect == aspect && memo.wide_aspect == wide_aspect && memo.near_z == near_z && memo.far_z == far_z &&
         memo.angle_scale == fov_angle_scale && memo.half_scale == screen_half_scale &&
         memo.screen_aspect == screen_aspect_ratio && memo.unit == projection_unit &&
         memo.efb_height == active_gx_render_mode->efbHeight) {
@@ -68,7 +76,11 @@ void set_perspective_projection_from_fov(s32 fov, f32 aspect, f32 near_z, f32 fa
     half = (s32)((f32)fov * fov_angle_scale) / 2;
     c = cos_table_lookup(half);
     r = atan((sin_table_lookup(half) / c) / aspect);
+#ifdef __PSP__
+    C_MTXPerspective(scene_projection_state.matrix, angle_to_degrees * ((s32)(radians_to_angle * r) * 2), wide_aspect, near_z, far_z);
+#else
     C_MTXPerspective(scene_projection_state.matrix, angle_to_degrees * ((s32)(radians_to_angle * r) * 2), aspect, near_z, far_z);
+#endif
     GXSetProjection(scene_projection_state.matrix, GX_PERSPECTIVE);
     scene_projection_state.type = 0;
     scene_projection_state.near_z = near_z;
@@ -95,6 +107,7 @@ void set_perspective_projection_from_fov(s32 fov, f32 aspect, f32 near_z, f32 fa
     memo.valid = 1;
     memo.fov = fov;
     memo.aspect = aspect;
+    memo.wide_aspect = wide_aspect;
     memo.near_z = near_z;
     memo.far_z = far_z;
     memo.angle_scale = fov_angle_scale;

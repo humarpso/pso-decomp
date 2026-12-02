@@ -54,5 +54,10 @@ void init_ninja_camera(struct NJS_CAMERA *camera);
 void set_screen_size(f32 width, f32 height);
 // fov is a horizontal angle (0x10000 a turn) at aspect; GX gets the vertical one.
 void set_perspective_projection_from_fov(s32 fov, f32 aspect, f32 near_z, f32 far_z);
+#ifdef __PSP__
+// How much wider than 4:3 perspective projections are on the PSP's screen
+// (1 for views inside the 640x480 layout, such as the radar's map).
+extern f32 psp_projection_widen;
+#endif
 
 #endif
