@@ -16,7 +16,7 @@
 #                   default. Use it without PSP_TRACE, which slows everything.
 #   PSP_LTO=on      link-time optimisation (about 370 KB smaller); off by default
 #                   (unsafe for now: the decomp's cross-file mismatches break it)
-#   GODMODE=on      new characters start at level 200 with every stat at 9999,
+#   GODMODE=on      new characters start at level 200 with every stat at 1000,
 #                   for testing; off by default
 
 PSPDEV ?= /opt/pspdev

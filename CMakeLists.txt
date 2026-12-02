@@ -211,8 +211,8 @@ if(PSO_PSP_LTO)
     target_compile_options(pso_code_settings INTERFACE -flto=auto)
 endif()
 
-# Testing builds: new characters start at level 200 with every stat at 9999.
-option(PSO_PSP_GODMODE "New characters start at level 200 with all stats at 9999" OFF)
+# Testing builds: new characters start at level 200 with every stat at 1000.
+option(PSO_PSP_GODMODE "New characters start at level 200 with all stats at 1000" OFF)
 if(PSO_PSP_GODMODE)
     target_compile_definitions(pso_code_settings INTERFACE PSO_PSP_GODMODE)
 endif()

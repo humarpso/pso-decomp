@@ -111,16 +111,17 @@ void init_character_stats_for_level(s8 cls, TPlyCharData *c, s32 level) {
 void init_new_character_stats(TPlyCharData *character) {
 #ifdef PSO_PSP_GODMODE
     // Testing builds (make GODMODE=on): new characters start at level 200
-    // with every stat at 9999, to get through the areas quickly. HP and TP
-    // follow from the HP and MST stats.
+    // with every stat at 1000, to get through the areas quickly (9999 broke
+    // targeting and collision: the game adds equipment bonuses to these in
+    // 16 bits). HP and TP follow from the HP and MST stats.
     init_character_stats_for_level(character->m_disp_part2.char_class, character, 199);
-    character->m_stats.stats.atp = 9999;
-    character->m_stats.stats.mst = 9999;
-    character->m_stats.stats.evp = 9999;
-    character->m_stats.stats.hp = 9999;
-    character->m_stats.stats.dfp = 9999;
-    character->m_stats.stats.ata = 9999;
-    character->m_stats.stats.lck = 9999;
+    character->m_stats.stats.atp = 1000;
+    character->m_stats.stats.mst = 1000;
+    character->m_stats.stats.evp = 1000;
+    character->m_stats.stats.hp = 1000;
+    character->m_stats.stats.dfp = 1000;
+    character->m_stats.stats.ata = 1000;
+    character->m_stats.stats.lck = 1000;
     return;
 #endif
     init_character_stats_for_level(character->m_disp_part2.char_class, character, 0);
