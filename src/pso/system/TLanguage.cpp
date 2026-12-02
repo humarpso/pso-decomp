@@ -11,6 +11,9 @@
 #include "pso/render/GinjaMaterialState.h"
 #include "pso/render/psoLoadTexture.h"
 #include "pso/system/BmlResource.h"
+#ifdef __PSP__
+#include <psputility.h>
+#endif
 
 extern const char f256_alphabet_gvp[];
 extern const char f256_symbolsetumei_jpn_gvp[];
@@ -189,5 +192,22 @@ s32 TLanguage::set_language(s8 language) {
 }
 
 s8 TLanguage::get_default_language() {
+#ifdef __PSP__
+    // The console's language when the game has it (the disc carries all
+    // five), else English.
+    int system_language;
+    if (sceUtilityGetSystemParamInt(PSP_SYSTEMPARAM_ID_INT_LANGUAGE, &system_language) >= 0) {
+        switch (system_language) {
+        case PSP_SYSTEMPARAM_LANGUAGE_JAPANESE:
+            return LANGUAGE_JAPANESE;
+        case PSP_SYSTEMPARAM_LANGUAGE_GERMAN:
+            return LANGUAGE_GERMAN;
+        case PSP_SYSTEMPARAM_LANGUAGE_FRENCH:
+            return LANGUAGE_FRENCH;
+        case PSP_SYSTEMPARAM_LANGUAGE_SPANISH:
+            return LANGUAGE_SPANISH;
+        }
+    }
+#endif
     return LANGUAGE_ENGLISH;
 }
