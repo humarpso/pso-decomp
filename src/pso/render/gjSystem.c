@@ -68,6 +68,20 @@ void present_frame_and_wait_vsync(void) {
         VISetBlack(FALSE);
         video_black_pending = 0;
     }
+#ifdef __PSP__
+    // At most video_present_interval_retraces retraces a frame (30 frames a
+    // second), with interrupts on: the GameCube's loop waits with them off
+    // (sceKernelCpuSuspendIntr here, which the vblank wait does not keep)
+    // and then a retrace more even when the frame is late already. The
+    // frame was swapped in GXCopyDisp; the display shows it at the next
+    // vblank either way.
+    (void)level;
+    VIFlush();
+    while (VIGetRetraceCount() < last_present_retrace_count + video_present_interval_retraces) {
+        VIWaitForRetrace();
+    }
+    last_present_retrace_count = VIGetRetraceCount();
+#else
     level = OSDisableInterrupts();
     while (VIGetRetraceCount() < last_present_retrace_count + video_present_interval_retraces - 1) {
         VIWaitForRetrace();
@@ -76,6 +90,7 @@ void present_frame_and_wait_vsync(void) {
     VIFlush();
     VIWaitForRetrace();
     last_present_retrace_count = VIGetRetraceCount();
+#endif
     if (frame_update_callback != NULL) {
         frame_update_callback();
     }
