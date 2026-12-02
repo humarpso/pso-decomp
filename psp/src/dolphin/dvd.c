@@ -123,9 +123,83 @@ static void collapse_dots(char *path) {
     }
 }
 
+/* ---------------------------------------------------------------------------
+ * Caches
+ *
+ * The game's loaders open each file 4-6 times: CRI's stream open asks for the
+ * size (an open and a close) before opening it, and TGStream opens a stream
+ * once for the size and once to read. A GameCube open only looks the name up
+ * in the disc's table in memory; here each is an sceIoOpen (a USB round trip
+ * over PSPLink) after resolve_case's sceIoGetstat or directory listing. So
+ * resolved paths are remembered, and DVDClose keeps the last few files open
+ * for the next DVDOpen of the same file. The disc's files never change.
+ * ------------------------------------------------------------------------- */
+
+#define PATH_CACHE_SIZE 48
+#define PATH_CACHE_CHARS 96 /* of the part after root; longer ones are not kept */
+#define OPEN_FILES 24
+#define IDLE_FILES 6 /* closed by the game, kept open here */
+
+static struct {
+    char asked[PATH_CACHE_CHARS];  /* as composed, before collapse_dots and resolve_case */
+    char resolved[PATH_CACHE_CHARS];
+} path_cache[PATH_CACHE_SIZE];
+static int path_cache_next;
+
+static struct {
+    SceUID fd; /* 0: free */
+    u32 length;
+    u32 last_use;
+    int idle;
+    char path[MAX_PATH];
+} open_files[OPEN_FILES];
+static u32 use_clock;
+static SceUID files_lock = -1;
+
+static void lock_files(void) {
+    if (files_lock < 0) {
+        files_lock = sceKernelCreateSema("DVD files", 0, 1, 1, NULL);
+    }
+    sceKernelWaitSema(files_lock, 1, NULL);
+}
+
+static void unlock_files(void) {
+    sceKernelSignalSema(files_lock, 1);
+}
+
+static int lookup_path(const char *asked, char *out, size_t size) {
+    size_t root_len = strlen(root);
+    int i;
+    if (strncmp(asked, root, root_len) != 0 || strlen(asked + root_len) >= PATH_CACHE_CHARS) {
+        return 0;
+    }
+    for (i = 0; i < PATH_CACHE_SIZE; i++) {
+        if (path_cache[i].asked[0] && strcmp(path_cache[i].asked, asked + root_len) == 0) {
+            snprintf(out, size, "%s%s", root, path_cache[i].resolved);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void remember_path(const char *asked, const char *resolved) {
+    size_t root_len = strlen(root);
+    int i;
+    if (strncmp(asked, root, root_len) != 0 || strncmp(resolved, root, root_len) != 0 ||
+        strlen(asked + root_len) >= PATH_CACHE_CHARS || strlen(resolved + root_len) >= PATH_CACHE_CHARS) {
+        return;
+    }
+    i = path_cache_next;
+    path_cache_next = (path_cache_next + 1) % PATH_CACHE_SIZE;
+    strcpy(path_cache[i].asked, asked + root_len);
+    strcpy(path_cache[i].resolved, resolved + root_len);
+}
+
 /* A disc path, absolute or relative to the current directory, as a PSP path.
  * A CRI device prefix ("GCD:") is dropped. Also used by the audio player. */
 void psp_dvd_path(const char *name, char *out, size_t size) {
+    char asked[MAX_PATH];
+    int found;
     const char *colon = strchr(name, ':');
     if (colon != NULL && colon - name <= 4) {
         name = colon + 1;
@@ -137,8 +211,18 @@ void psp_dvd_path(const char *name, char *out, size_t size) {
     } else {
         snprintf(out, size, "%s%s/%s", root, current_dir, name);
     }
+    snprintf(asked, sizeof(asked), "%s", out);
+    lock_files();
+    found = lookup_path(asked, out, size);
+    unlock_files();
+    if (found) {
+        return;
+    }
     collapse_dots(out);
     resolve_case(out, size);
+    lock_files();
+    remember_path(asked, out);
+    unlock_files();
 }
 
 BOOL DVDChangeDir(char *dirName) {
@@ -160,33 +244,123 @@ BOOL DVDChangeDir(char *dirName) {
  * disc offset (startAddr).
  * ------------------------------------------------------------------------- */
 
+/* A file the game closed and the same path asks for again, or -1. */
+static int take_idle(const char *path) {
+    int i;
+    for (i = 0; i < OPEN_FILES; i++) {
+        if (open_files[i].fd > 0 && open_files[i].idle && strcmp(open_files[i].path, path) == 0) {
+            open_files[i].idle = 0;
+            open_files[i].last_use = ++use_clock;
+            return i;
+        }
+    }
+    return -1;
+}
+
+/* A slot for a new open file: a free one, else the oldest idle one, closed. */
+static int free_slot(void) {
+    int i, oldest = -1;
+    for (i = 0; i < OPEN_FILES; i++) {
+        if (open_files[i].fd <= 0) {
+            return i;
+        }
+        if (open_files[i].idle && (oldest < 0 || open_files[i].last_use < open_files[oldest].last_use)) {
+            oldest = i;
+        }
+    }
+    if (oldest >= 0) {
+        sceIoClose(open_files[oldest].fd);
+        open_files[oldest].fd = 0;
+    }
+    return oldest;
+}
+
+static int slot_of(SceUID fd) {
+    int i;
+    for (i = 0; i < OPEN_FILES; i++) {
+        if (open_files[i].fd == fd && !open_files[i].idle) {
+            return i;
+        }
+    }
+    return -1;
+}
+
 BOOL DVDOpen(char *filename, DVDFileInfo *fileInfo) {
     char path[MAX_PATH];
     SceUID fd;
-    SceOff size;
+    u32 length;
+    int slot;
 
     psp_loading_begin();
     psp_dvd_path(filename, path, sizeof(path));
-    fd = sceIoOpen(path, PSP_O_RDONLY, 0);
-    psp_loading_end();
-    if (fd < 0) {
-        OSReport("DVDOpen: cannot open %s (0x%08x)\n", path, (unsigned)fd);
-        return FALSE;
-    }
+    lock_files();
+    slot = take_idle(path);
+    if (slot >= 0) {
+        fd = open_files[slot].fd;
+        length = open_files[slot].length;
+        unlock_files();
+    } else {
+        unlock_files();
+        fd = sceIoOpen(path, PSP_O_RDONLY, 0);
+        if (fd < 0) {
+            psp_loading_end();
+            OSReport("DVDOpen: cannot open %s (0x%08x)\n", path, (unsigned)fd);
+            return FALSE;
+        }
 #ifdef PSO_PSP_TRACE
-    OSReport("DVDOpen: %s\n", path); /* every open, 4-6 a file: a USB round trip each over PSPLink */
+        OSReport("DVDOpen: %s\n", path);
 #endif
-    size = sceIoLseek(fd, 0, PSP_SEEK_END);
+        length = (u32)sceIoLseek(fd, 0, PSP_SEEK_END);
+        lock_files();
+        slot = free_slot();
+        if (slot >= 0) {
+            open_files[slot].fd = fd;
+            open_files[slot].length = length;
+            open_files[slot].idle = 0;
+            open_files[slot].last_use = ++use_clock;
+            snprintf(open_files[slot].path, sizeof(open_files[slot].path), "%s", path);
+        }
+        unlock_files();
+    }
+    psp_loading_end();
     memset(fileInfo, 0, sizeof(*fileInfo));
     fileInfo->startAddr = (u32)fd;
-    fileInfo->length = (u32)size;
+    fileInfo->length = length;
     fileInfo->cb.state = DVD_STATE_END;
     return TRUE;
 }
 
+/* Keeps the file open for the next DVDOpen of it, up to IDLE_FILES of them;
+ * one with a read still in progress is closed. */
 BOOL DVDClose(DVDFileInfo *fileInfo) {
+    SceUID fd = (SceUID)fileInfo->startAddr;
+    int slot, i, idle = 0, oldest = -1;
     DVDCancel(&fileInfo->cb);
-    sceIoClose((SceUID)fileInfo->startAddr);
+    lock_files();
+    slot = slot_of(fd);
+    if (slot < 0 || fileInfo->cb.state == DVD_STATE_BUSY) {
+        if (slot >= 0) {
+            open_files[slot].fd = 0;
+        }
+        unlock_files();
+        sceIoClose(fd);
+        return TRUE;
+    }
+    open_files[slot].idle = 1;
+    open_files[slot].last_use = ++use_clock;
+    for (i = 0; i < OPEN_FILES; i++) {
+        if (open_files[i].fd > 0 && open_files[i].idle) {
+            idle++;
+            if (oldest < 0 || open_files[i].last_use < open_files[oldest].last_use) {
+                oldest = i;
+            }
+        }
+    }
+    if (idle > IDLE_FILES) {
+        sceIoClose(open_files[oldest].fd);
+        open_files[oldest].fd = 0;
+    }
+    unlock_files();
     return TRUE;
 }
 
