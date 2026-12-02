@@ -61,6 +61,10 @@ void present_frame(void) {
     present_frame_and_wait_vsync();
 }
 
+#ifdef __PSP__
+extern u32 psp_gx_swap_vcount; // psp/src/dolphin/gx.c
+#endif
+
 void present_frame_and_wait_vsync(void) {
     s32 level;
     VISetNextFrameBuffer(video_current_framebuffer);
@@ -73,11 +77,13 @@ void present_frame_and_wait_vsync(void) {
     // second), with interrupts on: the GameCube's loop waits with them off
     // (sceKernelCpuSuspendIntr here, which the vblank wait does not keep)
     // and then a retrace more even when the frame is late already. The
-    // frame was swapped in GXCopyDisp; the display shows it at the next
-    // vblank either way.
+    // frame was swapped in GXCopyDisp and shows from the next vblank: the
+    // next frame's drawing goes into the buffer on screen until then, so
+    // that vblank is always waited for (the PSP's LCD shows tearing badly).
     (void)level;
     VIFlush();
-    while (VIGetRetraceCount() < last_present_retrace_count + video_present_interval_retraces) {
+    while (VIGetRetraceCount() < last_present_retrace_count + video_present_interval_retraces ||
+           VIGetRetraceCount() == psp_gx_swap_vcount) {
         VIWaitForRetrace();
     }
     last_present_retrace_count = VIGetRetraceCount();

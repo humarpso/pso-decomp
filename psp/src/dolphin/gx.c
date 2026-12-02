@@ -52,6 +52,10 @@ static u8 *vertex_ring;
 static u32 vertex_used;
 
 u32 psp_gx_state_epoch;
+/* The vblank count when the last frame was swapped: it shows from the next
+ * vblank, and drawing into the old front buffer before then tears (the
+ * game's frame pacing waits for it, gjSystem.c). */
+u32 psp_gx_swap_vcount;
 
 static void begin_list(void) {
     sceGuStart(GU_DIRECT, lists[list_index]);
@@ -217,6 +221,7 @@ void GXCopyDisp(void *dest, GXBool clear) {
     PSP_PROF_POP();
     PSP_PROF_PUSH("gx: swap buffers");
     draw_buffer = sceGuSwapBuffers();
+    psp_gx_swap_vcount = (u32)sceDisplayGetVcount();
     PSP_PROF_POP();
     list_index ^= 1;
     vertex_used = 0;
