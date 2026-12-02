@@ -287,6 +287,9 @@ add_custom_target(pack_exe
     COMMAND ${CMAKE_COMMAND} -E make_directory "${PSO_PACK_DIR}/PSP_GAME/SYSDIR"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:pso>.prx" "${PSO_PACK_DIR}/PSP_GAME/SYSDIR/EBOOT.BIN"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:pso>.prx" "${PSO_PACK_DIR}/PSP_GAME/SYSDIR/BOOT.BIN"
+    # For PSPLink over USB: ./pack/psp/PSP_GAME/SYSDIR/pso.prx reads the data
+    # from the USRDIR next to it (host0:), no disc needed.
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:pso>.prx" "${PSO_PACK_DIR}/PSP_GAME/SYSDIR/pso.prx"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PSO_PACK_SFO}" "${PSO_PACK_DIR}/PSP_GAME/PARAM.SFO"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PSO_PACK_UMD_DATA}" "${PSO_PACK_DIR}/UMD_DATA.BIN"
     DEPENDS pso "${PSO_PACK_SFO}" "${PSO_PACK_UMD_DATA}"
