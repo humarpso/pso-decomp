@@ -144,6 +144,19 @@ endif()
 # ---------------------------------------------------------------------------
 
 add_library(pso_game OBJECT ${PSO_GAME_SOURCES})
+
+# The drawing and matrix paths, run hundreds of times a frame, are built for
+# speed (-O2 after the build type's -Os wins): the rest stays small, the code
+# has to fit a PSP-1000's 24 MB with the game's heaps.
+file(GLOB PSO_PSP_HOT_SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/pso/render/*.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/pso/math/*.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/pso/system/MatrixStack.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/pso/system/scene/TScene.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/psp/src/render/*.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/psp/src/dolphin/gx*.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/psp/src/dolphin/mtx.c")
+set_source_files_properties(${PSO_PSP_HOT_SOURCES} PROPERTIES COMPILE_OPTIONS "-O2")
 target_link_libraries(pso_game PRIVATE pso_code_settings)
 
 # Resources the game embeds in its code, converted for the PSP at build time
