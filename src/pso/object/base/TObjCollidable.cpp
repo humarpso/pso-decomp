@@ -6,6 +6,9 @@
 #include "pso/object/base/CollisionBodySet.h"
 #include "pso/map/CsnGroundQuery.h"
 #include "types.h"
+#ifdef __PSP__
+#include <dolphin/os.h>
+#endif
 #include <string.h>
 #include "pso/map/CsnGroundCandidates.h"
 #include "pso/system/data/FlagWord.h"
@@ -722,6 +725,30 @@ s32 check_body_flags(s32 flags, s32 other_flags) {
     return 1;
 }
 
+#ifdef __PSP__
+s32 psp_entity_bodies_valid(s32 index, TObjCollidable *actor) {
+    static u32 reported[4];
+    uaddr p = (uaddr)actor;
+    uaddr b;
+    if (p < 0x08800000 || p >= 0x0A000000 || (p & 3) != 0) {
+        b = 0;
+    } else {
+        b = (uaddr)actor->bodies;
+        if (b >= 0x08800000 && b < 0x0A000000 && (b & 3) == 0 && actor->body_count >= 0 && actor->body_count <= 64) {
+            return 1;
+        }
+    }
+    if (index >= 0 && index < 128 && !(reported[index >> 5] & (1u << (index & 31)))) {
+        uaddr name = b != 0 ? (uaddr)actor->m_name : 0;
+        reported[index >> 5] |= 1u << (index & 31);
+        OSReport("collision: entity %d (%p, %s) has bodies %p x %d; skipped\n", (int)index, actor,
+                 name >= 0x08800000 && name < 0x0A000000 ? (const char *)name : "?", (void *)b,
+                 b != 0 ? (int)actor->body_count : 0);
+    }
+    return 0;
+}
+#endif
+
 s32 test_player_overlap_with_players(TObjCollidable *, TObjCollidable *source, Vec *pos, CollisionBody *out) {
     CollisionBodySet a;
     CollisionBodySet b;
@@ -736,7 +763,11 @@ s32 test_player_overlap_with_players(TObjCollidable *, TObjCollidable *source, V
         a.facing = source->rotation.y;
         for (i = registered_player_count; i < entity_table_count; i++) {
             other = TObjPlayer::get_player_data(i);
-            if (other != NULL && other != source && !other->test_actor_flags(0x80000800) && other->bodies != NULL &&
+            if (other != NULL && other != source &&
+#ifdef __PSP__
+                psp_entity_bodies_valid(i, other) &&
+#endif
+                !other->test_actor_flags(0x80000800) && other->bodies != NULL &&
                 horizontal_distance_squared(&source->position, &other->position) < 10000.0f) {
                 b.colliders = other->bodies;
                 b.count = other->body_count;
@@ -769,7 +800,11 @@ s32 test_player_body_overlap_at(TObjMapWarp *, TObjCollidable *player, const Vec
         source.facing = player->rotation.y;
         for (i = 0; i < entity_table_count; i++) {
             other = TObjPlayer::get_player_data(i);
-            if (other != NULL && other != player && (body = other->bodies) != NULL) {
+            if (other != NULL && other != player &&
+#ifdef __PSP__
+                psp_entity_bodies_valid(i, other) &&
+#endif
+                (body = other->bodies) != NULL) {
                 destination.colliders = body;
                 destination.count = other->body_count;
                 VecCopy(&destination.position, &other->position);
