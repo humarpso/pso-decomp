@@ -17,6 +17,7 @@
 #include <malloc.h>
 #include <string.h>
 
+#include <pspctrl.h>
 #include <pspdisplay.h>
 #include <pspge.h>
 #include <pspgu.h>
@@ -60,6 +61,24 @@ static u8 *vertex_ring;
 static u32 vertex_used;
 
 u32 psp_gx_state_epoch;
+int psp_gx_experiment;
+
+static void experiment_input(void) {
+    static const char *const names[7] = {"none", "GE kicked after every draw", "GE kicked every 8 KB", "no texturing",
+                                         "no lighting", "no blending", "no converted-model draws on the GE"};
+    static int held;
+    SceCtrlData ctrl;
+    int down;
+    if (sceCtrlPeekBufferPositive(&ctrl, 1) < 0) {
+        return;
+    }
+    down = (ctrl.Buttons & (PSP_CTRL_SELECT | PSP_CTRL_START | PSP_CTRL_LTRIGGER | PSP_CTRL_RTRIGGER)) == PSP_CTRL_SELECT;
+    if (down && !held) {
+        psp_gx_experiment = (psp_gx_experiment + 1) % 7;
+        OSReport("GX experiment %d: %s\n", psp_gx_experiment, names[psp_gx_experiment]);
+    }
+    held = down;
+}
 /* The vblank count when the last frame was swapped: it shows from the next
  * vblank (swap_buffers). */
 static u32 psp_gx_swap_vcount;
@@ -83,7 +102,8 @@ static const u8 *kicked;
 int __real_sceGeListUpdateStallAddr(int qid, void *stall);
 int __wrap_sceGeListUpdateStallAddr(int qid, void *stall) {
     const u8 *p = (const u8 *)stall;
-    if (!kick_force && kicked != NULL && p >= kicked && (u32)(p - kicked) < KICK_BYTES) {
+    u32 kick_bytes = psp_gx_experiment == 1 ? 0 : psp_gx_experiment == 2 ? (8u << 10) : KICK_BYTES;
+    if (!kick_force && kicked != NULL && p >= kicked && (u32)(p - kicked) < kick_bytes) {
         return 0;
     }
     kicked = p;
@@ -284,6 +304,7 @@ void GXCopyDisp(void *dest, GXBool clear) {
     list_index ^= 1;
     vertex_used = 0;
     begin_list();
+    experiment_input();
     psp_card_frame();
     psp_memory_frame();
     psp_loading_frame();
