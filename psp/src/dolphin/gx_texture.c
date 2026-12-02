@@ -323,9 +323,6 @@ typedef struct {
 } BindEntry;
 static BindEntry bind_cache[BIND_CACHE];
 static u32 frame_binds;
-#define FRAME_SEEN 512
-static const void *frame_seen[FRAME_SEEN];
-static u32 frame_textures, frame_texture_bytes;
 
 /* pspGu's getExp: the size's log2, at most 9. */
 static u32 size_exp(u32 v) {
@@ -347,28 +344,25 @@ static u32 size_exp(u32 v) {
  * A copy whose texture was bound this frame is never replaced (the GE, a
  * frame behind the CPU at most, may still read it); older ones go least
  * recently used first. A frame copies at most VRAM_COPY_BUDGET: the rest
- * draws from RAM. Once a frame, each copy's texture is checked against a few
- * of its words, for a texture replaced at the same address (a new area); one
- * that keeps changing (a movie's frames) stays in RAM.
+ * draws from RAM. The game flushes what it writes for the GPU (DCFlushRange
+ * and the like, os.c: a texture loaded from disc, text drawn into one):
+ * copies of that memory are copied again before their next use.
  * ------------------------------------------------------------------------- */
 
 #define VRAM_ENTRIES 512
 #define VRAM_HASH 1024
 #define VRAM_MIN_BYTES 512
 #define VRAM_COPY_BUDGET (192u << 10)
-#define VRAM_VOLATILE 32
 
 typedef struct {
     const void *image;
-    u32 bytes, offset, last_frame, check;
-    u8 used, changes, stale;
+    u32 bytes, offset, last_frame;
+    u8 used, stale;
 } VramEntry;
 
 static VramEntry vram_entries[VRAM_ENTRIES];
 static s16 vram_hash[VRAM_HASH]; /* image -> entry, -1 empty */
 static int vram_hash_ready;
-static const void *vram_volatile[VRAM_VOLATILE];
-static int vram_volatile_next;
 static u32 vram_copy_frame, vram_copied;
 static u32 vram_cursor = PSP_VRAM_TEXTURES_START; /* the ring allocator's (vram_alloc) */
 /* The bound texture's copy: draws that find the texture bound already use
@@ -427,25 +421,6 @@ static VramEntry *vram_find(const void *image) {
     return NULL;
 }
 
-static u32 vram_check(const void *image, u32 bytes) {
-    const u32 *w = (const u32 *)image;
-    u32 words = bytes / 4, sum = 0, i;
-    for (i = 0; i < 8; i++) {
-        sum = (sum << 5 | sum >> 27) ^ w[(words - 1) * i / 7];
-    }
-    return sum;
-}
-
-static int vram_is_volatile(const void *image) {
-    int i;
-    for (i = 0; i < VRAM_VOLATILE; i++) {
-        if (vram_volatile[i] == image) {
-            return 1;
-        }
-    }
-    return 0;
-}
-
 /* A range of `bytes` (64-byte aligned) in the texture VRAM, allocated as a
  * ring: at the cursor, replacing the copies there unless one was used this
  * frame (then past it); or -1 when a whole lap finds no room. */
@@ -495,7 +470,6 @@ static int vram_alloc(u32 bytes, u32 *offset) {
 
 static void vram_copy(VramEntry *e) {
     memcpy((void *)(0x44000000u + e->offset), e->image, e->bytes);
-    e->check = vram_check(e->image, e->bytes);
     vram_copied += e->bytes;
 }
 
@@ -529,21 +503,7 @@ static uaddr vram_texture(const void *image, u32 bytes) {
             bound_vram = e;
             return 0x04000000u + e->offset;
         }
-        if (e->last_frame != psp_gx_frame_count) {
-            if (vram_check(image, bytes) != e->check) {
-                if (++e->changes >= 2 || vram_copied + bytes > VRAM_COPY_BUDGET) {
-                    if (e->changes >= 2) {
-                        vram_volatile[vram_volatile_next] = image;
-                        vram_volatile_next = (vram_volatile_next + 1) % VRAM_VOLATILE;
-                    }
-                    e->used = 0;
-                    vram_rehash();
-                    return (uaddr)image;
-                }
-                vram_copy(e);
-            }
-            e->last_frame = psp_gx_frame_count;
-        }
+        e->last_frame = psp_gx_frame_count;
         bound_vram = e;
         return 0x04000000u + e->offset;
     }
@@ -551,7 +511,7 @@ static uaddr vram_texture(const void *image, u32 bytes) {
         e->used = 0;
         vram_rehash();
     }
-    if (vram_copied + bytes > VRAM_COPY_BUDGET || vram_is_volatile(image)) {
+    if (vram_copied + bytes > VRAM_COPY_BUDGET) {
         return (uaddr)image;
     }
     for (i = 0; i < VRAM_ENTRIES && vram_entries[i].used; i++) {
@@ -647,19 +607,6 @@ static void bind(const PspTexObj *t) {
         sceGuSendCommandi((int)(e->command[i] >> 24), (int)(e->command[i] & 0xFFFFFF));
     }
     frame_binds++;
-    {
-        /* The frame's distinct textures and their size (the frame report). */
-        u32 h = ((uaddr)t->image >> 4) % FRAME_SEEN;
-        u32 n;
-        for (n = 0; n < FRAME_SEEN && frame_seen[h] != NULL && frame_seen[h] != t->image; n++) {
-            h = (h + 1) % FRAME_SEEN;
-        }
-        if (n < FRAME_SEEN && frame_seen[h] == NULL) {
-            frame_seen[h] = t->image;
-            frame_textures++;
-            frame_texture_bytes += e->bytes;
-        }
-    }
     /* The palette last, after the texture's setup (its cache flush among
      * it): loaded before it, the palette a real PSP ends up with is garbled
      * whenever the GE is still busy with earlier draws, the HUD's status
@@ -672,12 +619,9 @@ static void bind(const PspTexObj *t) {
     }
 }
 
-u32 psp_gx_take_bind_count(u32 *textures, u32 *bytes) {
+u32 psp_gx_take_bind_count(void) {
     u32 n = frame_binds;
-    *textures = frame_textures;
-    *bytes = frame_texture_bytes;
-    frame_binds = frame_textures = frame_texture_bytes = 0;
-    memset(frame_seen, 0, sizeof(frame_seen));
+    frame_binds = 0;
     return n;
 }
 

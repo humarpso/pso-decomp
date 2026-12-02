@@ -85,8 +85,7 @@ extern u32 psp_gx_frame_count;
  * the space; the GE is idle). */
 void psp_gx_vram_textures_reset(void);
 
-/* gx_texture.c: texture binds since the last call, and how many distinct
- * textures of how many bytes they bound (the frame report). */
-u32 psp_gx_take_bind_count(u32 *textures, u32 *bytes);
+/* gx_texture.c: texture binds since the last call (the frame report). */
+u32 psp_gx_take_bind_count(void);
 
 #endif

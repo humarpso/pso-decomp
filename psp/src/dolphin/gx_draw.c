@@ -1284,14 +1284,22 @@ static void call_ge_list(PspGeList *h) {
         sceKernelDcacheWritebackRange(h, h->size);
     }
     psp_gx_reserve_list();
+    PSP_PROF_PUSH("gx: list state");
     restore_cpu_state();
     state = apply_state(h->flags & GE_LIST_NORMAL);
+    PSP_PROF_POP();
+    PSP_PROF_PUSH("gx: list material");
     lighting_changed = ge_list_material(h->flags & GE_LIST_COLOR, state & 2);
+    PSP_PROF_POP();
     if ((state & 1) && (h->flags & GE_LIST_TEXTURE)) {
+        PSP_PROF_PUSH("gx: list texture setup");
         ge_list_texture(h);
+        PSP_PROF_POP();
     }
     if (psp_gx_experiment != 2) {
+        PSP_PROF_PUSH("gx: list call");
         sceGuCallList((const u8 *)h + h->list_offset);
+        PSP_PROF_POP();
     }
     /* The blocks hold no state of their own: only ge_list_material's
      * lighting change makes apply_state's record stale. */
