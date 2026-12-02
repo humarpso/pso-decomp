@@ -1,6 +1,7 @@
 // PSP entry point. Sets up the HOME-button exit callback, then runs the game's
 // main(), which the build renames to pso_main.
 
+#include <psppower.h>
 #include <pspsdk.h>
 #include <stdio.h>
 
@@ -35,6 +36,10 @@ int main(int argc, char **argv) {
     if (thread >= 0) {
         sceKernelStartThread(thread, 0, NULL);
     }
+    /* The PSP starts a game at 222 MHz (CPU) and 111 MHz (bus, which the GE
+     * runs at); full speed is 333/166, as commercial games set it. */
+    int clock = scePowerSetClockFrequency(333, 333, 166);
+    printf("main: clock %d/%d MHz (%d)\n", scePowerGetCpuClockFrequencyInt(), scePowerGetBusClockFrequencyInt(), clock);
     psp_dvd_set_boot_path(argc > 0 ? argv[0] : NULL);
 #ifdef PSO_PSP_TRACE
     psp_trace_start();
