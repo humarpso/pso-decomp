@@ -737,6 +737,7 @@ static int ui_anchor_depth;
 static int ui_anchor_enabled; /* TMainTask::render_ui's trees only */
 static struct {
     s8 decided;
+    s8 inherited; /* children take the decision too (not for a backdrop's) */
     f32 offset;
     const void *owner;
 } ui_anchor[UI_ANCHOR_DEPTH];
@@ -778,6 +779,7 @@ float psp_ui_anchor_of(const void *object) {
 
 static void decide_anchor(f32 offset) {
     ui_anchor[ui_anchor_depth - 1].decided = 1;
+    ui_anchor[ui_anchor_depth - 1].inherited = 1;
     ui_anchor[ui_anchor_depth - 1].offset = offset;
     remember_anchor(ui_anchor[ui_anchor_depth - 1].owner, offset);
 }
@@ -813,7 +815,7 @@ void psp_ui_anchor_enable(int on) {
 
 void psp_ui_anchor_push(const void *owner) {
     if (ui_anchor_depth < UI_ANCHOR_DEPTH) {
-        if (ui_anchor_depth > 0 && ui_anchor[ui_anchor_depth - 1].decided) {
+        if (ui_anchor_depth > 0 && ui_anchor[ui_anchor_depth - 1].decided && ui_anchor[ui_anchor_depth - 1].inherited) {
             ui_anchor[ui_anchor_depth] = ui_anchor[ui_anchor_depth - 1];
             ui_anchor[ui_anchor_depth].owner = owner;
             if (ui_anchor_enabled) {
@@ -821,6 +823,7 @@ void psp_ui_anchor_push(const void *owner) {
             }
         } else {
             ui_anchor[ui_anchor_depth].decided = 0;
+            ui_anchor[ui_anchor_depth].inherited = 0;
             ui_anchor[ui_anchor_depth].offset = 0.0f;
             ui_anchor[ui_anchor_depth].owner = owner;
         }
@@ -866,10 +869,12 @@ static void anchor_screen_primitive(void) {
             v[i].x = (320.0f + (v[i].x / v[i].z - 320.0f) * stretch) * v[i].z;
         }
         /* An object with a backdrop across the screen keeps the rest of
-         * its drawing (and its children's) centred. */
+         * its own drawing centred; its children (the windows over a death
+         * screen's tint) still go to their sides. */
         if (ui_anchor_enabled && ui_anchor_depth > 0 && ui_anchor_depth <= UI_ANCHOR_DEPTH &&
             !ui_anchor[ui_anchor_depth - 1].decided) {
             decide_anchor(0.0f);
+            ui_anchor[ui_anchor_depth - 1].inherited = 0;
         }
         return;
     }
