@@ -93,6 +93,28 @@ static void resolve_case(char *path, size_t size) {
     snprintf(path, size, "%s", fixed);
 }
 
+/* Removes "." components and "dir/.." pairs from the part of `path` after
+ * root (the game opens "../PLATEX.AFS" from SCENE): resolve_case matches
+ * each component against a directory listing, which has no "..". */
+static void collapse_dots(char *path) {
+    char *base = path + strlen(root), *p = base;
+    while (*p == '/') {
+        char *next = strchr(p + 1, '/');
+        size_t len = next != NULL ? (size_t)(next - p - 1) : strlen(p + 1);
+        if (len == 1 && p[1] == '.') {
+            memmove(p, p + 2, strlen(p + 2) + 1);
+        } else if (len == 2 && p[1] == '.' && p[2] == '.') {
+            char *prev = p;
+            while (prev > base && *--prev != '/') {
+            }
+            memmove(prev, p + 3, strlen(p + 3) + 1);
+            p = prev;
+        } else {
+            p += 1 + len;
+        }
+    }
+}
+
 /* A disc path, absolute or relative to the current directory, as a PSP path.
  * A CRI device prefix ("GCD:") is dropped. Also used by the audio player. */
 void psp_dvd_path(const char *name, char *out, size_t size) {
@@ -107,6 +129,7 @@ void psp_dvd_path(const char *name, char *out, size_t size) {
     } else {
         snprintf(out, size, "%s%s/%s", root, current_dir, name);
     }
+    collapse_dots(out);
     resolve_case(out, size);
 }
 
