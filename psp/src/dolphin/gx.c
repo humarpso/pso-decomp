@@ -96,7 +96,8 @@ static void debug_mode_input(void) {
     down = (ctrl.Buttons & (dump_combo | PSP_CTRL_SELECT | PSP_CTRL_START)) == dump_combo;
     if (down && !dump_held) {
         trace_next = 1;
-        OSReport("GX: tracing the draws of the next frame\n");
+        psp_gx_dump_armed = 1;
+        OSReport("GX: tracing the draws of the next frame, GE dump at the next TLUT %d draw\n", PSP_GX_DUMP_TLUT);
     }
     dump_held = down;
     down = (ctrl.Buttons & combo) == combo;
