@@ -33,6 +33,7 @@
 #include <dolphin/os.h>
 
 #include "musyx/runtime/musyx_internal.h"
+#include "psp_profile.h"
 
 extern "C" {
 
@@ -491,6 +492,9 @@ static int audio_thread(SceSize args, void *argp) {
     }
     for (;;) {
         /* MusyX frames due in this grain: 160 samples at 32 kHz each. */
+#ifdef PSO_PSP_PROFILE
+        u32 busy_start = psp_prof_now();
+#endif
         clock += GRAIN * MUSYX_RATE;
         while (clock >= FRAME_SAMPLES * OUTPUT_RATE) {
             clock -= FRAME_SAMPLES * OUTPUT_RATE;
@@ -498,7 +502,14 @@ static int audio_thread(SceSize args, void *argp) {
                 frame_callback();
             }
         }
+#ifdef PSO_PSP_PROFILE
+        u32 synth_end = psp_prof_now();
+        psp_prof_add("audio thread: MusyX synth", synth_end - busy_start);
+#endif
         __sceSasCore(&sas_core, output[buffer]);
+#ifdef PSO_PSP_PROFILE
+        psp_prof_add("audio thread: sceSasCore", psp_prof_now() - synth_end);
+#endif
         sceAudioOutputBlocking(channel, PSP_AUDIO_VOLUME_MAX, output[buffer]);
         buffer ^= 1;
     }

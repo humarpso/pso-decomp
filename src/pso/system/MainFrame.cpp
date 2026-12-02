@@ -15,6 +15,12 @@
 #include "pso/audio/MusicControl.h"
 #include "pso/ui/TCharSaveSequence.h"
 #include "pso/system/MallocLoadFilePrc.h"
+#ifdef __PSP__
+#include "psp_profile.h"
+#else
+#define PSP_PROF_PUSH(name)
+#define PSP_PROF_POP()
+#endif
 
 void exit_char_create_scene(void) {
     s32 *task;
@@ -28,24 +34,32 @@ void exit_char_create_scene(void) {
 extern "C" {
 void run_main_frame(void) {
     s32 *task;
+    PSP_PROF_PUSH("frame: input");
     begin_gx_frame();
     update_controller_input();
     update_keyboard_input_frame();
+    PSP_PROF_POP();
     task = (s32 *)&main_task;
     task = (s32 *)&main_task;
     main_task.begin_frame();
     task = (s32 *)&main_task;
     task = (s32 *)&main_task;
+    PSP_PROF_PUSH("frame: run tasks");
     main_task.run_task();
+    PSP_PROF_POP();
     task = (s32 *)&main_task;
     task = (s32 *)&main_task;
+    PSP_PROF_PUSH("frame: render");
     main_task.render();
+    PSP_PROF_POP();
     task = (s32 *)&main_task;
     task = (s32 *)&main_task;
+    PSP_PROF_PUSH("frame: overlay and I/O");
     main_task.render_screen_overlay();
     process_async_file_reads();
     update_sound_request_slots();
     TAdSinglePlyChrSelectGC::run_save_load_sequence();
+    PSP_PROF_POP();
     noop();
     if (static_cast<s8>(poll_reset_request()) != 0) {
         switch_to_fallback_main_phase();
@@ -54,6 +68,8 @@ void run_main_frame(void) {
         task = NULL;
         request_main_phase(MAIN_PHASE_RESET);
     }
+    PSP_PROF_PUSH("frame: end (render_tick)");
     render_tick();
+    PSP_PROF_POP();
 }
 }

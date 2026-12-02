@@ -20,6 +20,7 @@
 // and output. The PSP has two sceMp3 handles, so a source holds one only
 // while it plays.
 
+#include "psp_profile.h"
 #include <malloc.h>
 #include <math.h>
 #include <stdio.h>
@@ -321,8 +322,14 @@ bool play_source(Player *p, const Source *src, u32 generation, int *fill) {
     }
     while (ok) {
         SceShort16 *pcm;
+#ifdef PSO_PSP_PROFILE
+        unsigned int decode_start = psp_prof_now();
+#endif
         feed(h, fd);
         int bytes = sceMp3Decode(h, &pcm);
+#ifdef PSO_PSP_PROFILE
+        psp_prof_add("music thread: MP3 read and decode", psp_prof_now() - decode_start);
+#endif
         if (bytes <= 0) {
             break; // the end of the frames
         }

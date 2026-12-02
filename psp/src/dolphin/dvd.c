@@ -15,6 +15,8 @@
 #include <pspthreadman.h>
 
 #include <dolphin/dvd.h>
+
+#include "psp_profile.h"
 #include <dolphin/os.h>
 
 #define MAX_PATH 256
@@ -192,7 +194,9 @@ s32 DVDReadPrio(DVDFileInfo *fileInfo, void *addr, s32 length, s32 offset, s32 p
     s32 n;
     (void)prio;
     fileInfo->cb.state = DVD_STATE_BUSY;
+    PSP_PROF_PUSH("dvd: synchronous read");
     n = read_file(fileInfo, addr, length, offset);
+    PSP_PROF_POP();
     fileInfo->cb.transferredSize = n < 0 ? 0 : (u32)n;
     fileInfo->cb.state = n < 0 ? DVD_STATE_FATAL_ERROR : DVD_STATE_END;
     return n;

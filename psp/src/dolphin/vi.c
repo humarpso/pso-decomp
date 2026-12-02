@@ -12,6 +12,8 @@
 #include <dolphin/os.h>
 #include <dolphin/vi.h>
 
+#include "psp_profile.h"
+
 static volatile VIRetraceCallback pre_retrace_callback;
 static volatile VIRetraceCallback post_retrace_callback;
 static void *next_frame_buffer;
@@ -59,7 +61,9 @@ void VIFlush(void) {
 }
 
 void VIWaitForRetrace(void) {
+    PSP_PROF_PUSH("vi: wait for vblank");
     sceDisplayWaitVblankStart();
+    PSP_PROF_POP();
 }
 
 u32 VIGetRetraceCount(void) {

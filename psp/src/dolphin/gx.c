@@ -24,6 +24,7 @@
 #include <dolphin/os.h>
 
 #include "gx_internal.h"
+#include "psp_profile.h"
 
 #define FRAME_STRIDE 512
 #define FRAME_BYTES (FRAME_STRIDE * PSP_SCREEN_HEIGHT * 2)
@@ -65,8 +66,10 @@ static void flush_list(const char *why) {
         OSReport("GX: %s, drawing the list mid-frame\n", why);
         reported++;
     }
+    PSP_PROF_PUSH("gx: wait for the GE (list full)");
     sceGuFinish();
     sceGuSync(0, 0);
+    PSP_PROF_POP();
     vertex_used = 0;
     begin_list();
 }
@@ -205,9 +208,16 @@ void GXCopyDisp(void *dest, GXBool clear) {
     }
     frames++;
     frame_report();
+#ifdef PSO_PSP_PROFILE
+    psp_prof_frame();
+#endif
+    PSP_PROF_PUSH("gx: wait for the GE (frame end)");
     sceGuFinish();
     sceGuSync(0, 0);
+    PSP_PROF_POP();
+    PSP_PROF_PUSH("gx: swap buffers");
     draw_buffer = sceGuSwapBuffers();
+    PSP_PROF_POP();
     list_index ^= 1;
     vertex_used = 0;
     begin_list();

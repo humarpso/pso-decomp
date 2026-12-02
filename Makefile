@@ -9,8 +9,11 @@
 #   make clean    remove build/psp/ and pack/
 #
 # Options:
-#   PSP_TRACE=on  trace game function entries to the log (psp/src/trace.c), for
-#                 finding where the game stops; off by default
+#   PSP_TRACE=on    trace game function entries to the log (psp/src/trace.c), for
+#                   finding where the game stops; off by default
+#   PSP_PROFILE=on  time the frame's phases, render passes and object classes
+#                   and report them to the log (psp/src/profile.c); off by
+#                   default. Use it without PSP_TRACE, which slows everything.
 
 PSPDEV ?= /opt/pspdev
 export PSPDEV
@@ -25,17 +28,19 @@ GENERATOR := $(if $(shell command -v ninja 2>/dev/null),-G Ninja,)
 
 PSP_TRACE ?= off
 TRACE := $(if $(filter on ON On 1 yes YES true TRUE,$(PSP_TRACE)),ON,OFF)
+PSP_PROFILE ?= off
+PROFILE := $(if $(filter on ON On 1 yes YES true TRUE,$(PSP_PROFILE)),ON,OFF)
 
 # Which options the build directory was configured with: a different
-# PSP_TRACE configures it again (and rebuilds what the option changes).
-CONFIG_STAMP := $(BUILD_DIR)/.configured-trace-$(TRACE)
+# PSP_TRACE or PSP_PROFILE configures it again (and rebuilds what it changes).
+CONFIG_STAMP := $(BUILD_DIR)/.configured-trace-$(TRACE)-profile-$(PROFILE)
 
 .PHONY: all configure eboot pack iso stubs clean
 
 all: iso
 
 $(CONFIG_STAMP):
-	$(PSP_CMAKE) -S . -B $(BUILD_DIR) $(GENERATOR) -DPSO_PSP_TRACE=$(TRACE)
+	$(PSP_CMAKE) -S . -B $(BUILD_DIR) $(GENERATOR) -DPSO_PSP_TRACE=$(TRACE) -DPSO_PSP_PROFILE=$(PROFILE)
 	rm -f $(BUILD_DIR)/.configured-*
 	touch $@
 

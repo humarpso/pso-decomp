@@ -7,6 +7,14 @@
 #define TOBJECT_CPP
 #define TOBJECT_OUT_OF_LINE_HELPERS
 
+#ifdef __PSP__
+#include "psp_profile.h"
+#else
+#define PSP_PROF_PUSH(name)
+#define PSP_PROF_PUSH_KIND(kind, name)
+#define PSP_PROF_POP()
+#endif
+
 #include "pso/system/THeap.h"
 #include "pso/system/task/TMainTask.h"
 #include "pso/system/task/TObject.h"
@@ -134,7 +142,9 @@ void TObject::run_tasks() {
                 }
             }
         } else {
+            PSP_PROF_PUSH_KIND("run", node->m_name);
             node->run_task();
+            PSP_PROF_POP();
             node->run_tasks();
         }
     }
@@ -154,7 +164,9 @@ void TObject::render_nodes() {
 #ifdef __PSP__
             psp_ui_anchor_push();
 #endif
+            PSP_PROF_PUSH_KIND("render", child->m_name);
             child->render();
+            PSP_PROF_POP();
             child->render_nodes();
 #ifdef __PSP__
             psp_ui_anchor_pop();
@@ -527,16 +539,26 @@ void TMainTask::render() {
     ALLOW_OR_DISALLOW_CHILD(render_flags, old_render_flags, rendering);
     task_flags |= MAIN_TASK_RENDERING;
     render_pass = 0;
+    PSP_PROF_PUSH("render: geometry");
     render_geometry();
+    PSP_PROF_POP();
     render_pass = 1;
+    PSP_PROF_PUSH("render: effects");
     render_effects();
+    PSP_PROF_POP();
     render_pass = 0;
+    PSP_PROF_PUSH("render: particles");
     render_particle_effects();
+    PSP_PROF_POP();
     render_pass = 1;
+    PSP_PROF_PUSH("render: objects");
     render_objects();
+    PSP_PROF_POP();
     render_pass = 0;
     render_after_scene();
+    PSP_PROF_PUSH("render: ui");
     render_ui();
+    PSP_PROF_POP();
     task_flags &= ~MAIN_TASK_RENDERING;
     task_flags |= MAIN_TASK_RENDERED;
 }

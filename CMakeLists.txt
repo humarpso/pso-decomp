@@ -189,6 +189,15 @@ if(PSO_PSP_TRACE)
         -finstrument-functions-exclude-file-list=/include/)
 endif()
 
+# Frame profiling (psp/src/profile.c, psp/include/psp_profile.h): timed zones
+# around the frame's phases, the render passes, each object class's run_task
+# and render, and the GX waits, reported every 120 frames. Without function
+# tracing, so the times are the game's own.
+option(PSO_PSP_PROFILE "Time the frame's phases and report them to the log" OFF)
+if(PSO_PSP_PROFILE)
+    target_compile_definitions(pso_code_settings INTERFACE PSO_PSP_PROFILE)
+endif()
+
 # The game's main() becomes pso_main(); psp/src/main.cpp is the PSP entry point.
 target_compile_definitions(pso_game PRIVATE main=pso_main)
 
