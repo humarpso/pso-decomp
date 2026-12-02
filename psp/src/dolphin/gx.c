@@ -262,8 +262,9 @@ static unsigned frames;
 #define REPORT_FRAMES 120
 
 static void frame_report(void) {
-    static u32 last, total, worst, count, draws_total, prims_total, binds_total;
-    u32 now = sceKernelGetSystemTimeLow(), draws, prims, binds = psp_gx_take_bind_count();
+    static u32 last, total, worst, count, draws_total, prims_total, binds_total, tex_total, tex_bytes_total, tex_bytes_max;
+    u32 now = sceKernelGetSystemTimeLow(), draws, prims, textures, tex_bytes;
+    u32 binds = psp_gx_take_bind_count(&textures, &tex_bytes);
     psp_gx_draw_stats(&draws, &prims);
     if (last != 0) {
         u32 dt = now - last;
@@ -271,13 +272,19 @@ static void frame_report(void) {
         worst = dt > worst ? dt : worst;
         draws_total += draws;
         binds_total += binds;
+        tex_total += textures;
+        tex_bytes_total += tex_bytes;
+        tex_bytes_max = tex_bytes > tex_bytes_max ? tex_bytes : tex_bytes_max;
         prims_total += prims;
         if (++count == REPORT_FRAMES) {
             u32 avg = total / count;
             OSReport("perf: %u.%u fps (avg %u.%u ms, worst %u.%u ms), %u draws / %u primitives / %u texture binds a frame\n",
                      avg ? 1000000u / avg : 0, avg ? (10000000u / avg) % 10 : 0, avg / 1000, avg / 100 % 10,
                      worst / 1000, worst / 100 % 10, draws_total / count, prims_total / count, binds_total / count);
+            OSReport("perf: %u distinct textures a frame, %u KB on average, %u KB at most\n", tex_total / count,
+                     tex_bytes_total / count >> 10, tex_bytes_max >> 10);
             total = worst = count = draws_total = prims_total = binds_total = 0;
+            tex_total = tex_bytes_total = tex_bytes_max = 0;
         }
     }
     last = now;

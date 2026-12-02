@@ -314,10 +314,14 @@ static void load_palette(const PspTexObj *t, int psm) {
 typedef struct {
     PspTexObj key;
     u8 valid, count, paletted, psm;
+    u32 bytes; /* all its levels */
     u32 command[BIND_COMMANDS]; /* cmd << 24 | argument */
 } BindEntry;
 static BindEntry bind_cache[BIND_CACHE];
 static u32 frame_binds;
+#define FRAME_SEEN 512
+static const void *frame_seen[FRAME_SEEN];
+static u32 frame_textures, frame_texture_bytes;
 
 /* pspGu's getExp: the size's log2, at most 9. */
 static u32 size_exp(u32 v) {
@@ -358,6 +362,7 @@ static const BindEntry *bind_commands(const PspTexObj *t) {
     e->count = (u8)(c - e->command);
     e->paletted = layout.psm == PSPL_T4 || layout.psm == PSPL_T8 || layout.psm == PSPL_T16;
     e->psm = (u8)layout.psm;
+    e->bytes = layout.total;
     e->key = *t;
     e->valid = 1;
     return e;
@@ -374,6 +379,19 @@ static void bind(const PspTexObj *t) {
         sceGuSendCommandi((int)(e->command[i] >> 24), (int)(e->command[i] & 0xFFFFFF));
     }
     frame_binds++;
+    {
+        /* The frame's distinct textures and their size (the frame report). */
+        u32 h = ((uaddr)t->image >> 4) % FRAME_SEEN;
+        u32 n;
+        for (n = 0; n < FRAME_SEEN && frame_seen[h] != NULL && frame_seen[h] != t->image; n++) {
+            h = (h + 1) % FRAME_SEEN;
+        }
+        if (n < FRAME_SEEN && frame_seen[h] == NULL) {
+            frame_seen[h] = t->image;
+            frame_textures++;
+            frame_texture_bytes += e->bytes;
+        }
+    }
     /* The palette last, after the texture's setup (its cache flush among
      * it): loaded before it, the palette a real PSP ends up with is garbled
      * whenever the GE is still busy with earlier draws, the HUD's status
@@ -384,9 +402,12 @@ static void bind(const PspTexObj *t) {
     }
 }
 
-u32 psp_gx_take_bind_count(void) {
+u32 psp_gx_take_bind_count(u32 *textures, u32 *bytes) {
     u32 n = frame_binds;
-    frame_binds = 0;
+    *textures = frame_textures;
+    *bytes = frame_texture_bytes;
+    frame_binds = frame_textures = frame_texture_bytes = 0;
+    memset(frame_seen, 0, sizeof(frame_seen));
     return n;
 }
 

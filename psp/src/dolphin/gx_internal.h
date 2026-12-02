@@ -72,7 +72,8 @@ extern u32 psp_gx_state_epoch;
  * texturing, 2 no converted-model draws on the GE (their CPU work stays),
  * 3 every texture read at its first texel (binds unchanged). */
 extern int psp_gx_experiment;
-/* gx_texture.c: texture binds since the last call (the frame report). */
-u32 psp_gx_take_bind_count(void);
+/* gx_texture.c: texture binds since the last call, and how many distinct
+ * textures of how many bytes they bound (the frame report). */
+u32 psp_gx_take_bind_count(u32 *textures, u32 *bytes);
 
 #endif
