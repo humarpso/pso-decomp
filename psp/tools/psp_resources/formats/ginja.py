@@ -205,7 +205,7 @@ def _color(data: bytes, off: int, typ: str) -> int:
 # (world units; the player is about 18 tall), so what drops out is small and
 # off the screen's edge. Walls stay whole: cutting everything doubles
 # Pioneer 2's scene in memory.
-MAX_EDGE = 120.0
+MAX_EDGE = 80.0
 MAX_CUTS = 3  # halvings of one triangle at most (eight pieces): some floors are huge
 _cutting = False
 
