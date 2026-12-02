@@ -630,9 +630,6 @@ void psp_gx_send_ambient(u32 color) {
 /* Texture coordinates as given, scaled and offset. */
 static void send_tex_coords(f32 su, f32 sv, f32 ou, f32 ov) {
     int force;
-    if (psp_gx_experiment == 3) {
-        su = sv = ou = ov = 0.0f; /* experiment: every texel read is the first one */
-    }
     ge_sent_check();
     force = !ge_sent.map_known;
     if (force || !ge_sent.map_coords) {
@@ -1243,7 +1240,7 @@ static void ge_list_texture(const PspGeList *h) {
     int r, rows;
 
     ge_texture_state_dirty = 1;
-    if (psp_gx_experiment == 3 || num_texgens == 0 || (g->src == GX_TG_TEX0 && !has_matrix) ||
+    if (num_texgens == 0 || (g->src == GX_TG_TEX0 && !has_matrix) ||
         (g->src != GX_TG_TEX0 && g->src != GX_TG_NRM && g->src != GX_TG_POS) || (!has_matrix && g->src != GX_TG_TEX0)) {
         send_tex_coords(scale, scale, off_u, off_v);
         return;

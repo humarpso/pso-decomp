@@ -61,11 +61,12 @@ static u8 *vertex_ring;
 static u32 vertex_used;
 
 u32 psp_gx_state_epoch;
+u32 psp_gx_frame_count; /* frames whose drawing the GE has finished, plus one */
 int psp_gx_experiment;
 
 static void experiment_input(void) {
     static const char *const names[4] = {"none", "no texturing", "no converted-model draws on the GE",
-                                         "texture coordinates collapsed to one texel"};
+                                         "textures drawn from RAM"};
     static int held;
     SceCtrlData ctrl;
     int down;
@@ -304,6 +305,7 @@ void GXCopyDisp(void *dest, GXBool clear) {
     PSP_PROF_PUSH("gx: wait for the GE (frame end)");
     finish_list();
     PSP_PROF_POP();
+    psp_gx_frame_count++;
     psp_loading_present((void *)(((uaddr)sceGeEdramGetAddr() + frame_buffers[draw_index]) | 0x40000000u), FRAME_STRIDE,
                         PSP_DISPLAY_PIXEL_FORMAT_565);
     PSP_PROF_PUSH("gx: swap buffers");
@@ -344,6 +346,7 @@ void psp_gx_run_dialog(int (*step)(void *), void *context) {
     u32 shown = frame_buffers[queued_index];
     psp_gx_flush_batch();
     finish_list();
+    psp_gx_vram_textures_reset(); /* the backdrop goes where textures were */
     sceGuStart(GU_DIRECT, lists[list_index]);
     sceGuCopyImage(GU_PSM_5650, 0, 0, PSP_SCREEN_WIDTH, PSP_SCREEN_HEIGHT, FRAME_STRIDE, vram(shown), 0, 0,
                    FRAME_STRIDE, vram(DIALOG_BACKDROP_OFFSET));

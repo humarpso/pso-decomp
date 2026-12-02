@@ -313,8 +313,11 @@ static void load_palette(const PspTexObj *t, int psm) {
 #define BIND_COMMANDS (4 + 3 * GXL_MAX_LEVELS + 2)
 typedef struct {
     PspTexObj key;
-    u8 valid, count, paletted, psm;
+    u8 valid, count, paletted, psm, levels;
     u32 bytes; /* all its levels */
+    uaddr base; /* where the level addresses in command point: the image, or its VRAM copy */
+    u32 level_offset[GXL_MAX_LEVELS];
+    u16 level_bufw[GXL_MAX_LEVELS];
     u32 command[BIND_COMMANDS]; /* cmd << 24 | argument */
 } BindEntry;
 static BindEntry bind_cache[BIND_CACHE];
@@ -331,7 +334,238 @@ static u32 size_exp(u32 v) {
     return i;
 }
 
-static const BindEntry *bind_commands(const PspTexObj *t) {
+/* ---------------------------------------------------------------------------
+ * Textures in VRAM
+ *
+ * The GE reads VRAM on a bus of its own; texels it reads from RAM compete
+ * with the CPU, and the PSP's texture cache (flushed with every bind) reads
+ * them again and again: some 13 ms of a frame of Pioneer 2's. The textures a
+ * frame binds (some 650 KB there, 220 KB in the forest) are copied to the
+ * VRAM past the frame buffers on first use and drawn from there.
+ *
+ * A copy whose texture was bound this frame is never replaced (the GE, a
+ * frame behind the CPU at most, may still read it); older ones go least
+ * recently used first. A frame copies at most VRAM_COPY_BUDGET: the rest
+ * draws from RAM. Once a frame, each copy's texture is checked against a few
+ * of its words, for a texture replaced at the same address (a new area); one
+ * that keeps changing (a movie's frames) stays in RAM.
+ * ------------------------------------------------------------------------- */
+
+#define VRAM_ENTRIES 512
+#define VRAM_HASH 1024
+#define VRAM_MIN_BYTES 512
+#define VRAM_COPY_BUDGET (192u << 10)
+#define VRAM_VOLATILE 32
+
+typedef struct {
+    const void *image;
+    u32 bytes, offset, last_frame, check;
+    u8 used, changes;
+} VramEntry;
+
+static VramEntry vram_entries[VRAM_ENTRIES];
+static s16 vram_hash[VRAM_HASH]; /* image -> entry, -1 empty */
+static int vram_hash_ready;
+static const void *vram_volatile[VRAM_VOLATILE];
+static int vram_volatile_next;
+static u32 vram_copy_frame, vram_copied;
+static u32 vram_cursor = PSP_VRAM_TEXTURES_START; /* the ring allocator's (vram_alloc) */
+/* The bound texture's copy: draws that find the texture bound already use
+ * it this frame too, which keeps it from being replaced under them. */
+static VramEntry *bound_vram;
+
+static u32 vram_hash_of(const void *image) {
+    return (((uaddr)image >> 4) * 2654435761u) % VRAM_HASH;
+}
+
+static void vram_rehash(void) {
+    int i;
+    for (i = 0; i < VRAM_HASH; i++) {
+        vram_hash[i] = -1;
+    }
+    for (i = 0; i < VRAM_ENTRIES; i++) {
+        if (vram_entries[i].used) {
+            u32 h = vram_hash_of(vram_entries[i].image);
+            while (vram_hash[h] >= 0) {
+                h = (h + 1) % VRAM_HASH;
+            }
+            vram_hash[h] = (s16)i;
+        }
+    }
+    vram_hash_ready = 1;
+}
+
+void psp_gx_vram_textures_reset(void) {
+    memset(vram_entries, 0, sizeof(vram_entries));
+    bound_vram = NULL;
+    vram_cursor = PSP_VRAM_TEXTURES_START;
+    vram_rehash();
+    bound_valid = 0;
+}
+
+static VramEntry *vram_find(const void *image) {
+    u32 h = vram_hash_of(image), n;
+    for (n = 0; n < VRAM_HASH && vram_hash[h] >= 0; n++, h = (h + 1) % VRAM_HASH) {
+        if (vram_entries[vram_hash[h]].image == image) {
+            return &vram_entries[vram_hash[h]];
+        }
+    }
+    return NULL;
+}
+
+static u32 vram_check(const void *image, u32 bytes) {
+    const u32 *w = (const u32 *)image;
+    u32 words = bytes / 4, sum = 0, i;
+    for (i = 0; i < 8; i++) {
+        sum = (sum << 5 | sum >> 27) ^ w[(words - 1) * i / 7];
+    }
+    return sum;
+}
+
+static int vram_is_volatile(const void *image) {
+    int i;
+    for (i = 0; i < VRAM_VOLATILE; i++) {
+        if (vram_volatile[i] == image) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* A range of `bytes` (64-byte aligned) in the texture VRAM, allocated as a
+ * ring: at the cursor, replacing the copies there unless one was used this
+ * frame (then past it); or -1 when a whole lap finds no room. */
+static int vram_alloc(u32 bytes, u32 *offset) {
+    u32 travelled = 0, lap = PSP_VRAM_TEXTURES_END - PSP_VRAM_TEXTURES_START;
+    bytes = (bytes + 63) & ~63u;
+    while (travelled <= lap + bytes) {
+        u32 at = vram_cursor, blocked_end = 0;
+        int i, evicted = 0;
+        if (at + bytes > PSP_VRAM_TEXTURES_END) {
+            travelled += PSP_VRAM_TEXTURES_END - at;
+            vram_cursor = PSP_VRAM_TEXTURES_START;
+            continue;
+        }
+        for (i = 0; i < VRAM_ENTRIES; i++) {
+            const VramEntry *e = &vram_entries[i];
+            if (e->used && e->offset < at + bytes && e->offset + e->bytes > at &&
+                e->last_frame == psp_gx_frame_count) {
+                u32 end = (e->offset + e->bytes + 63) & ~63u;
+                blocked_end = end > blocked_end ? end : blocked_end;
+            }
+        }
+        if (blocked_end != 0) {
+            travelled += blocked_end - at;
+            vram_cursor = blocked_end;
+            continue;
+        }
+        for (i = 0; i < VRAM_ENTRIES; i++) {
+            VramEntry *e = &vram_entries[i];
+            if (e->used && e->offset < at + bytes && e->offset + e->bytes > at) {
+                e->used = 0;
+                if (e == bound_vram) {
+                    bound_vram = NULL;
+                }
+                evicted = 1;
+            }
+        }
+        if (evicted) {
+            vram_rehash();
+        }
+        *offset = at;
+        vram_cursor = at + bytes;
+        return 0;
+    }
+    return -1;
+}
+
+static void vram_copy(VramEntry *e) {
+    memcpy((void *)(0x44000000u + e->offset), e->image, e->bytes);
+    e->check = vram_check(e->image, e->bytes);
+    vram_copied += e->bytes;
+}
+
+/* The GE address to draw the texture at `image` from: its VRAM copy, made
+ * now if it has none, or the image itself. */
+static uaddr vram_texture(const void *image, u32 bytes) {
+    VramEntry *e;
+    int i;
+    if (!vram_hash_ready) {
+        vram_rehash();
+    }
+    if (vram_copy_frame != psp_gx_frame_count) {
+        vram_copy_frame = psp_gx_frame_count;
+        vram_copied = 0;
+    }
+    if (bytes < VRAM_MIN_BYTES || bytes > PSP_VRAM_TEXTURES_END - PSP_VRAM_TEXTURES_START) {
+        return (uaddr)image;
+    }
+    bound_vram = NULL;
+    e = vram_find(image);
+    if (e != NULL && e->bytes == bytes) {
+        if (e->last_frame != psp_gx_frame_count) {
+            if (vram_check(image, bytes) != e->check) {
+                if (++e->changes >= 2 || vram_copied + bytes > VRAM_COPY_BUDGET) {
+                    if (e->changes >= 2) {
+                        vram_volatile[vram_volatile_next] = image;
+                        vram_volatile_next = (vram_volatile_next + 1) % VRAM_VOLATILE;
+                    }
+                    e->used = 0;
+                    vram_rehash();
+                    return (uaddr)image;
+                }
+                vram_copy(e);
+            }
+            e->last_frame = psp_gx_frame_count;
+        }
+        bound_vram = e;
+        return 0x04000000u + e->offset;
+    }
+    if (e != NULL) { /* another size at that address now */
+        e->used = 0;
+        vram_rehash();
+    }
+    if (vram_copied + bytes > VRAM_COPY_BUDGET || vram_is_volatile(image)) {
+        return (uaddr)image;
+    }
+    for (i = 0; i < VRAM_ENTRIES && vram_entries[i].used; i++) {
+    }
+    if (i == VRAM_ENTRIES) {
+        return (uaddr)image;
+    }
+    {
+        u32 offset;
+        if (vram_alloc(bytes, &offset) < 0) {
+            return (uaddr)image;
+        }
+        for (i = 0; i < VRAM_ENTRIES && vram_entries[i].used; i++) {
+        }
+        e = &vram_entries[i];
+        memset(e, 0, sizeof(*e));
+        e->image = image;
+        e->bytes = bytes;
+        e->offset = offset;
+        e->used = 1;
+        e->last_frame = psp_gx_frame_count;
+        vram_copy(e);
+        vram_rehash();
+    }
+    bound_vram = e;
+    return 0x04000000u + e->offset;
+}
+
+/* Points the entry's level addresses at `base`. */
+static void bind_set_base(BindEntry *e, uaddr base) {
+    int i;
+    for (i = 0; i < e->levels; i++) {
+        uaddr a = base + e->level_offset[i];
+        e->command[2 + 3 * i] = (0xA0u + i) << 24 | (a & 0xFFFFFF);
+        e->command[3 + 3 * i] = (0xA8u + i) << 24 | ((a >> 8) & 0x0F0000) | e->level_bufw[i];
+    }
+    e->base = base;
+}
+
+static BindEntry *bind_commands(const PspTexObj *t) {
     u32 h = (((uaddr)t->image >> 4) ^ ((uaddr)t->image >> 13) ^ t->format ^ ((u32)t->tlut_name << 3)) % BIND_CACHE;
     BindEntry *e = &bind_cache[h];
     GxlLayout layout;
@@ -340,15 +574,16 @@ static const BindEntry *bind_commands(const PspTexObj *t) {
     if (e->valid && memcmp(&e->key, t, sizeof(*t)) == 0) {
         return e;
     }
+    e->levels = 0;
     gxl_layout(t->format, t->width, t->height, t->levels, &layout);
     c = e->command;
     *c++ = 0xC2u << 24 | (u32)(layout.levels - 1) << 16 | (u32)layout.swizzled;
     *c++ = 0xC3u << 24 | (u32)(layout.psm == PSPL_DXT1 ? GU_PSM_DXT1 : layout.psm);
     for (i = 0; i < layout.levels; i++) {
         const GxlLevel *l = &layout.level[i];
-        uaddr a = (uaddr)t->image + l->offset;
-        *c++ = (0xA0u + i) << 24 | (a & 0xFFFFFF);
-        *c++ = (0xA8u + i) << 24 | ((a >> 8) & 0x0F0000) | l->bufw;
+        e->level_offset[i] = l->offset;
+        e->level_bufw[i] = (u16)l->bufw;
+        c += 2; /* the addresses: bind_set_base */
         *c++ = (0xB8u + i) << 24 | size_exp(l->height) << 8 | size_exp(l->width);
     }
     *c++ = 0xC6u << 24 | (u32)psp_filter(t->mag_filter) << 8 | (u32)psp_filter(t->min_filter);
@@ -363,18 +598,25 @@ static const BindEntry *bind_commands(const PspTexObj *t) {
     e->paletted = layout.psm == PSPL_T4 || layout.psm == PSPL_T8 || layout.psm == PSPL_T16;
     e->psm = (u8)layout.psm;
     e->bytes = layout.total;
+    e->levels = (u8)layout.levels;
+    bind_set_base(e, (uaddr)t->image);
     e->key = *t;
     e->valid = 1;
     return e;
 }
 
 static void bind(const PspTexObj *t) {
-    const BindEntry *e;
+    BindEntry *e;
+    uaddr base;
     int i;
     if (t->image == NULL) {
         return;
     }
     e = bind_commands(t);
+    base = psp_gx_experiment == 3 ? (uaddr)t->image : vram_texture(t->image, e->bytes);
+    if (base != e->base) {
+        bind_set_base(e, base);
+    }
     for (i = 0; i < e->count; i++) {
         sceGuSendCommandi((int)(e->command[i] >> 24), (int)(e->command[i] & 0xFFFFFF));
     }
@@ -432,6 +674,8 @@ int psp_gx_bind_texture(int map) {
         bind(t);
         bound = *t;
         bound_valid = 1;
+    } else if (bound_vram != NULL) {
+        bound_vram->last_frame = psp_gx_frame_count;
     }
     return 1;
 }

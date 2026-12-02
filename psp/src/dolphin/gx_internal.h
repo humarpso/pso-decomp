@@ -70,8 +70,17 @@ extern u32 psp_gx_state_epoch;
 
 /* Performance experiments, cycled with SELECT (gx.c): 0 none, 1 no
  * texturing, 2 no converted-model draws on the GE (their CPU work stays),
- * 3 every texture read at its first texel (binds unchanged). */
+ * 3 textures drawn from RAM (no VRAM copies). */
 extern int psp_gx_experiment;
+/* VRAM past the frame buffers and the depth buffer (gx.c: 4 x 272 KB),
+ * for textures (gx_texture.c), and the GE frame count they age by. */
+#define PSP_VRAM_TEXTURES_START 0x110000u
+#define PSP_VRAM_TEXTURES_END 0x200000u
+extern u32 psp_gx_frame_count;
+/* gx_texture.c: forgets the textures copied to VRAM (a system dialog needs
+ * the space; the GE is idle). */
+void psp_gx_vram_textures_reset(void);
+
 /* gx_texture.c: texture binds since the last call, and how many distinct
  * textures of how many bytes they bound (the frame report). */
 u32 psp_gx_take_bind_count(u32 *textures, u32 *bytes);
