@@ -225,28 +225,81 @@ static int psp_wrap(u8 wrap) {
     return wrap == GX_CLAMP ? GU_CLAMP : GU_REPEAT;
 }
 
+/* The GE reads a palette when it reaches the CLUT load, which on a real PSP
+ * is some time after the CPU queued it: pspgu hands each draw to the GE at
+ * once (sceGeListUpdateStallAddr) and the GE runs behind the CPU. GXLoadTlut
+ * reuses one buffer per TLUT name, so a later load into the same name (the
+ * area's sections, the HUD's banks) would change what earlier, still queued
+ * draws read: wrong colours and lost transparency on hardware, never in
+ * PPSSPP, which runs each draw as it is queued. So the GE reads palettes from
+ * copies that last the frame (the frame ends with the GE done), made once
+ * per palette change. */
+#define CLUT_RING_BYTES (64u << 10)
+static u8 clut_ring[CLUT_RING_BYTES] __attribute__((aligned(64)));
+static u32 clut_ring_used, clut_ring_epoch;
+static const void *clut_copy[MAX_TLUTS];
+static u32 clut_copy_version[MAX_TLUTS], clut_copy_epoch[MAX_TLUTS];
+
+static const void *frame_copy(u32 slot, const void *entries, u32 bytes) {
+    static int reported;
+    u8 *dst;
+    if (clut_ring_epoch != psp_gx_state_epoch) {
+        /* A new list: the GE has finished the old one (GXCopyDisp, flush_list). */
+        clut_ring_epoch = psp_gx_state_epoch;
+        clut_ring_used = 0;
+    }
+    if (clut_copy_epoch[slot] == clut_ring_epoch && clut_copy_version[slot] == tlut_version[slot] &&
+        clut_copy[slot] != NULL) {
+        return clut_copy[slot];
+    }
+    if (clut_ring_used + bytes > CLUT_RING_BYTES) {
+        if (!reported) {
+            OSReport("GX: palette copies full this frame; palettes may change under queued draws\n");
+            reported = 1;
+        }
+        return entries;
+    }
+    dst = clut_ring + clut_ring_used;
+    clut_ring_used += (bytes + 63) & ~63u;
+    memcpy(dst, entries, bytes);
+    sceKernelDcacheWritebackRange(dst, (bytes + 63) & ~63u);
+    clut_copy[slot] = dst;
+    clut_copy_version[slot] = tlut_version[slot];
+    clut_copy_epoch[slot] = clut_ring_epoch;
+    return dst;
+}
+
+/* sceGuClutLoad counts blocks of 32 bytes. */
+static int clut_blocks(u32 bytes) {
+    return (int)((bytes + 31) / 32);
+}
+
 static void load_palette(const PspTexObj *t, int psm) {
     if (!palettes_ready) {
         init_palettes();
     }
     if (t->indexed) {
-        const PspTlutObj *p = &tluts[t->tlut_name % MAX_TLUTS];
+        u32 slot = t->tlut_name % MAX_TLUTS;
+        const PspTlutObj *p = &tluts[slot];
         int clut_psm = p->format == GX_TL_RGB565 ? GU_PSM_5650 : GU_PSM_4444;
-        int count = p->count ? p->count : (psm == PSPL_T4 ? 16 : 256);
+        u32 count = p->count ? p->count : (psm == PSPL_T4 ? 16 : 256);
         if (p->entries == NULL) {
             return;
         }
+        if (count > 512) {
+            count = 512; /* the GE's palette memory: 1 KB */
+        }
         sceGuClutMode(clut_psm, 0, 0xFF, 0);
-        sceGuClutLoad((count + 7) / 8, p->entries);
+        sceGuClutLoad(clut_blocks(count * 2), frame_copy(slot, p->entries, count * 2));
     } else if (t->format == GXL_I4) {
         sceGuClutMode(GU_PSM_8888, 0, 0xFF, 0);
-        sceGuClutLoad(16 / 8, grey16);
+        sceGuClutLoad(clut_blocks(sizeof(grey16)), grey16);
     } else if (t->format == GXL_IA4) {
         sceGuClutMode(GU_PSM_4444, 0, 0xFF, 0);
-        sceGuClutLoad(256 / 8, ia4_palette);
+        sceGuClutLoad(clut_blocks(sizeof(ia4_palette)), ia4_palette);
     } else {
         sceGuClutMode(GU_PSM_8888, 0, 0xFF, 0);
-        sceGuClutLoad(256 / 8, grey256);
+        sceGuClutLoad(clut_blocks(sizeof(grey256)), grey256);
     }
 }
 
