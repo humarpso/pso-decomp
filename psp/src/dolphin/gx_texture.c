@@ -411,6 +411,7 @@ void psp_gx_texture_memory_written(const void *addr, u32 bytes) {
         VramEntry *e = &vram_entries[i];
         if (e->used && (uaddr)e->image < b && (uaddr)e->image + e->bytes > a) {
             e->stale = 1;
+            bound_valid = 0; /* draws that would find it bound bind it again */
         }
     }
 }
