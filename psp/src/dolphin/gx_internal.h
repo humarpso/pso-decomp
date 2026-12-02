@@ -68,4 +68,9 @@ void psp_gx_draw_stats(u32 *draws, u32 *prims);
  * the state setters that skip unchanged values send them again. */
 extern u32 psp_gx_state_epoch;
 
+/* Hardware diagnostics, cycled with L+R+SELECT (gx.c): 0 off, 1 write the
+ * data cache back before every draw, 2 palettes as 8888, 3 texture cache
+ * flush and texture rebind before every draw. */
+extern int psp_gx_debug_mode;
+
 #endif

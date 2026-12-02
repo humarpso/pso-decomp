@@ -769,12 +769,22 @@ static struct {
 
 static u32 frame_draws, frame_prims; /* the memory report's draw counts (psp_gx_draw_stats) */
 
+static void debug_before_draw(void) {
+    if (psp_gx_debug_mode == 1) {
+        sceKernelDcacheWritebackAll();
+    } else if (psp_gx_debug_mode == 3) {
+        sceGuTexFlush();
+        sceGuTexSync();
+    }
+}
+
 void psp_gx_flush_batch(void) {
     if (!batch.valid) {
         return;
     }
     batch.valid = 0;
     sceKernelDcacheWritebackRange(batch.start, (u32)batch.count * sizeof(GeVertex));
+    debug_before_draw();
     sceGuDrawArray(batch.ge_prim, GE_VERTEX_TYPE, batch.count, NULL, batch.start);
     frame_draws++;
 }
@@ -1274,6 +1284,7 @@ static void call_ge_list(PspGeList *h) {
     if ((state & 1) && (h->flags & GE_LIST_TEXTURE)) {
         ge_list_texture(h);
     }
+    debug_before_draw();
     sceGuCallList((const u8 *)h + h->list_offset);
     /* The blocks hold no state of their own: only ge_list_material's
      * lighting change makes apply_state's record stale. */

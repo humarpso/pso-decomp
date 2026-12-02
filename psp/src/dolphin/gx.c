@@ -17,6 +17,7 @@
 #include <malloc.h>
 #include <string.h>
 
+#include <pspctrl.h>
 #include <pspdisplay.h>
 #include <pspge.h>
 #include <pspgu.h>
@@ -60,6 +61,25 @@ static u8 *vertex_ring;
 static u32 vertex_used;
 
 u32 psp_gx_state_epoch;
+int psp_gx_debug_mode;
+
+static void debug_mode_input(void) {
+    static const char *const names[4] = {"off", "cache writeback before draws", "palettes as 8888",
+                                         "texture flush and rebind before draws"};
+    static int held;
+    SceCtrlData ctrl;
+    const unsigned combo = PSP_CTRL_LTRIGGER | PSP_CTRL_RTRIGGER | PSP_CTRL_SELECT;
+    int down;
+    if (sceCtrlPeekBufferPositive(&ctrl, 1) < 0) {
+        return;
+    }
+    down = (ctrl.Buttons & combo) == combo;
+    if (down && !held) {
+        psp_gx_debug_mode = (psp_gx_debug_mode + 1) % 4;
+        OSReport("GX debug mode %d: %s\n", psp_gx_debug_mode, names[psp_gx_debug_mode]);
+    }
+    held = down;
+}
 /* The vblank count when the last frame was swapped: it shows from the next
  * vblank (swap_buffers). */
 static u32 psp_gx_swap_vcount;
@@ -280,6 +300,7 @@ void GXCopyDisp(void *dest, GXBool clear) {
     list_index ^= 1;
     vertex_used = 0;
     begin_list();
+    debug_mode_input();
     psp_card_frame();
     psp_memory_frame();
     psp_loading_frame();

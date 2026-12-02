@@ -240,14 +240,18 @@ static u32 clut_ring_used, clut_ring_epoch;
 static const void *clut_copy[MAX_TLUTS];
 static u32 clut_copy_version[MAX_TLUTS], clut_copy_epoch[MAX_TLUTS];
 
-static const void *frame_copy(u32 slot, const void *entries, u32 bytes) {
-    static int reported;
-    u8 *dst;
+static void ring_check_list(void) {
     if (clut_ring_epoch != psp_gx_state_epoch) {
         /* A new list: the GE has finished the old one (GXCopyDisp, flush_list). */
         clut_ring_epoch = psp_gx_state_epoch;
         clut_ring_used = 0;
     }
+}
+
+static const void *frame_copy(u32 slot, const void *entries, u32 bytes) {
+    static int reported;
+    u8 *dst;
+    ring_check_list();
     if (clut_copy_epoch[slot] == clut_ring_epoch && clut_copy_version[slot] == tlut_version[slot] &&
         clut_copy[slot] != NULL) {
         return clut_copy[slot];
@@ -288,6 +292,38 @@ static void load_palette(const PspTexObj *t, int psm) {
         }
         if (count > 512) {
             count = 512; /* the GE's palette memory: 1 KB */
+        }
+        static u32 *wide_copy[MAX_TLUTS];
+        static u32 wide_version[MAX_TLUTS], wide_epoch[MAX_TLUTS];
+        ring_check_list();
+        if (psp_gx_debug_mode == 2 && count <= 256 && wide_copy[slot] != NULL && wide_epoch[slot] == clut_ring_epoch &&
+            wide_version[slot] == tlut_version[slot]) {
+            sceGuClutMode(GU_PSM_8888, 0, 0xFF, 0);
+            sceGuClutLoad(clut_blocks(count * 4), wide_copy[slot]);
+            return;
+        }
+        if (psp_gx_debug_mode == 2 && count <= 256 && clut_ring_used + 1024 <= CLUT_RING_BYTES) {
+            /* Diagnostic: the palette as 8888. */
+            u32 *dst = (u32 *)(clut_ring + clut_ring_used);
+            const u16 *src = (const u16 *)p->entries;
+            u32 i;
+            clut_ring_used += 1024;
+            wide_copy[slot] = dst;
+            wide_version[slot] = tlut_version[slot];
+            wide_epoch[slot] = clut_ring_epoch;
+            for (i = 0; i < count; i++) {
+                u32 c = src[i], r, g, b, a;
+                if (clut_psm == GU_PSM_5650) {
+                    r = (c & 31) * 255 / 31, g = ((c >> 5) & 63) * 255 / 63, b = (c >> 11) * 255 / 31, a = 255;
+                } else {
+                    r = (c & 15) * 17, g = ((c >> 4) & 15) * 17, b = ((c >> 8) & 15) * 17, a = (c >> 12) * 17;
+                }
+                dst[i] = r | g << 8 | b << 16 | a << 24;
+            }
+            sceKernelDcacheWritebackRange(dst, 1024);
+            sceGuClutMode(GU_PSM_8888, 0, 0xFF, 0);
+            sceGuClutLoad(clut_blocks(count * 4), dst);
+            return;
         }
         sceGuClutMode(clut_psm, 0, 0xFF, 0);
         sceGuClutLoad(clut_blocks(count * 2), frame_copy(slot, p->entries, count * 2));
@@ -342,6 +378,9 @@ int psp_gx_bind_texture(int map) {
     /* GXLoadTlut and GXInvalidateTexAll clear bound_valid, so a palette that
      * changes is loaded again; an unchanged one is not (indexed textures,
      * the menu font among them, used to reload theirs on every draw). */
+    if (psp_gx_debug_mode == 3) {
+        bound_valid = 0; /* diagnostics: bind (and load the palette) every draw */
+    }
     if (!bound_valid || memcmp(&bound, t, sizeof(bound)) != 0) {
         bind(t);
         bound = *t;
