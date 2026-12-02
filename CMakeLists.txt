@@ -121,6 +121,10 @@ target_compile_options(pso_code_settings INTERFACE
     # which inlining across files (LTO) finds at boot. Keep the code as written.
     -fno-isolate-erroneous-paths-dereference
     -fno-delete-null-pointer-checks
+    # Floating-point literals as floats: in the game's float maths a literal
+    # like 0.5 made the whole expression double, which the PSP (a single-
+    # precision FPU) computes in software. f64 variables stay double.
+    -fsingle-precision-constant
     # Every function and variable in its own section, so the linker drops the
     # ones nothing uses (--gc-sections below); no unwind tables (no exceptions).
     -ffunction-sections -fdata-sections

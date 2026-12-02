@@ -4,6 +4,12 @@
 #include "pso/render/ChunkVertexJob.h"
 #include "pso/render/ChunkPolygonList.h"
 #include <math.h>
+#ifdef __PSP__
+// PowerPC's fused multiply-add; the PSP's FPU has none, and newlib's fmaf
+// computes the exact fused result in software, 15 calls per transformed
+// vertex. A multiply and an add round once more, which nothing here notices.
+#define fmaf(a, b, c) ((a) * (b) + (c))
+#endif
 #include "pso/render/GinjaDrawUtil.h"
 #include "pso/render/SceneFog.h"
 #include "pso/render/ScreenPrimitiveDraw.h"

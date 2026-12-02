@@ -1115,14 +1115,17 @@ typedef struct {
  * without colour channels). The GE's unlit colour is the vertex colour
  * whenever there is one, so a register colour over vertex colours goes
  * through lighting with no lights and a white ambient. */
-static void ge_list_material(int has_color, int lit) {
+/* Returns whether it changed the lighting (apply_state's record of it is
+ * then stale). */
+static int ge_list_material(int has_color, int lit) {
     u32 color;
     if (has_color && psp_gx_channel.mat_from_vertex && psp_gx_channel.num_chans > 0) {
-        return;
+        return 0;
     }
     color = psp_gx_channel.num_chans > 0 ? psp_gx_color(psp_gx_channel.mat_color) : 0xFFFFFFFFu;
     sceGuColorMaterial(0);
     sceGuMaterial(GU_AMBIENT | GU_DIFFUSE, color);
+    ge_material_state_dirty = 1;
     if (has_color && !lit) {
         int i;
         sceGuEnable(GU_LIGHTING);
@@ -1130,8 +1133,9 @@ static void ge_list_material(int has_color, int lit) {
             sceGuDisable(GU_LIGHT0 + i);
         }
         sceGuAmbient(0xFFFFFFFFu);
+        return 1;
     }
-    ge_material_state_dirty = 1;
+    return 0;
 }
 
 /* Texture coordinate generation 0 on the GE. 16-bit coordinates reach it
@@ -1189,7 +1193,7 @@ static void ge_list_texture(const PspGeList *h) {
 }
 
 static void call_ge_list(PspGeList *h) {
-    int state;
+    int state, lighting_changed;
     PSP_PROF_PUSH("gx: GE list call");
     psp_gx_flush_batch();
     if (!h->flushed) {
@@ -1199,12 +1203,16 @@ static void call_ge_list(PspGeList *h) {
     psp_gx_reserve_list();
     restore_cpu_state();
     state = apply_state(h->flags & GE_LIST_NORMAL);
-    ge_list_material(h->flags & GE_LIST_COLOR, state & 2);
+    lighting_changed = ge_list_material(h->flags & GE_LIST_COLOR, state & 2);
     if ((state & 1) && (h->flags & GE_LIST_TEXTURE)) {
         ge_list_texture(h);
     }
     sceGuCallList((const u8 *)h + h->list_offset);
-    forget_sent_state(); /* ge_list_material changes lighting and lights */
+    /* The blocks hold no state of their own: only ge_list_material's
+     * lighting change makes apply_state's record stale. */
+    if (lighting_changed) {
+        sent.lit = sent.light_mask = -1;
+    }
     PSP_PROF_POP();
 }
 
