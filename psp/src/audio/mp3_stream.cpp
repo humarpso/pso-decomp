@@ -133,12 +133,14 @@ struct Lock {
 int queue_count(Player *p) { return (p->queue_tail - p->queue_head + MAX_QUEUE) % MAX_QUEUE; }
 
 bool enqueue(Player *p, const char *name, u32 offset) {
+    char path[sizeof(p->queue[0].path)];
+    psp_dvd_path(name, path, sizeof(path)); /* reads directories: not with interrupts off */
     Lock lock;
     int next = (p->queue_tail + 1) % MAX_QUEUE;
     if (next == p->queue_head) {
         return false;
     }
-    psp_dvd_path(name, p->queue[p->queue_tail].path, sizeof(p->queue[p->queue_tail].path));
+    memcpy(p->queue[p->queue_tail].path, path, sizeof(path));
     p->queue[p->queue_tail].offset = offset;
     p->queue_tail = next;
     return true;

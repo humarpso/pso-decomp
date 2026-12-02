@@ -199,6 +199,31 @@ class Tree:
         return gens[n - 1] if n else gens[-1]
 
 
+CHUNK_CACHE_LIST, CHUNK_DRAW_LIST = 4, 5  # NJD_CB_CP, NJD_CB_DP
+
+
+def _cache_chunks(b: Body, plist: int):
+    """(type, cache number, offset) of each NJD_CB_CP and NJD_CB_DP chunk.
+    A list's chunks after a CP n are kept and drawn where a later list has
+    DP n (dispatch_chunk_polygon_list): the game's player bodies have all
+    their strips on the root, drawn once the children wrote the vertices."""
+    out, q = [], plist
+    while b.valid(q, 2):
+        head = b.u16(q)
+        t = head & 0xFF
+        if t == 0xFF:
+            break
+        if t < 8:
+            if t in (CHUNK_CACHE_LIST, CHUNK_DRAW_LIST):
+                out.append((t, head >> 8, q))
+            q += 2
+        elif t < 16:
+            q += 4
+        else:
+            q += 4 + 2 * b.u16(q + 2)
+    return out
+
+
 def _strip_chunks(b: Body, plist: int):
     """(chunk offset, type, strips) for each strip chunk; strips are lists of
     (cache index, u, v, offset of u in the body or None)."""
@@ -344,19 +369,37 @@ def convert_skinned(body: bytes, pointers: list[int], out: bytes, stats: dict | 
         if len(tree.nodes) * 2 > 0xFFFF:
             raise Unsupported("too many nodes")
         plans = []  # (model, plist, plist end, [(chunk, [(block, uv_ref offset)])])
+        # The cache entries as they are where each cached list draws: what
+        # the cache holds at its DP, not at its CP (entries are reused).
+        # A CP pairs with the next DP of its number in drawing order (the
+        # numbers are reused).
+        drawn_with, waiting = {}, {}  # CP offset -> state at its DP; number -> CP offsets
+        for slot, plist, seen in tree.strip_users:
+            for kind, number, q in _cache_chunks(b, plist):
+                if kind == CHUNK_CACHE_LIST:
+                    waiting.setdefault(number, []).append(q)
+                else:
+                    for cp in waiting.pop(number, []):
+                        drawn_with[cp] = seen
         done_plists = set()
         for slot, plist, seen in tree.strip_users:
             if plist in done_plists:
                 continue
             done_plists.add(plist)
             chunks, end = _strip_chunks(b, plist)
+            cached = [q for kind, _, q in _cache_chunks(b, plist) if kind == CHUNK_CACHE_LIST]
             chunk_blocks = []
             for chunk, t, strips in chunks:
+                state = seen
+                if cached and chunk > cached[0]:
+                    if cached[0] not in drawn_with:
+                        raise Unsupported("a cached polygon list never drawn")
+                    state = drawn_with[cached[0]]
                 entries = {}
                 for verts in strips:
                     for index, _, _, _ in verts:
                         if index not in entries:
-                            entries[index] = _vertex_data(tree.entry(index, seen))
+                            entries[index] = _vertex_data(tree.entry(index, state))
                 uv = t != 64
                 frac = 12 if t == 66 else 8
                 blocks = []

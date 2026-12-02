@@ -588,11 +588,62 @@ s32 adxf_load_partition(s32 broken) {
     return -1;
 }
 
+#ifdef __PSP__
+#include <dolphin/dvd.h>
+
+extern u8 adxf_open_file_buffer[0x2080];
+
+// The PSP loads a partition's table at once (psp_load_partition): no CRI
+// stream, file server or callbacks, which the PSP build does not run for
+// ADXF. Its music player (psp/src/audio/mp3_stream.cpp) only asks the table
+// for each entry's sector (ADXF_GetFnameRangeEx).
+static s32 psp_load_partition(s32 id, const char *name, s32 mode, AdxfPartitionInfo *e) {
+    DVDFileInfo file;
+    u8 *buf = (u8 *)((uaddr)(adxf_open_file_buffer + 0x20) & ~0x1F);
+    const s32 chunk = 0x2000; // whole {offset, size} pairs
+    s32 n, i, at;
+    if (id < 0 || id >= ARRAY_COUNT(afs_archive_toc_table) || !DVDOpen((char *)name, &file)) {
+        adxerr_report("E9040804:can't open file.(ADXF_LoaddPartitionNw)");
+        return -1;
+    }
+    memset(e, 0, offsetof(AdxfPartitionInfo, sector_counts));
+    if (DVDReadPrio(&file, buf, 16, 0, 2) != 16 || memcmp(buf, "AFS", 3) != 0) {
+        DVDClose(&file);
+        adxerr_report("E0040701:Illigal format(not AFS).(ADXF_GetPtStat)");
+        return -1;
+    }
+    n = read_le32(buf + 4);
+    strncpy(e->name, name, sizeof(e->name));
+    e->dir = mode;
+    e->entry_count = (u16)n;
+    e->file_count = (u16)n;
+    e->info_size = ADXF_CALC_PTINFO_SIZE(e->file_count);
+    e->first_sector = read_le32(buf + 8) / 0x800;
+    for (i = 0, at = 8; i < n; at += chunk) {
+        s32 want = (n - i) * 8 < chunk ? (n - i) * 8 : chunk, k;
+        if (DVDReadPrio(&file, buf, want, at, 2) != want) {
+            break;
+        }
+        for (k = 0; k < want; k += 8, i++) {
+            e->sector_counts[i] = (u16)((read_le32(buf + k + 4) + 0x7FF) / 0x800);
+        }
+    }
+    DVDClose(&file);
+    afs_archive_toc_table[id] = e;
+    return i == n ? 0 : -1;
+}
+#endif
+
 s32 ADXF_GetPtStat(s32 id) {
     u16 *arr;
     AdxfPartitionInfo *e;
     s32 st;
     s32 i;
+#ifdef __PSP__
+    if (id >= 0 && id < ARRAY_COUNT(afs_archive_toc_table) && afs_archive_toc_table[id] != NULL) {
+        return 3; // loaded by psp_load_partition
+    }
+#endif
     if (id != lobby_adxf_current_file_id) {
         adxerr_report("E0041303:illigal parameter 'ptid'.(ADXF_GetPtStat)");
         return -3;
@@ -663,6 +714,9 @@ s32 ADXF_LoadPartitionNw(s32 id, const char *name, s32 mode, void *ptinfo) {
     if (r < 0) {
         return r;
     }
+#ifdef __PSP__
+    return psp_load_partition(id, name, mode, e);
+#endif
     if (lobby_adxf_current_file_id >= 0) {
         adxerr_report("E0042401:multi-load partition.(ADXF_LoadPartitionNw)");
         return -1;
