@@ -1,3 +1,6 @@
+#ifdef __PSP__
+#include "psp_widescreen.h"
+#endif
 #include "pso/render/GinjaTexture.h"
 #include "pso/math/FloatRound.h"
 #include "pso/render/GinjaTextureHeader.h"
@@ -184,6 +187,10 @@ void TWindowBase::request_show() {
 WindowDrawContext *TWindowBase::setup_window_draw_context(f32 *scale) {
     WindowDrawContext *context;
     s32 tick;
+#ifdef __PSP__
+    // The window moves to the side of the 16:9 screen its frame is on.
+    psp_ui_anchor_place(frame_position[0], frame_position[0] + frame_size[0]);
+#endif
     context = WindowDrawContext::open_singleton(frame_position, frame_size, scale, draw_depth, window_flags);
     if (window_flags & 0x40) {
         context->animate_scale();

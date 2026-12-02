@@ -28,6 +28,10 @@ static inline float psp_layout_x_from_screen(float x) {
  * positions use 0. */
 void psp_ui_anchor_fix(float offset);
 
+/* Places the UI object being drawn by its layout span x0..x1 (a window's
+ * frame) unless its shift is decided already. */
+void psp_ui_anchor_place(float x0, float x1);
+
 /* The shift a UI object (a TObject) last drew with, 0 if none. */
 float psp_ui_anchor_of(const void *object);
 

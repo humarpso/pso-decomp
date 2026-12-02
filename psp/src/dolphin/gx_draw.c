@@ -782,6 +782,24 @@ static void decide_anchor(f32 offset) {
     remember_anchor(ui_anchor[ui_anchor_depth - 1].owner, offset);
 }
 
+/* The layout pixels the screen has beyond 640 on each side. */
+static f32 ui_extra(void) {
+    return 0.5f * 640.0f * ((480.0f / 272.0f) / (640.0f / 480.0f) - 1.0f);
+}
+
+/* The side a layout span x0..x1 is on: its shift. */
+static f32 anchor_for_span(f32 lo, f32 hi) {
+    f32 centre = 0.5f * (lo + hi);
+    return centre < 320.0f - UI_CENTRE_ZONE ? -ui_extra() : centre > 320.0f + UI_CENTRE_ZONE ? ui_extra() : 0.0f;
+}
+
+void psp_ui_anchor_place(float x0, float x1) {
+    if (ui_anchor_enabled && ui_anchor_depth > 0 && ui_anchor_depth <= UI_ANCHOR_DEPTH &&
+        !ui_anchor[ui_anchor_depth - 1].decided) {
+        decide_anchor(anchor_for_span(x0, x1));
+    }
+}
+
 void psp_ui_anchor_fix(float offset) {
     if (ui_anchor_enabled && ui_anchor_depth > 0 && ui_anchor_depth <= UI_ANCHOR_DEPTH) {
         decide_anchor(offset);
@@ -792,10 +810,6 @@ void psp_ui_anchor_enable(int on) {
     ui_anchor_enabled = on;
 }
 
-/* The layout pixels the screen has beyond 640 on each side. */
-static f32 ui_extra(void) {
-    return 0.5f * 640.0f * ((480.0f / 272.0f) / (640.0f / 480.0f) - 1.0f);
-}
 
 void psp_ui_anchor_push(const void *owner) {
     if (ui_anchor_depth < UI_ANCHOR_DEPTH) {
@@ -863,10 +877,7 @@ static void anchor_screen_primitive(void) {
         return;
     }
     if (!ui_anchor[ui_anchor_depth - 1].decided) {
-        f32 centre = 0.5f * (lo + hi);
-        decide_anchor(centre < 320.0f - UI_CENTRE_ZONE   ? -ui_extra()
-                      : centre > 320.0f + UI_CENTRE_ZONE ? ui_extra()
-                                                         : 0.0f);
+        decide_anchor(anchor_for_span(lo, hi));
     }
     offset = ui_anchor[ui_anchor_depth - 1].offset;
     if (offset != 0.0f) {
