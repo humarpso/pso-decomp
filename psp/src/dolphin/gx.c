@@ -325,6 +325,26 @@ void GXAdjustForOverscan(GXRenderModeObj *rmin, GXRenderModeObj *rmout, u16 hor,
  * Transform state
  * ------------------------------------------------------------------------- */
 
+/* GX's scissor box offset moves what is drawn as well as the scissor box:
+ * screen positions end up the offset less (the radar draws its map around
+ * the screen's centre and offsets it into its corner). */
+static s32 scissor_offset[2];
+static u32 scissor_box[4] = {0, 0, 640, 480};
+
+void GXSetScissor(u32 left, u32 top, u32 wd, u32 ht);
+static void send_viewport(void);
+
+void GXSetScissorBoxOffset(s32 x_off, s32 y_off) {
+    if (x_off == scissor_offset[0] && y_off == scissor_offset[1]) {
+        return;
+    }
+    scissor_offset[0] = x_off;
+    scissor_offset[1] = y_off;
+    psp_gx_flush_batch();
+    send_viewport();
+    GXSetScissor(scissor_box[0], scissor_box[1], scissor_box[2], scissor_box[3]);
+}
+
 void GXSetViewport(f32 left, f32 top, f32 wd, f32 ht, f32 nearz, f32 farz) {
     static f32 last[6];
     static u32 last_epoch;
@@ -342,29 +362,20 @@ void GXSetViewport(f32 left, f32 top, f32 wd, f32 ht, f32 nearz, f32 farz) {
     viewport[3] = ht;
     viewport[4] = nearz;
     viewport[5] = farz;
-    /* Centre and size in the PSP's frame (the GE's screen is centred on 2048). */
+    send_viewport();
+}
+
+/* The viewport's centre and size in the PSP's frame (the GE's screen is
+ * centred on 2048), less the scissor box offset. */
+static void send_viewport(void) {
+    f32 left = viewport[0] - (f32)scissor_offset[0], top = viewport[1] - (f32)scissor_offset[1];
+    f32 wd = viewport[2], ht = viewport[3];
     sceGuViewport(2048 - PSP_SCREEN_WIDTH / 2 + (int)((left + wd / 2) * PSP_SCALE_X),
                   2048 - PSP_SCREEN_HEIGHT / 2 + (int)((top + ht / 2) * PSP_SCALE_Y), (int)(wd * PSP_SCALE_X),
                   (int)(ht * PSP_SCALE_Y));
-    sceGuDepthRange((int)(nearz * 65535.0f), (int)(farz * 65535.0f));
+    sceGuDepthRange((int)(viewport[4] * 65535.0f), (int)(viewport[5] * 65535.0f));
 }
 
-/* GX tests the scissor box against screen positions plus this offset: the
- * radar map sets its box around the screen's centre and the offset moves it
- * to the map's corner. */
-static s32 scissor_offset[2];
-static u32 scissor_box[4] = {0, 0, 640, 480};
-
-void GXSetScissor(u32 left, u32 top, u32 wd, u32 ht);
-
-void GXSetScissorBoxOffset(s32 x_off, s32 y_off) {
-    if (x_off == scissor_offset[0] && y_off == scissor_offset[1]) {
-        return;
-    }
-    scissor_offset[0] = x_off;
-    scissor_offset[1] = y_off;
-    GXSetScissor(scissor_box[0], scissor_box[1], scissor_box[2], scissor_box[3]);
-}
 
 void GXSetScissor(u32 left, u32 top, u32 wd, u32 ht) {
     f32 sx = (f32)((s32)left - scissor_offset[0]), sy = (f32)((s32)top - scissor_offset[1]);
