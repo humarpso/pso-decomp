@@ -1552,10 +1552,15 @@ static void ge_factor(GXBlendFactor f, int source, int *factor, u32 *fix) {
         *factor = GU_ONE_MINUS_SRC_ALPHA;
         break;
     case GX_BL_DSTALPHA:
-        *factor = GU_DST_ALPHA;
+        /* The game's frame buffer (GX_PF_RGB8_Z24) has no alpha: GX reads
+         * destination alpha as 1. Neither does the PSP's (5650), whose
+         * destination alpha the GE would read as 0. */
+        *factor = GU_FIX;
+        *fix = 0xFFFFFF;
         break;
-    default:
-        *factor = GU_ONE_MINUS_DST_ALPHA;
+    default: /* GX_BL_INVDSTALPHA */
+        *factor = GU_FIX;
+        *fix = 0;
         break;
     }
 }

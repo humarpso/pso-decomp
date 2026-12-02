@@ -433,7 +433,7 @@ void GXSetScissor(u32 left, u32 top, u32 wd, u32 ht) {
     last[0] = x0, last[1] = y0, last[2] = x1, last[3] = y1;
     last_epoch = psp_gx_state_epoch;
     psp_gx_flush_batch();
-    sceGuScissor(x0, y0, x1, y1);
+    sceGuScissor(x0, y0, x1 - x0, y1 - y0); /* x, y, width, height: the GE's end is x + width - 1 */
 }
 
 /* The field offset only matters on an interlaced display. */
