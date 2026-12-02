@@ -72,5 +72,8 @@ extern u32 psp_gx_state_epoch;
  * data cache back before every draw, 2 palettes as 8888, 3 texture cache
  * flush and texture rebind before every draw. */
 extern int psp_gx_debug_mode;
+/* gx_texture.c: logs palettes and indexed textures that change in memory
+ * without being loaded again (a diagnostic, every few frames). */
+void psp_gx_watch_memory(void);
 
 #endif

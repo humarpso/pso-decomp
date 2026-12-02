@@ -160,6 +160,9 @@ static u16 tlut_memory[MAX_TLUTS][TLUT_SLOT_ENTRIES] __attribute__((aligned(16))
 static u16 *tlut_big[MAX_TLUTS];
 static u32 tlut_version[MAX_TLUTS];
 static u32 tlut_big_entries[MAX_TLUTS];
+static u32 tlut_hash[MAX_TLUTS], tlut_loaded_idx[MAX_TLUTS];
+static u32 hash_tlut(u32 slot);
+static void watch_image(const PspTexObj *t);
 
 void GXLoadTlut(GXTlutObj *obj, u32 idx) {
     const PspTlutObj *src = (const PspTlutObj *)obj;
@@ -189,6 +192,85 @@ void GXLoadTlut(GXTlutObj *obj, u32 idx) {
     tluts[slot].entries = dst;
     tluts[slot].count = (u16)count;
     bound_valid = 0;
+    tlut_hash[slot] = hash_tlut(slot);
+    tlut_loaded_idx[slot] = idx;
+}
+
+/* ---------------------------------------------------------------------------
+ * Memory watch (diagnostic): palettes and indexed textures that change
+ * without the game loading them again.
+ * ------------------------------------------------------------------------- */
+
+static u32 hash_bytes(const void *p, u32 bytes, u32 h) {
+    const u32 *w = (const u32 *)p;
+    u32 i;
+    for (i = 0; i < bytes / 4; i++) {
+        h = (h ^ w[i]) * 16777619u;
+    }
+    return h;
+}
+
+static u32 hash_tlut(u32 slot) {
+    const PspTlutObj *t = &tluts[slot];
+    u32 h = hash_bytes(t, sizeof(*t), 2166136261u);
+    if (t->entries != NULL) {
+        h = hash_bytes(t->entries, (u32)t->count * 2, h);
+    }
+    return h;
+}
+
+#define WATCHED_IMAGES 48
+#define WATCH_BYTES 4096
+static struct {
+    const void *image;
+    u32 bytes, hash;
+    u16 tlut;
+} watched[WATCHED_IMAGES];
+
+static void watch_image(const PspTexObj *t) {
+    int i, free_slot = -1;
+    for (i = 0; i < WATCHED_IMAGES; i++) {
+        if (watched[i].image == t->image) {
+            return;
+        }
+        if (watched[i].image == NULL && free_slot < 0) {
+            free_slot = i;
+        }
+    }
+    if (free_slot >= 0) {
+        watched[free_slot].image = t->image;
+        u32 bytes = (u32)t->width * t->height / (t->format == GX_TF_C4 ? 2 : 1);
+        bytes = bytes < WATCH_BYTES ? bytes & ~3u : WATCH_BYTES;
+        watched[free_slot].bytes = bytes;
+        watched[free_slot].hash = hash_bytes(t->image, bytes, 2166136261u);
+        watched[free_slot].tlut = (u16)t->tlut_name;
+    }
+}
+
+void psp_gx_watch_memory(void) {
+    static int reports;
+    u32 slot;
+    int i;
+    for (slot = 0; slot < MAX_TLUTS && reports < 16; slot++) {
+        if (tlut_hash[slot] != 0 && hash_tlut(slot) != tlut_hash[slot]) {
+            const u16 *e = (const u16 *)tluts[slot].entries;
+            OSReport("watch: TLUT %u (slot %u, %u entries at %p) changed without GXLoadTlut; first entries %04x %04x "
+                     "%04x %04x\n",
+                     (unsigned)tlut_loaded_idx[slot], (unsigned)slot, (unsigned)tluts[slot].count, e,
+                     e ? e[0] : 0, e ? e[1] : 0, e ? e[2] : 0, e ? e[3] : 0);
+            tlut_hash[slot] = hash_tlut(slot);
+            reports++;
+        }
+    }
+    for (i = 0; i < WATCHED_IMAGES && reports < 16; i++) {
+        if (watched[i].image != NULL &&
+            hash_bytes(watched[i].image, watched[i].bytes, 2166136261u) != watched[i].hash) {
+            OSReport("watch: indexed texture %p (TLUT %u) changed\n", watched[i].image,
+                     (unsigned)watched[i].tlut);
+            watched[i].hash = hash_bytes(watched[i].image, watched[i].bytes, 2166136261u);
+            reports++;
+        }
+    }
 }
 
 /* Texels and palettes come through DCFlushRange, as on the GameCube; the GE
@@ -346,6 +428,9 @@ static void bind(const PspTexObj *t) {
         return;
     }
     gxl_layout(t->format, t->width, t->height, t->levels, &layout);
+    if (t->indexed) {
+        watch_image(t);
+    }
     if (layout.psm == PSPL_T4 || layout.psm == PSPL_T8 || layout.psm == PSPL_T16) {
         load_palette(t, layout.psm);
     }

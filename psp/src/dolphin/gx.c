@@ -301,6 +301,9 @@ void GXCopyDisp(void *dest, GXBool clear) {
     vertex_used = 0;
     begin_list();
     debug_mode_input();
+    if (frames % 8 == 0) {
+        psp_gx_watch_memory();
+    }
     psp_card_frame();
     psp_memory_frame();
     psp_loading_frame();
