@@ -322,12 +322,18 @@ void TMainTask::render_clipout_and_fade() {
     saved_render_flags = model_render_flags;
     set_model_render_flags(1);
 
+#ifdef __PSP__
+    psp_ui_anchor_enable(1); // windows drawn over the fade (the death dialog, the status) keep their sides
+#endif
     tl_clipout->allow_rendering();
     tl_clipout->render_nodes();
     tl_fade->allow_rendering();
     tl_fade->render_nodes();
     tl_fadeafter->allow_rendering();
     tl_fadeafter->render_nodes();
+#ifdef __PSP__
+    psp_ui_anchor_enable(0);
+#endif
 
     set_model_render_flags(saved_render_flags);
     restore_depth_buffer_settings();
