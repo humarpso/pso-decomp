@@ -183,15 +183,18 @@ void GXInitLightDistAttn(GXLightObj *lt_obj, f32 ref_distance, f32 ref_brightnes
 }
 
 /* GX's front faces wind clockwise on screen. */
+int psp_gx_cull_mode = GX_CULL_NONE;
+
 void GXSetCullMode(GXCullMode mode) {
     static int last = -1;
     static u32 last_epoch;
+    psp_gx_cull_mode = (int)mode;
     if (last == (int)mode && last_epoch == psp_gx_state_epoch) {
         return;
     }
     last = (int)mode;
     last_epoch = psp_gx_state_epoch;
-    psp_gx_flush_batch();
+    psp_gx_flush_batch_only();
     switch (mode) {
     case GX_CULL_NONE:
         sceGuDisable(GU_CULL_FACE);

@@ -1,3 +1,7 @@
+#ifdef __PSP__
+extern "C" void psp_gx_defer_begin(void); // psp/src/dolphin/gx_draw.c
+extern "C" void psp_gx_defer_end(void);
+#endif
 #include "pso/system/PspProfileZones.h"
 #include "pso/system/memory.h"
 #include "pso/player/PrsTextureLoad.h"
@@ -1161,7 +1165,15 @@ void TScene::render() {
             PSP_PROF_POP();
         }
         PSP_PROF_PUSH("scene: draw sections");
+#ifdef __PSP__
+        // The sections' opaque model draws go to the GE sorted by texture
+        // (psp/src/dolphin/gx_draw.c: the PSP's texture switches are dear).
+        psp_gx_defer_begin();
+#endif
         render_map_sections();
+#ifdef __PSP__
+        psp_gx_defer_end();
+#endif
         PSP_PROF_POP();
         set_material_alpha_compare_reference(0xBF);
     }

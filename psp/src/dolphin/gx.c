@@ -566,6 +566,7 @@ static void load_projection(f32 m[4][4]) {
     if (last_valid && memcmp(last, m, sizeof(last)) == 0) {
         return;
     }
+    psp_gx_flush_batch(); /* the deferred draws (gx_draw.c) with the projection they had */
     memcpy(last, m, sizeof(last));
     last_valid = 1;
     ge_projection(m, &projection_screen);
