@@ -35,7 +35,13 @@ void psp_musyx_reserve_memory(void); /* audio/musyx_sas.c */
 /* Left to the kernel outside the arena: thread stacks and modules came to
  * under 450 KB; NET_RESERVE more for the Wi-Fi modules and sceNet's pool,
  * kept in offline play too, so both modes run with the same memory. */
+#ifdef PSO_PSP_TRACE
+/* Traced builds run under PSPLink, which stays resident and takes about as
+ * much: the reserve goes to the game so the menus still fit. */
+#define NET_RESERVE 0u
+#else
 #define NET_RESERVE (1536u << 10)
+#endif
 #define KERNEL_MARGIN ((640u << 10) + NET_RESERVE)
 
 static void *arena_lo;
