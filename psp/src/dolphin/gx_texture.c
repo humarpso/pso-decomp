@@ -167,6 +167,7 @@ void GXLoadTlut(GXTlutObj *obj, u32 idx) {
     u32 slot = idx % MAX_TLUTS;
     psp_gx_flush_batch();
     tlut_version[slot]++;
+    psp_gx_state_gen++;
     u32 count = src->count ? src->count : TLUT_SLOT_ENTRIES;
     u16 *dst = tlut_memory[slot];
     tluts[slot] = *src;
@@ -198,6 +199,7 @@ void GXInvalidateTexAll(void) {
     psp_gx_flush_batch();
     sceGuTexFlush();
     bound_valid = 0;
+    psp_gx_state_gen++;
 }
 
 /* ---------------------------------------------------------------------------
@@ -391,6 +393,7 @@ static void vram_rehash(void) {
 }
 
 void psp_gx_vram_textures_reset(void) {
+    psp_gx_state_gen++;
     memset(vram_entries, 0, sizeof(vram_entries));
     bound_vram = NULL;
     vram_cursor = PSP_VRAM_TEXTURES_START;
@@ -407,6 +410,7 @@ void psp_gx_texture_memory_written(const void *addr, u32 bytes) {
         if (e->used && (uaddr)e->image < b && (uaddr)e->image + e->bytes > a) {
             e->stale = 1;
             bound_valid = 0; /* draws that would find it bound bind it again */
+            psp_gx_state_gen++;
         }
     }
 }
@@ -613,9 +617,7 @@ static void bind(const PspTexObj *t) {
      * window drawing cyan where its background is dark and the damage
      * numbers with a white box. PPSSPP draws it either way. */
     if (e->paletted) {
-        PSP_PROF_PUSH("gx: palette load");
         load_palette(t, e->psm);
-        PSP_PROF_POP();
     }
 }
 
@@ -628,8 +630,9 @@ u32 psp_gx_take_bind_count(void) {
 static PspTexObj bound;
 
 void GXLoadTexObj(GXTexObj *obj, GXTexMapID id) {
-    if ((u32)id < MAX_MAPS) {
+    if ((u32)id < MAX_MAPS && memcmp(&maps[id], tex(obj), sizeof(maps[id])) != 0) {
         maps[id] = *tex(obj);
+        psp_gx_state_gen++;
     }
 }
 
@@ -643,9 +646,7 @@ int psp_gx_bind_texture(int map) {
      * changes is loaded again; an unchanged one is not (indexed textures,
      * the menu font among them, used to reload theirs on every draw). */
     if (!bound_valid || memcmp(&bound, t, sizeof(bound)) != 0) {
-        PSP_PROF_PUSH("gx: texture bind");
         bind(t);
-        PSP_PROF_POP();
         bound = *t;
         bound_valid = 1;
     } else if (bound_vram != NULL) {

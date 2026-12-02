@@ -118,6 +118,10 @@ static const ScePspFMatrix4 identity = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}
 static int ge_texture_state_dirty = 1;
 static void forget_model(void);
 static int ge_material_state_dirty;
+u32 psp_gx_state_gen;
+/* call_ge_list's record of the state it last set up (ge_list_state_valid: no
+ * other draw has changed the GE's state since). */
+static int ge_list_state_valid;
 
 /* ---------------------------------------------------------------------------
  * Vertex description
@@ -983,6 +987,7 @@ static void draw_collected(void) {
         anchor_screen_primitive();
     }
     psp_gx_use_projection(!pos_screen_space[current_mtx]);
+    ge_list_state_valid = 0; /* this draw sets up the GE state its own way */
     frame_prims++;
     ge_prim = ge_primitive(prim.prim);
     if (prim.matrix_per_vertex || !(ge_prim == GU_TRIANGLES || ge_prim == GU_LINES || ge_prim == GU_POINTS)) {
@@ -1284,22 +1289,32 @@ static void call_ge_list(PspGeList *h) {
         sceKernelDcacheWritebackRange(h, h->size);
     }
     psp_gx_reserve_list();
-    PSP_PROF_PUSH("gx: list state");
-    restore_cpu_state();
-    state = apply_state(h->flags & GE_LIST_NORMAL);
-    PSP_PROF_POP();
-    PSP_PROF_PUSH("gx: list material");
-    lighting_changed = ge_list_material(h->flags & GE_LIST_COLOR, state & 2);
-    PSP_PROF_POP();
+    {
+        /* The state the previous list set up stands while no GX call
+         * changed what it reads and no other draw changed the GE's. */
+        static u32 last_gen, last_epoch, last_flags;
+        static int last_state;
+        u32 flags = h->flags & (GE_LIST_NORMAL | GE_LIST_COLOR);
+        if (ge_list_state_valid && last_gen == psp_gx_state_gen && last_epoch == psp_gx_state_epoch &&
+            last_flags == flags) {
+            state = last_state;
+            lighting_changed = 0;
+        } else {
+            restore_cpu_state();
+            state = apply_state(h->flags & GE_LIST_NORMAL);
+            lighting_changed = ge_list_material(h->flags & GE_LIST_COLOR, state & 2);
+            last_gen = psp_gx_state_gen;
+            last_epoch = psp_gx_state_epoch;
+            last_flags = flags;
+            last_state = state;
+            ge_list_state_valid = 1;
+        }
+    }
     if ((state & 1) && (h->flags & GE_LIST_TEXTURE)) {
-        PSP_PROF_PUSH("gx: list texture setup");
         ge_list_texture(h);
-        PSP_PROF_POP();
     }
     if (psp_gx_experiment != 2) {
-        PSP_PROF_PUSH("gx: list call");
         sceGuCallList((const u8 *)h + h->list_offset);
-        PSP_PROF_POP();
     }
     /* The blocks hold no state of their own: only ge_list_material's
      * lighting change makes apply_state's record stale. */
@@ -1485,17 +1500,20 @@ void GXSetTevOrder(GXTevStageID stage, GXTexCoordID coord, GXTexMapID map, GXCha
         stages[stage].coord = (u8)coord;
         stages[stage].map = (u8)map;
         stages[stage].color = (u8)color;
+        psp_gx_state_gen++;
     }
 }
 
 void GXSetTevOp(GXTevStageID id, GXTevMode mode) {
     if ((u32)id < MAX_STAGES) {
         stages[id].mode = (u8)mode;
+        psp_gx_state_gen++;
     }
 }
 
 void GXSetTevColorIn(GXTevStageID stage, GXTevColorArg a, GXTevColorArg b, GXTevColorArg c, GXTevColorArg d) {
     if ((u32)stage < MAX_STAGES) {
+        psp_gx_state_gen++;
         stages[stage].mode = 0xFF;
         stages[stage].in[0] = (u8)a;
         stages[stage].in[1] = (u8)b;

@@ -111,6 +111,7 @@ void GXSetChanAmbColor(GXChannelID chan, GXColor amb_color) {
     } else {
         psp_gx_channel.amb_color = amb_color;
     }
+    psp_gx_state_gen++;
     psp_gx_flush_batch();
     psp_gx_send_ambient(psp_gx_color(psp_gx_channel.amb_color));
 }
@@ -128,10 +129,14 @@ void GXSetChanMatColor(GXChannelID chan, GXColor mat_color) {
     } else {
         psp_gx_channel.mat_color = mat_color;
     }
+    psp_gx_state_gen++;
 }
 
 void GXSetNumChans(u8 nChans) {
-    psp_gx_channel.num_chans = nChans;
+    if (psp_gx_channel.num_chans != nChans) {
+        psp_gx_channel.num_chans = nChans;
+        psp_gx_state_gen++;
+    }
 }
 
 void GXSetChanCtrl(GXChannelID chan, GXBool enable, GXColorSrc amb_src, GXColorSrc mat_src, u32 light_mask,
@@ -145,6 +150,7 @@ void GXSetChanCtrl(GXChannelID chan, GXBool enable, GXColorSrc amb_src, GXColorS
     psp_gx_channel.lighting = enable != 0;
     psp_gx_channel.mat_from_vertex = mat_src == GX_SRC_VTX;
     psp_gx_channel.light_mask = (u8)light_mask;
+    psp_gx_state_gen++;
 }
 
 void GXInitLightSpot(GXLightObj *lt_obj, f32 cutoff, GXSpotFn spot_func) {

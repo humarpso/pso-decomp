@@ -71,6 +71,10 @@ void psp_gx_draw_stats(u32 *draws, u32 *prims);
 /* Bumped whenever the GE state is not known (a new frame, a system dialog):
  * the state setters that skip unchanged values send them again. */
 extern u32 psp_gx_state_epoch;
+/* Bumped by every GX call that changes what a converted model list's state
+ * setup reads (the TEV's first stage, texture maps and palettes, colour
+ * channel 0): call_ge_list skips the setup while it stays put. */
+extern u32 psp_gx_state_gen;
 
 /* Performance experiments, cycled with SELECT (gx.c): 0 none, 1 no
  * texturing, 2 no converted-model draws on the GE (their CPU work stays),
