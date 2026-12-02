@@ -318,6 +318,8 @@ void GXCopyDisp(void *dest, GXBool clear) {
     PSP_PROF_PUSH("gx: wait for the GE (frame end)");
     finish_list();
     PSP_PROF_POP();
+    psp_loading_present((void *)(((uaddr)sceGeEdramGetAddr() + frame_buffers[draw_index]) | 0x40000000u), FRAME_STRIDE,
+                        PSP_DISPLAY_PIXEL_FORMAT_565);
     PSP_PROF_PUSH("gx: swap buffers");
     swap_buffers();
     PSP_PROF_POP();

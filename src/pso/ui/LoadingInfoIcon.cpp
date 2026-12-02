@@ -29,6 +29,9 @@
 #include "pso/ui/frontend/CardLoadSequenceState.h"
 #include "pso/math/AngleUnits.h"
 #include "pso/system/ArrayCount.h"
+#ifdef __PSP__
+#include "psp_widescreen.h"
+#endif
 
 
 s32 lobby_request_flags;
@@ -88,6 +91,11 @@ void draw_loading_compass(void) {
     f32 alpha;
 
     if (lobby_request_flags & 2) {
+#ifdef __PSP__
+        // At the 16:9 screen's right edge, as the HUD's right side (and the
+        // loading spinner's copy of this picture, loading_indicator.c).
+        psp_ui_anchor_begin_fixed(PSP_WIDESCREEN_EXTRA);
+#endif
         loading_compass_sprite.ang += ANGLE_DEGREES(2);
         alpha = 0.5f + (1.0f + cos_table_lookup(loading_compass_sprite.ang)) / 4.0f;
         set_perspective_projection_from_fov(ANGLE_DEGREES(75), 1.1333334f, 1.0f, 21000.0f);
@@ -110,6 +118,9 @@ void draw_loading_compass(void) {
         TCameraCtrl::restore_saved_view();
         end_effect_render();
         restore_saved_depth_alpha_state();
+#ifdef __PSP__
+        psp_ui_anchor_end_fixed();
+#endif
     }
 }
 #pragma pop

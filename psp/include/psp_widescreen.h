@@ -35,6 +35,14 @@ void psp_ui_anchor_place(float x0, float x1);
 /* The shift a UI object (a TObject) last drew with, 0 if none. */
 float psp_ui_anchor_of(const void *object);
 
+/* The layout pixels the screen has beyond 640 on each side. */
+#define PSP_WIDESCREEN_EXTRA (0.5f * 640.0f * (PSP_WIDESCREEN_STRETCH - 1.0f))
+
+/* Draws what follows, until psp_ui_anchor_end_fixed, shifted by `offset`
+ * layout pixels, also outside the UI render walk (the loading picture). */
+void psp_ui_anchor_begin_fixed(float offset);
+void psp_ui_anchor_end_fixed(void);
+
 #ifdef __cplusplus
 }
 #endif

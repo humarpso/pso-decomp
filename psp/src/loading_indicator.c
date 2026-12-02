@@ -34,6 +34,11 @@
 #define RADIUS 11
 
 static SceUID thread = -1;
+/* Set while the thread draws over a black screen: the frames the game
+ * finishes meanwhile get the picture before they show (psp_loading_present),
+ * or each new black frame would blink until the thread's next pass. */
+static volatile int showing;
+static volatile int shown_frame;
 
 void psp_dvd_path(const char *name, char *out, size_t size); /* dolphin/dvd.c */
 
@@ -251,12 +256,15 @@ static int run(SceSize args, void *argp) {
         top = displayed(&stride, &format);
         if (top == NULL || !is_black(top, stride, format)) {
             black_since = 0;
+            showing = 0;
             continue;
         }
         if (black_since == 0) {
             black_since = sceKernelGetSystemTimeLow() | 1;
         } else if (sceKernelGetSystemTimeLow() - black_since > DELAY_US) {
             draw(top, stride, format, frame++);
+            shown_frame = frame;
+            showing = 1;
             drawing = 1;
         }
     }
@@ -283,3 +291,9 @@ void psp_loading_frame(void) {
 }
 
 void psp_loading_end(void) {}
+
+void psp_loading_present(void *frame, int stride, int format) {
+    if (showing && is_black(frame, stride, format)) {
+        draw(frame, stride, format, shown_frame);
+    }
+}

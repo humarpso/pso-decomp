@@ -920,6 +920,20 @@ void psp_ui_anchor_pop(void) {
     }
 }
 
+static int ui_anchor_saved_enabled;
+
+void psp_ui_anchor_begin_fixed(float offset) {
+    ui_anchor_saved_enabled = ui_anchor_enabled;
+    ui_anchor_enabled = 1;
+    psp_ui_anchor_push(NULL);
+    psp_ui_anchor_fix(offset);
+}
+
+void psp_ui_anchor_end_fixed(void) {
+    psp_ui_anchor_pop();
+    ui_anchor_enabled = ui_anchor_saved_enabled;
+}
+
 int psp_ui_anchor_active(void) {
     return ui_anchor_enabled && ui_anchor_depth > 0;
 }
