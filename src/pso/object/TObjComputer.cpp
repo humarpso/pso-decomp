@@ -209,6 +209,11 @@ void TObjGbAdvance::update_idle() {
 }
 
 void TObjGbAdvance::render() {
+#ifdef __PSP__
+    if (TObjGbAdvance::resource == NULL) {
+        return; // no GBA on the PSP: the GBA prop is not loaded
+    }
+#endif
     if (this->update_object_view_visibility(400.0f, 20.0f) != 0) {
         set_texture_list(get_bml_texlist(TObjGbAdvance::resource, 0));
         push_matrix();
@@ -223,6 +228,10 @@ void TObjGbAdvance::render() {
 }
 
 void TObjGbAdvance::load_resource_instance() {
+#ifdef __PSP__
+    TObjGbAdvance::resource = NULL; // no GBA link on the PSP: its prop is not loaded
+    return;
+#endif
     BmlResource *archive = new BmlResource(5, &bm_obj_gba_resource_descriptor, 0, 0, NULL);
     TObjGbAdvance::resource = archive;
 }

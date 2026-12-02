@@ -61,6 +61,9 @@ void gba_download_free_buffer() {
 void gba_download_alloc_buffer() {
     gba_download_data_buffer = NULL;
     gba_download_data_size = 0;
+#ifdef __PSP__
+    return; // no GBA link on the PSP: 256 KB the city does not need (its users check for NULL)
+#endif
     gba_download_data_buffer = static_cast<u8 *>(xmalloc(0x40000));
     gba_download_data_size = 0;
 }

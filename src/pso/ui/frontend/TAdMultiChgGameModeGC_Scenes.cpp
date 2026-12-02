@@ -298,6 +298,17 @@ void TAdMultiChgGameModeGC::open_single_ply_chr_select_scene() {
 }
 
 void TAdMultiChgGameModeGC::open_select_game_mode_scene() {
+#ifdef __PSP__
+    // No split screen on the PSP, so no single/multiplayer choice: forward
+    // goes straight to the single-player character select, and back from
+    // it to where the choice's own back button went.
+    if (multi_chg_game_mode_state == 6) {
+        TAdMultiChgGameModeGC::open_time_set_scene();
+    } else {
+        TAdMultiChgGameModeGC::open_single_ply_chr_select_scene();
+    }
+    return;
+#endif
     TAdMultiChgGameModeGC::sync_mode_state();
     multi_chg_game_mode_state = 5;
     game_mode_scene_change_state = 1;

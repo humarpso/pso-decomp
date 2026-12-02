@@ -226,12 +226,14 @@ f32 SubtractiveRng::next_ratio() {
     return (f32) (sample >> 16) / *(const volatile f32 *)&subtractive_rng_ratio_divisor;
 }
 
+#ifndef __PSP__
 BOOL is_split_screen(void) {
     if (split_screen_view_count == 1) {
         return FALSE;
     }
     return TRUE;
 }
+#endif
 
 void G_UpdateEntityStat_6x9A::init() {
     entity_index = NO_ENTITY_ID;

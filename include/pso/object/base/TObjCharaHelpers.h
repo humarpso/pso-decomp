@@ -17,7 +17,13 @@ f32 atan2_float(f32 y, f32 x);
 void enemy_set_heading_velocity(f32 speed, TObjEnemy *enemy, s32 heading);
 f32 fabs_float(f32 x);
 s32 get_current_floor(void);
+#ifdef __PSP__
+// No split screen on the PSP: one view always, and every split-screen branch
+// compiles away.
+static inline BOOL is_split_screen(void) { return FALSE; }
+#else
 BOOL is_split_screen(void);
+#endif
 void main(void);
 f32 newton_sqrtf(f32 x);
 // Floating damage/heal numbers over a character: green HP, blue TP, yellow meseta and

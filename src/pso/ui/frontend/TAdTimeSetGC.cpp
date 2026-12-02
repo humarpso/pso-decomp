@@ -243,6 +243,13 @@ void TAdTimeSetGC::report_card_status() {
             change_state(20);
             return;
         }
+#ifdef __PSP__
+        // No "is this date right?" check on the PSP (its clock is the
+        // system's): straight on, as when the date is confirmed.
+        skip_apply_options = 1;
+        change_state(24);
+        return;
+#endif
         change_state(16);
         return;
     }

@@ -83,6 +83,12 @@ TAdTrialAgreementGC::~TAdTrialAgreementGC() {
 TAdTrialAgreementGC::TAdTrialAgreementGC(TObject *parent) : TAdAgreementBaseGC(parent) {
     m_name = TAdTrialAgreementGC::name;
     scroll_window = NULL;
+#ifdef __PSP__
+    // No license screen on the PSP: agreed, as when the system file exists.
+    on_agree();
+    queue_destruction();
+    return;
+#endif
     if (check_card_file() != 0) {
         on_agree();
         queue_destruction();
