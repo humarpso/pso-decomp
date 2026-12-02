@@ -408,7 +408,17 @@ static void load_palette(const PspTexObj *t, int psm) {
             return;
         }
         sceGuClutMode(clut_psm, 0, 0xFF, 0);
-        sceGuClutLoad(clut_blocks(count * 2), frame_copy(slot, p->entries, count * 2));
+        {
+            const void *clut = frame_copy(slot, p->entries, count * 2);
+            if (psp_gx_dump_pending) {
+                const u16 *e = (const u16 *)clut;
+                OSReport("GE dump: palette slot %u (%u entries, format %u) from %p, copy %p: %04x %04x %04x %04x %04x "
+                         "%04x %04x %04x\n",
+                         (unsigned)slot, (unsigned)count, (unsigned)p->format, p->entries, clut, e[0], e[1], e[2], e[3],
+                         e[4], e[5], e[6], e[7]);
+            }
+            sceGuClutLoad(clut_blocks(count * 2), clut);
+        }
     } else if (t->format == GXL_I4) {
         sceGuClutMode(GU_PSM_8888, 0, 0xFF, 0);
         sceGuClutLoad(clut_blocks(sizeof(grey16)), grey16);
@@ -463,8 +473,12 @@ int psp_gx_bind_texture(int map) {
     if (psp_gx_dump_armed && t->indexed && t->tlut_name == PSP_GX_DUMP_TLUT) {
         psp_gx_dump_armed = 0;
         psp_gx_dump_pending = 1;
-        OSReport("GE dump: texture %p %ux%u format %u TLUT %u\n", t->image, (unsigned)t->width, (unsigned)t->height,
-                 (unsigned)t->format, (unsigned)t->tlut_name);
+        OSReport("GE dump: texture %p %ux%u format %u TLUT %u (bound already: %d); clut_ring %p, tlut_memory %p, "
+                 "clut_copy %p\n",
+                 t->image, (unsigned)t->width, (unsigned)t->height, (unsigned)t->format, (unsigned)t->tlut_name,
+                 bound_valid && memcmp(&bound, t, sizeof(bound)) == 0, clut_ring, tlut_memory, clut_copy);
+        OSReport("GE dump: texels %08x %08x %08x %08x\n", ((const u32 *)t->image)[0], ((const u32 *)t->image)[1],
+                 ((const u32 *)t->image)[2], ((const u32 *)t->image)[3]);
     }
     /* GXLoadTlut and GXInvalidateTexAll clear bound_valid, so a palette that
      * changes is loaded again; an unchanged one is not (indexed textures,

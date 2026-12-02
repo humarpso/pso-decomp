@@ -788,9 +788,13 @@ void psp_gx_flush_batch(void) {
     sceGuDrawArray(batch.ge_prim, GE_VERTEX_TYPE, batch.count, NULL, batch.start);
     frame_draws++;
     if (psp_gx_dump_pending) {
-        const GeVertex *v = batch.start;
-        OSReport("GE dump: draw of %d vertices, first: colour %08x uv %f %f pos %f %f %f\n", batch.count,
-                 (unsigned)v->color, (double)v->u, (double)v->v, (double)v->x, (double)v->y, (double)v->z);
+        int i;
+        OSReport("GE dump: draw of %d vertices\n", batch.count);
+        for (i = 0; i < batch.count && i < 8; i++) {
+            const GeVertex *v = batch.start + i;
+            OSReport("GE dump:   colour %08x uv %f %f pos %f %f %f\n", (unsigned)v->color, (double)v->u, (double)v->v,
+                     (double)v->x, (double)v->y, (double)v->z);
+        }
         psp_gx_dump_ge_state();
     }
 }
