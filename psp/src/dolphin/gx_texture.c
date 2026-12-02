@@ -360,16 +360,6 @@ static int clut_blocks(u32 bytes) {
     return (int)((bytes + 31) / 32);
 }
 
-/* Loads a palette into the GE. On hardware the first load of a frame can
- * leave the previous palette in place (the status window's background drew
- * with the HUD font's palette, cyan, unless the menu had loaded the same
- * palette just before it); PPSSPP never does. The load is sent twice, which
- * costs a few hundred bytes of transfer. */
-static void clut_load(int blocks, const void *entries) {
-    sceGuClutLoad(blocks, entries);
-    sceGuClutLoad(blocks, entries);
-}
-
 static void load_palette(const PspTexObj *t, int psm) {
     if (!palettes_ready) {
         init_palettes();
@@ -391,7 +381,7 @@ static void load_palette(const PspTexObj *t, int psm) {
         if (psp_gx_debug_mode == 2 && count <= 256 && wide_copy[slot] != NULL && wide_epoch[slot] == clut_ring_epoch &&
             wide_version[slot] == tlut_version[slot]) {
             sceGuClutMode(GU_PSM_8888, 0, 0xFF, 0);
-            clut_load(clut_blocks(count * 4), wide_copy[slot]);
+            sceGuClutLoad(clut_blocks(count * 4), wide_copy[slot]);
             return;
         }
         if (psp_gx_debug_mode == 2 && count <= 256 && clut_ring_used + 1024 <= CLUT_RING_BYTES) {
@@ -414,7 +404,7 @@ static void load_palette(const PspTexObj *t, int psm) {
             }
             sceKernelDcacheWritebackRange(dst, 1024);
             sceGuClutMode(GU_PSM_8888, 0, 0xFF, 0);
-            clut_load(clut_blocks(count * 4), dst);
+            sceGuClutLoad(clut_blocks(count * 4), dst);
             return;
         }
         sceGuClutMode(clut_psm, 0, 0xFF, 0);
@@ -432,17 +422,17 @@ static void load_palette(const PspTexObj *t, int psm) {
                 sceGuTexFlush();
                 sceGuTexSync();
             }
-            clut_load(clut_blocks(count * 2), clut);
+            sceGuClutLoad(clut_blocks(count * 2), clut);
         }
     } else if (t->format == GXL_I4) {
         sceGuClutMode(GU_PSM_8888, 0, 0xFF, 0);
-        clut_load(clut_blocks(sizeof(grey16)), grey16);
+        sceGuClutLoad(clut_blocks(sizeof(grey16)), grey16);
     } else if (t->format == GXL_IA4) {
         sceGuClutMode(GU_PSM_4444, 0, 0xFF, 0);
-        clut_load(clut_blocks(sizeof(ia4_palette)), ia4_palette);
+        sceGuClutLoad(clut_blocks(sizeof(ia4_palette)), ia4_palette);
     } else {
         sceGuClutMode(GU_PSM_8888, 0, 0xFF, 0);
-        clut_load(clut_blocks(sizeof(grey256)), grey256);
+        sceGuClutLoad(clut_blocks(sizeof(grey256)), grey256);
     }
 }
 
