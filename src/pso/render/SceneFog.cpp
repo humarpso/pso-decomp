@@ -1,4 +1,7 @@
 #define PSO_SDK_COMPACT_MATH
+#ifdef __PSP__
+#include "psp_render_tuning.h"
+#endif
 #include <dolphin/gx.h>
 #undef PSO_SDK_COMPACT_MATH
 #include "types.h"
@@ -57,6 +60,11 @@ void set_scene_fog_color(u32 color) {
 #pragma pop
 
 void set_scene_fog_distances(f32 start, f32 end) {
+#ifdef __PSP__
+    // Nearer on the PSP, where the scene draws less far (TScene.cpp).
+    start *= PSP_SCENE_DISTANCE;
+    end *= PSP_SCENE_DISTANCE;
+#endif
     scene_fog_start_distance = start;
     scene_fog_end_distance = end;
 }

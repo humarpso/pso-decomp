@@ -1,4 +1,5 @@
 #ifdef __PSP__
+#include "psp_render_tuning.h"
 extern "C" void psp_gx_defer_begin(void); // psp/src/dolphin/gx_draw.c
 extern "C" void psp_gx_defer_end(void);
 #endif
@@ -1492,6 +1493,9 @@ void TScene::cull_sections_within_map_radius() {
     }
     visible_section_count = 0;
     far2 = scene_material_root->radius * scene_material_root->radius;
+#ifdef __PSP__
+    far2 *= PSP_SCENE_DISTANCE * PSP_SCENE_DISTANCE;
+#endif
     push_matrix_from(identity_matrix);
     rotate_matrix_y(0, camera_ctrl_instance->yaw);
     rotate_vector_by_matrix(0, &up, &dir);
@@ -1649,6 +1653,9 @@ void TScene::cull_sections() {
     } else {
         s_near = 600.0f;
         s_far = scene_material_root->radius;
+#ifdef __PSP__
+        s_far *= PSP_SCENE_DISTANCE;
+#endif
     }
     visible_section_count = 0;
     push_matrix_from(identity_matrix);
