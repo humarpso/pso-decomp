@@ -165,7 +165,9 @@ BOOL DVDOpen(char *filename, DVDFileInfo *fileInfo) {
         OSReport("DVDOpen: cannot open %s (0x%08x)\n", path, (unsigned)fd);
         return FALSE;
     }
-    OSReport("DVDOpen: %s\n", path);
+#ifdef PSO_PSP_TRACE
+    OSReport("DVDOpen: %s\n", path); /* every open, 4-6 a file: a USB round trip each over PSPLink */
+#endif
     size = sceIoLseek(fd, 0, PSP_SEEK_END);
     memset(fileInfo, 0, sizeof(*fileInfo));
     fileInfo->startAddr = (u32)fd;

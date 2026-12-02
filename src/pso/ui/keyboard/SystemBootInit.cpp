@@ -249,6 +249,10 @@ void init_gx_lighting_defaults(void) {
     set_cull_none();
 }
 
+#ifdef __PSP__
+extern "C" void psp_card_choose_at_boot(void); // psp/src/dolphin/card.c
+#endif
+
 void init_game_systems(void) {
     VideoSystemConfig cfg;
     uaddr lo;
@@ -291,6 +295,9 @@ void init_game_systems(void) {
 #endif
     init_system_heap_and_global_allocator(start, hi - start);
     init_video_and_gx(&cfg);
+#ifdef __PSP__
+    psp_card_choose_at_boot(); // the save dialog on its own, before the loading starts
+#endif
     OSSetArenaLo(hi);
     texture_state_buffer = (GinjaTextureState *)xmalloc(0x4560);
     texture_surface_buffer = (GinjaSurfaceState *)xmalloc(0x73A0);

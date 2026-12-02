@@ -241,6 +241,24 @@ static s32 choose_card(void) {
     return CARD_RESULT_READY;
 }
 
+/* Whether the player was asked for the card (psp_card_choose_at_boot): once,
+ * at boot, alone on the screen; a mount after a cancel finds no card rather
+ * than asking again in the middle of the game's loading. */
+static BOOL card_asked;
+
+/* Asks the player for the card before the game loads anything (from
+ * init_game_systems, once the GE is up): the system dialog runs on its own,
+ * not over the game's loading screens. */
+void psp_card_choose_at_boot(void) {
+    if (image == NULL) {
+        CARDInit();
+    }
+    if (image != NULL && !slot_name[0] && !card_asked) {
+        card_asked = TRUE;
+        choose_card();
+    }
+}
+
 s32 CARDMountAsync(s32 chan, void *workArea, CARDCallback detachCallback, CARDCallback attachCallback) {
     s32 result;
     (void)workArea;
@@ -251,7 +269,14 @@ s32 CARDMountAsync(s32 chan, void *workArea, CARDCallback detachCallback, CARDCa
     if (chan != 0 || image == NULL) {
         return complete(chan, CARD_RESULT_NOCARD, attachCallback);
     }
-    result = slot_name[0] ? CARD_RESULT_READY : choose_card();
+    if (slot_name[0]) {
+        result = CARD_RESULT_READY;
+    } else if (card_asked) {
+        result = CARD_RESULT_NOCARD;
+    } else {
+        card_asked = TRUE;
+        result = choose_card();
+    }
     mounted = result == CARD_RESULT_READY;
     return complete(chan, result, attachCallback);
 }
