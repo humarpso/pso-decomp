@@ -274,6 +274,21 @@ static int clut_blocks(u32 bytes) {
     return (int)((bytes + 31) / 32);
 }
 
+/* Sends a palette to the GE unless it holds that very one already (the
+ * same copy, format and size within the current list: the copies live as
+ * long as the list, psp_gx_state_epoch). */
+static void set_clut(int clut_psm, int blocks, const void *entries) {
+    static const void *last;
+    static int last_psm = -1, last_blocks;
+    static u32 last_epoch;
+    if (entries == last && clut_psm == last_psm && blocks == last_blocks && last_epoch == psp_gx_state_epoch) {
+        return;
+    }
+    last = entries, last_psm = clut_psm, last_blocks = blocks, last_epoch = psp_gx_state_epoch;
+    sceGuClutMode(clut_psm, 0, 0xFF, 0);
+    sceGuClutLoad(blocks, entries);
+}
+
 static void load_palette(const PspTexObj *t, int psm) {
     if (!palettes_ready) {
         init_palettes();
@@ -289,26 +304,25 @@ static void load_palette(const PspTexObj *t, int psm) {
         if (count > 512) {
             count = 512; /* the GE's palette memory: 1 KB */
         }
-        sceGuClutMode(clut_psm, 0, 0xFF, 0);
-        sceGuClutLoad(clut_blocks(count * 2), frame_copy(slot, p->entries, count * 2));
+        set_clut(clut_psm, clut_blocks(count * 2), frame_copy(slot, p->entries, count * 2));
     } else if (t->format == GXL_I4) {
-        sceGuClutMode(GU_PSM_8888, 0, 0xFF, 0);
-        sceGuClutLoad(clut_blocks(sizeof(grey16)), grey16);
+        set_clut(GU_PSM_8888, clut_blocks(sizeof(grey16)), grey16);
     } else if (t->format == GXL_IA4) {
-        sceGuClutMode(GU_PSM_4444, 0, 0xFF, 0);
-        sceGuClutLoad(clut_blocks(sizeof(ia4_palette)), ia4_palette);
+        set_clut(GU_PSM_4444, clut_blocks(sizeof(ia4_palette)), ia4_palette);
     } else {
-        sceGuClutMode(GU_PSM_8888, 0, 0xFF, 0);
-        sceGuClutLoad(clut_blocks(sizeof(grey256)), grey256);
+        set_clut(GU_PSM_8888, clut_blocks(sizeof(grey256)), grey256);
     }
 }
 
 /* A texture's GE setup (mode, each level's address, width and size,
  * filter, wrap, level mode), worked out once per texture object and sent
- * as raw commands with one texture cache flush at the end. pspGu's
- * sceGuTexMode and sceGuTexImage each flush the cache: a mipmapped texture
- * flushed it up to nine times a bind, and the GE then read its texels from
- * RAM again, slowing the CPU's own memory accesses too. */
+ * as raw commands. pspGu's sceGuTexMode and sceGuTexImage each flush the
+ * GE's texture cache: a mipmapped texture flushed it up to nine times a
+ * bind, some 660 binds a frame, and the GE read its texels from RAM again
+ * each time, slowing the CPU's own memory accesses too. The cache holds
+ * texels by address, and texture memory changes only when the game loads
+ * textures, which it follows with GXInvalidateTexAll (the frame's start
+ * flushes it too): binds flush nothing. */
 #define BIND_CACHE 128
 #define BIND_COMMANDS (4 + 3 * GXL_MAX_LEVELS + 2)
 typedef struct {
@@ -354,7 +368,6 @@ static const BindEntry *bind_commands(const PspTexObj *t) {
         bias = bias < -128 ? -128 : bias > 127 ? 127 : bias;
         *c++ = 0xC8u << 24 | ((u32)bias & 0xFF) << 16 | GU_TEXTURE_AUTO;
     }
-    *c++ = 0xCBu << 24; /* texture cache flush */
     e->count = (u8)(c - e->command);
     e->paletted = layout.psm == PSPL_T4 || layout.psm == PSPL_T8 || layout.psm == PSPL_T16;
     e->psm = (u8)layout.psm;
@@ -372,6 +385,9 @@ static void bind(const PspTexObj *t) {
     e = bind_commands(t);
     for (i = 0; i < e->count; i++) {
         sceGuSendCommandi((int)(e->command[i] >> 24), (int)(e->command[i] & 0xFFFFFF));
+    }
+    if (psp_gx_experiment == 3) {
+        sceGuTexFlush(); /* experiment: the flush every bind, as before */
     }
     frame_binds++;
     /* The palette last, after the texture's setup (its cache flush among
