@@ -360,7 +360,7 @@ static u32 size_exp(u32 v) {
 typedef struct {
     const void *image;
     u32 bytes, offset, last_frame, check;
-    u8 used, changes;
+    u8 used, changes, stale;
 } VramEntry;
 
 static VramEntry vram_entries[VRAM_ENTRIES];
@@ -401,6 +401,18 @@ void psp_gx_vram_textures_reset(void) {
     vram_cursor = PSP_VRAM_TEXTURES_START;
     vram_rehash();
     bound_valid = 0;
+}
+
+/* os.c's DCFlushRange and the like: the memory changed for the GPU. */
+void psp_gx_texture_memory_written(const void *addr, u32 bytes) {
+    uaddr a = (uaddr)addr, b = a + bytes;
+    int i;
+    for (i = 0; i < VRAM_ENTRIES; i++) {
+        VramEntry *e = &vram_entries[i];
+        if (e->used && (uaddr)e->image < b && (uaddr)e->image + e->bytes > a) {
+            e->stale = 1;
+        }
+    }
 }
 
 static VramEntry *vram_find(const void *image) {
@@ -503,6 +515,18 @@ static uaddr vram_texture(const void *image, u32 bytes) {
     bound_vram = NULL;
     e = vram_find(image);
     if (e != NULL && e->bytes == bytes) {
+        if (e->stale) {
+            /* rewritten: copied again unless the GE may still read the copy
+             * this frame, which then draws from RAM */
+            if (e->last_frame == psp_gx_frame_count || vram_copied + bytes > VRAM_COPY_BUDGET) {
+                return (uaddr)image;
+            }
+            vram_copy(e);
+            e->stale = 0;
+            e->last_frame = psp_gx_frame_count;
+            bound_vram = e;
+            return 0x04000000u + e->offset;
+        }
         if (e->last_frame != psp_gx_frame_count) {
             if (vram_check(image, bytes) != e->check) {
                 if (++e->changes >= 2 || vram_copied + bytes > VRAM_COPY_BUDGET) {

@@ -227,24 +227,34 @@ BOOL OSRestoreInterrupts(BOOL level) {
  * the CPU's data next to the range.
  * ------------------------------------------------------------------------- */
 
+/* The game flushes, stores or invalidates memory it wrote for the GPU (a
+ * texture it drew text into, one it loaded from disc): textures copied to
+ * VRAM from there are stale (gx_texture.c). */
+void psp_gx_texture_memory_written(const void *addr, u32 bytes);
+
 void DCFlushRange(void *addr, u32 nBytes) {
     sceKernelDcacheWritebackInvalidateRange(addr, nBytes);
+    psp_gx_texture_memory_written(addr, nBytes);
 }
 
 void DCFlushRangeNoSync(void *addr, u32 nBytes) {
     sceKernelDcacheWritebackInvalidateRange(addr, nBytes);
+    psp_gx_texture_memory_written(addr, nBytes);
 }
 
 void DCStoreRange(void *addr, u32 nBytes) {
     sceKernelDcacheWritebackRange(addr, nBytes);
+    psp_gx_texture_memory_written(addr, nBytes);
 }
 
 void DCStoreRangeNoSync(void *addr, u32 nBytes) {
     sceKernelDcacheWritebackRange(addr, nBytes);
+    psp_gx_texture_memory_written(addr, nBytes);
 }
 
 void DCInvalidateRange(void *addr, u32 nBytes) {
     sceKernelDcacheWritebackInvalidateRange(addr, nBytes);
+    psp_gx_texture_memory_written(addr, nBytes);
 }
 
 /* The locked cache is a scratch area the game only enables. */
