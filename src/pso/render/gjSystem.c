@@ -10,6 +10,9 @@
 #include "pso/math/AngleLookup.h"
 #include <math.h>
 #include <dolphin/os.h>
+#ifdef __PSP__
+#include "psp_profile.h"
+#endif
 #include <dolphin/os/OSCache.h>
 #include <dolphin/vi.h>
 #include <dolphin/gx.h>
@@ -77,9 +80,11 @@ void present_frame_and_wait_vsync(void) {
     // into a free buffer meanwhile (gx.c), so a late frame waits for nothing.
     (void)level;
     VIFlush();
+    PSP_PROF_PUSH("vi: frame pacing wait");
     while (VIGetRetraceCount() < last_present_retrace_count + video_present_interval_retraces) {
         VIWaitForRetrace();
     }
+    PSP_PROF_POP();
     last_present_retrace_count = VIGetRetraceCount();
 #else
     level = OSDisableInterrupts();

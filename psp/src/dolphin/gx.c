@@ -69,12 +69,14 @@ static u32 psp_gx_swap_vcount;
  *
  * pspGu tells the GE how far a direct list goes (sceGeListUpdateStallAddr)
  * after every draw and list call: a system call each, ~800 a frame. Here the
- * GE is told only once KICK_BYTES more of the list are ready, and always at
+ * GE is told only once KICK_BYTES more of the list are ready (1 KB: some 30
+ * model draws, so it keeps up with the CPU instead of catching up at the
+ * frame's end), and always at
  * the list's end (finish). It only ever runs later than it did, never ahead
  * of the CPU, so what it reads is still there.
  * ------------------------------------------------------------------------- */
 
-#define KICK_BYTES (8u << 10)
+#define KICK_BYTES (1u << 10)
 static int kick_force;
 static const u8 *kicked;
 

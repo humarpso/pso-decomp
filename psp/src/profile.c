@@ -56,8 +56,21 @@ static Zone *find(const char *kind, const char *name) {
     return NULL;
 }
 
+/* The main thread's stack (psp_prof_frame learns it): zones from other
+ * threads (CRI's, the DVD's) would corrupt the stack of open zones. Until
+ * the first frame every thread counts. */
+static unsigned int main_stack_lo, main_stack_hi;
+
+static int on_main_thread(void) {
+    unsigned int sp = (unsigned int)__builtin_frame_address(0);
+    return main_stack_hi == 0 || (sp >= main_stack_lo && sp < main_stack_hi);
+}
+
 void psp_prof_push(const char *kind, const char *name) {
     Open *o;
+    if (!on_main_thread()) {
+        return;
+    }
     if (depth >= MAX_DEPTH) {
         depth++;
         return;
@@ -71,6 +84,9 @@ void psp_prof_push(const char *kind, const char *name) {
 void psp_prof_pop(void) {
     Open *o;
     unsigned int dt;
+    if (!on_main_thread()) {
+        return;
+    }
     if (depth <= 0) {
         return;
     }
@@ -143,6 +159,14 @@ static void report(void) {
 
 void psp_prof_frame(void) {
     unsigned int now = sceKernelGetSystemTimeLow();
+    if (main_stack_hi == 0) {
+        SceKernelThreadInfo info;
+        info.size = sizeof(info);
+        if (sceKernelReferThreadStatus(sceKernelGetThreadId(), &info) >= 0) {
+            main_stack_lo = (unsigned int)info.stack;
+            main_stack_hi = main_stack_lo + (unsigned int)info.stackSize;
+        }
+    }
     if (frame_start != 0) {
         frame_us += now - frame_start;
         if (++frames == REPORT_FRAMES) {

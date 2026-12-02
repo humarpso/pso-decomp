@@ -62,10 +62,10 @@ void VIConfigure(const GXRenderModeObj *rm) {
 void VIFlush(void) {
 }
 
+/* Not a profiler zone: CRI's ADX vblank thread waits here too, and zones
+ * are the main thread's (gjSystem.c times the frame pacing wait). */
 void VIWaitForRetrace(void) {
-    PSP_PROF_PUSH("vi: wait for vblank");
     sceDisplayWaitVblankStart();
-    PSP_PROF_POP();
 }
 
 u32 VIGetRetraceCount(void) {
