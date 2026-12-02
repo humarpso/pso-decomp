@@ -38,9 +38,12 @@ MAX_LEVELS = 8
 
 # Files (fnmatch on the lower-case base name) whose large textures are halved,
 # and from which size: a texture is halved when its longer side is at least
-# HALVE_FROM and its shorter at least HALVE_MIN.
+# HALVE_FROM and its shorter at least HALVE_MIN, and halved again when its
+# longer side was at least HALVE_TWICE_FROM (256 becomes 64, 512 becomes 128:
+# a sixteenth of the memory).
 HALVED_FILES = ("map_*.gvm", "gsl_*.gsl", "*.bml")
 HALVE_FROM = 128
+HALVE_TWICE_FROM = 256
 HALVE_MIN = 16
 _halving = False
 
@@ -103,7 +106,10 @@ def convert_gvrt_body(body: bytes) -> bytes:
     lib = _texconv()
     src = body[8:]
     if _halving and max(width, height) >= HALVE_FROM and min(width, height) >= HALVE_MIN:
+        twice = max(width, height) >= HALVE_TWICE_FROM and min(width, height) >= 2 * HALVE_MIN
         width, height, src = _halved(lib, gx_format, width, height, bool(fmt_word & 0x100), src)
+        if twice:
+            width, height, src = _halved(lib, gx_format, width, height, bool(fmt_word & 0x100), src)
     levels = _full_chain(width, height) if fmt_word & 0x100 else 1
     size = lib.texconv_size(gx_format, width, height, levels)
     out = ctypes.create_string_buffer(size)
@@ -180,7 +186,7 @@ def convert_texture_data(data: bytes) -> bytes | None:
 # Converters (archives that hold textures: archives.py)
 # ---------------------------------------------------------------------------
 
-@converter("texture", ["*.gvm", "*.gvr", "*.gvp"], version=2)
+@converter("texture", ["*.gvm", "*.gvr", "*.gvp"], version=3)
 def texture_file(rel: str, data: bytes):
     """GVM/GVR/GVP texture files."""
     with halving_for(rel):

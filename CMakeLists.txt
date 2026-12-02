@@ -211,6 +211,12 @@ if(PSO_PSP_LTO)
     target_compile_options(pso_code_settings INTERFACE -flto=auto)
 endif()
 
+# Testing builds: new characters start at level 200 with every stat at 9999.
+option(PSO_PSP_GODMODE "New characters start at level 200 with all stats at 9999" OFF)
+if(PSO_PSP_GODMODE)
+    target_compile_definitions(pso_code_settings INTERFACE PSO_PSP_GODMODE)
+endif()
+
 # The game's main() becomes pso_main(); psp/src/main.cpp is the PSP entry point.
 target_compile_definitions(pso_game PRIVATE main=pso_main)
 

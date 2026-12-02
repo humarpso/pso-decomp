@@ -32,7 +32,11 @@ void psp_musyx_reserve_memory(void); /* audio/musyx_sas.c */
 
 #define ARENA_ALIGN 32
 #define ARENA_MAX (48u << 20)
-#define KERNEL_MARGIN (640u << 10) /* thread stacks and modules came to under 450 KB */
+/* Left to the kernel outside the arena: thread stacks and modules came to
+ * under 450 KB; NET_RESERVE more for the Wi-Fi modules and sceNet's pool,
+ * kept in offline play too, so both modes run with the same memory. */
+#define NET_RESERVE (1536u << 10)
+#define KERNEL_MARGIN ((640u << 10) + NET_RESERVE)
 
 static void *arena_lo;
 static void *arena_hi;
