@@ -202,7 +202,13 @@ def build_block(prims, frac: int) -> bytes:
         for v in verts:
             attrs |= set(v)
     has_tex, has_clr, has_nrm = ATTR_TEX0 in attrs, ATTR_CLR0 in attrs, ATTR_NRM in attrs
-    tex_float = has_tex and any(v[ATTR_TEX0][0] == "f" for _, verts in prims for v in verts)
+    # The GE reads 16-bit texture coordinates unsigned: a negative GX
+    # coordinate would read as one far away (a triangle across zero spreads
+    # its texture over hundreds of repeats: a smear of one colour). Blocks
+    # with negative coordinates use floats.
+    tex_float = has_tex and any(
+        v[ATTR_TEX0][0] == "f" or v[ATTR_TEX0][1] < 0 or v[ATTR_TEX0][2] < 0
+        for _, verts in prims for v in verts if ATTR_TEX0 in v)
 
     def pack(v) -> bytes:
         out = bytearray()

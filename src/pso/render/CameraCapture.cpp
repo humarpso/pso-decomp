@@ -373,6 +373,14 @@ void draw_screen_quad(u32 argb, s32 cropped, f32 border) {
 s32 is_shadow_pass_active() {
     s32 active;
     s32 client_id;
+#ifdef __PSP__
+    // No real-time shadow map on the PSP: the pass draws the player again
+    // into a texture copied from the frame (GXCopyTex), too much for the GE,
+    // and its projection onto the ground went wrong. Everything shadow-map
+    // related asks here, and the game draws without one already (online,
+    // with other players about).
+    return 0;
+#endif
     active = 1;
     if (!is_shadow_pass_requested()) {
         return 0;
