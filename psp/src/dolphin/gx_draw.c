@@ -733,12 +733,60 @@ void psp_gx_draw_stats(u32 *draws, u32 *prims) {
 #define UI_CENTRE_ZONE 100.0f /* layout pixels either side of the centre that stay put */
 #define UI_ANCHOR_DEPTH 32
 
+static int ui_anchor_depth;
+static int ui_anchor_enabled; /* TMainTask::render_ui's trees only */
 static struct {
     s8 decided;
     f32 offset;
+    const void *owner;
 } ui_anchor[UI_ANCHOR_DEPTH];
-static int ui_anchor_depth;
-static int ui_anchor_enabled; /* TMainTask::render_ui's trees only */
+
+/* The shift each object last drew with (psp_ui_anchor_of): effects spawned
+ * at an object's layout position move with it. */
+#define UI_ANCHOR_MEMORY 32
+static struct {
+    const void *owner;
+    f32 offset;
+} ui_anchor_memory[UI_ANCHOR_MEMORY];
+static int ui_anchor_memory_next;
+
+static void remember_anchor(const void *owner, f32 offset) {
+    int i;
+    if (owner == NULL) {
+        return;
+    }
+    for (i = 0; i < UI_ANCHOR_MEMORY; i++) {
+        if (ui_anchor_memory[i].owner == owner) {
+            ui_anchor_memory[i].offset = offset;
+            return;
+        }
+    }
+    ui_anchor_memory[ui_anchor_memory_next].owner = owner;
+    ui_anchor_memory[ui_anchor_memory_next].offset = offset;
+    ui_anchor_memory_next = (ui_anchor_memory_next + 1) % UI_ANCHOR_MEMORY;
+}
+
+float psp_ui_anchor_of(const void *object) {
+    int i;
+    for (i = 0; i < UI_ANCHOR_MEMORY; i++) {
+        if (ui_anchor_memory[i].owner == object) {
+            return ui_anchor_memory[i].offset;
+        }
+    }
+    return 0.0f;
+}
+
+static void decide_anchor(f32 offset) {
+    ui_anchor[ui_anchor_depth - 1].decided = 1;
+    ui_anchor[ui_anchor_depth - 1].offset = offset;
+    remember_anchor(ui_anchor[ui_anchor_depth - 1].owner, offset);
+}
+
+void psp_ui_anchor_fix(float offset) {
+    if (ui_anchor_enabled && ui_anchor_depth > 0 && ui_anchor_depth <= UI_ANCHOR_DEPTH) {
+        decide_anchor(offset);
+    }
+}
 
 void psp_ui_anchor_enable(int on) {
     ui_anchor_enabled = on;
@@ -749,13 +797,18 @@ static f32 ui_extra(void) {
     return 0.5f * 640.0f * ((480.0f / 272.0f) / (640.0f / 480.0f) - 1.0f);
 }
 
-void psp_ui_anchor_push(void) {
+void psp_ui_anchor_push(const void *owner) {
     if (ui_anchor_depth < UI_ANCHOR_DEPTH) {
         if (ui_anchor_depth > 0 && ui_anchor[ui_anchor_depth - 1].decided) {
             ui_anchor[ui_anchor_depth] = ui_anchor[ui_anchor_depth - 1];
+            ui_anchor[ui_anchor_depth].owner = owner;
+            if (ui_anchor_enabled) {
+                remember_anchor(owner, ui_anchor[ui_anchor_depth].offset);
+            }
         } else {
             ui_anchor[ui_anchor_depth].decided = 0;
             ui_anchor[ui_anchor_depth].offset = 0.0f;
+            ui_anchor[ui_anchor_depth].owner = owner;
         }
     }
     ui_anchor_depth++;
@@ -798,6 +851,12 @@ static void anchor_screen_primitive(void) {
         for (i = 0; i < prim.out_count; i++) {
             v[i].x = (320.0f + (v[i].x / v[i].z - 320.0f) * stretch) * v[i].z;
         }
+        /* An object with a backdrop across the screen keeps the rest of
+         * its drawing (and its children's) centred. */
+        if (ui_anchor_enabled && ui_anchor_depth > 0 && ui_anchor_depth <= UI_ANCHOR_DEPTH &&
+            !ui_anchor[ui_anchor_depth - 1].decided) {
+            decide_anchor(0.0f);
+        }
         return;
     }
     if (!ui_anchor_enabled || ui_anchor_depth <= 0 || ui_anchor_depth > UI_ANCHOR_DEPTH) {
@@ -805,10 +864,9 @@ static void anchor_screen_primitive(void) {
     }
     if (!ui_anchor[ui_anchor_depth - 1].decided) {
         f32 centre = 0.5f * (lo + hi);
-        ui_anchor[ui_anchor_depth - 1].decided = 1;
-        ui_anchor[ui_anchor_depth - 1].offset = centre < 320.0f - UI_CENTRE_ZONE   ? -ui_extra()
-                                                : centre > 320.0f + UI_CENTRE_ZONE ? ui_extra()
-                                                                                   : 0.0f;
+        decide_anchor(centre < 320.0f - UI_CENTRE_ZONE   ? -ui_extra()
+                      : centre > 320.0f + UI_CENTRE_ZONE ? ui_extra()
+                                                         : 0.0f);
     }
     offset = ui_anchor[ui_anchor_depth - 1].offset;
     if (offset != 0.0f) {

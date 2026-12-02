@@ -1,3 +1,6 @@
+#ifdef __PSP__
+#include "psp_widescreen.h"
+#endif
 #include "pso/render/ColorLineList.h"
 #include "pso/ui/font/TNECFontEORFunction.h"
 #include "pso/system/SoundEffect.h"
@@ -517,6 +520,9 @@ void TWindowKeyBoardSoft::spawn_key_effect(s32 col, s32 row) {
         kind = 6;
         break;
     }
+#ifdef __PSP__
+    pos.x += psp_ui_anchor_of(this);
+#endif
     TWindowEffectLight::create(&pos, kind, local_client_id);
 }
 #pragma pop

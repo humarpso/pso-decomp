@@ -1,3 +1,6 @@
+#ifdef __PSP__
+#include "psp_widescreen.h"
+#endif
 #include "pso/effect/sprite/TQuadSpriteSclColRot.h"
 #include "pso/system/memory.h"
 #include "pso/system/SoundEffect.h"
@@ -163,6 +166,9 @@ void TWindowFukidasi::run_task() {
 void TWindowFukidasi::render() {
     f32 off[2];
     WindowDrawContext *v;
+#ifdef __PSP__
+    psp_ui_anchor_fix(0.0f); // over a 3D position, not a side of the screen
+#endif
     switch (state) {
     case 0:
         project_anchor(NULL, head_position);
@@ -770,6 +776,9 @@ s32 TWindowFukidasi::project_anchor(Vec *pos, f32 *out) {
     push_matrix();
     project_world_to_screen(0, pos, out);
     pop_matrix();
+#ifdef __PSP__
+    out[0] = psp_layout_x_from_screen(out[0]);
+#endif
     if (is_split_screen()) {
         out[0] -= (f32)TCameraCtrl::get_viewport_x();
         out[0] /= TCameraCtrl::get_view_scale();

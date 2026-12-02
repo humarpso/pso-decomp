@@ -5,6 +5,10 @@
 #include "pso/object/base/TObjMotion.h"
 #include "pso/render/TextureState.h"
 #include "pso/system/ArrayCount.h"
+#ifdef __PSP__
+#include <string.h>
+#include "psp_widescreen.h"
+#endif
 
 
 extern TitleBackgroundTile title_background_tiles[8];
@@ -29,6 +33,31 @@ void draw_title_background_quads(NJS_TEXLIST *texture_list, s32 tex_base, s32 co
         q[5] = 0.0f;
         q[6] = 1.0f;
         q[7] = 1.0f;
+#ifdef __PSP__
+        if (mode == 1) {
+            // The title's backdrop fills the 16:9 screen.
+            q[0] = psp_layout_x_from_screen(q[0]);
+            q[2] = psp_layout_x_from_screen(q[2]);
+        } else {
+            // A logo keeps its size; its edge's colour (the white around
+            // it) fills the sides: the outermost texels stretched out.
+            f32 side[8];
+            memcpy(side, q, sizeof(side));
+            if (q[0] <= 0.0f) {
+                side[0] = psp_layout_x_from_screen(0.0f);
+                side[2] = 0.0f;
+                side[6] = 0.5f / (f32)title_background_tiles[i].w;
+                draw_textured_quad_at_depth(side, -1.0f / depth);
+            }
+            memcpy(side, q, sizeof(side));
+            if (q[2] >= 640.0f) {
+                side[0] = 640.0f;
+                side[2] = psp_layout_x_from_screen(640.0f);
+                side[4] = 1.0f - 0.5f / (f32)title_background_tiles[i].w;
+                draw_textured_quad_at_depth(side, -1.0f / depth);
+            }
+        }
+#endif
         draw_textured_quad_at_depth(q, -1.0f / depth);
     }
     end_screen_draw();

@@ -1,3 +1,6 @@
+#ifdef __PSP__
+#include "psp_widescreen.h"
+#endif
 #include "pso/ui/window/WindowSpritePart.h"
 #include "pso/player/Palettex.h"
 #include "types.h"
@@ -354,6 +357,9 @@ void spawn_action_palette_slot_light(TWindowActionPalette *palette, s32 slot) {
         pt.x = 0.5f * e->w + (palette->frame_position[0] + e->x);
         pt.y = 0.5f * e->h + (palette->frame_position[1] + e->y);
     }
+#ifdef __PSP__
+    pt.x += psp_ui_anchor_of(palette);
+#endif
     TWindowEffectLight::create(&pt, kind, palette->client_index);
 }
 #pragma pop

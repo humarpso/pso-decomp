@@ -1,3 +1,6 @@
+#ifdef __PSP__
+#include "psp_widescreen.h"
+#endif
 #include "pso/ui/window/TWindowBase.h"
 #include "pso/ui/window/TWindowEffectLight.h"
 #include "pso/camera/TCameraCtrl.h"
@@ -52,6 +55,9 @@ void TWindowEffectLight::run_task() {
 void TWindowEffectLight::render() {
   if (is_window_display_enabled() && (!is_split_screen() || ((s32)this->player_id == (s32)TCameraCtrl::get_nth_view_player_id(TCameraCtrl::get_camera_no()))))
   {
+#ifdef __PSP__
+    psp_ui_anchor_fix(0.0f); // placed with its spawner's shift (psp_ui_anchor_of)
+#endif
     begin_effect_render();
     TCameraCtrl::restore_full_screen_view();
     set_additive_blend();

@@ -1,3 +1,6 @@
+#ifdef __PSP__
+#include "psp_widescreen.h"
+#endif
 #include "pso/ui/font/TFontSmallHelp.h"
 #include "pso/ui/window/SmallFontText.h"
 #include "types.h"
@@ -54,6 +57,9 @@ void TFontSmallHelp::render() {
     TObjPlayer *player;
     f32 fade;
     u32 rgba;
+#ifdef __PSP__
+    psp_ui_anchor_fix(0.0f); // over a 3D position
+#endif
 
     player = get_player_by_client_id(player_id);
     if (player != NULL && player->is_body_collision_inactive()) {
@@ -87,6 +93,9 @@ void TFontSmallHelp::render() {
     push_matrix();
     project_world_to_screen(NULL, &pos, screen);
     pop_matrix();
+#ifdef __PSP__
+    screen[0] = psp_layout_x_from_screen(screen[0]);
+#endif
     if (is_split_screen()) {
         screen[0] -= (f32)TCameraCtrl::get_viewport_x();
         screen[0] /= TCameraCtrl::get_view_scale();

@@ -153,7 +153,7 @@ void TObject::run_tasks() {
 #ifdef __PSP__
 // Each object's 2D drawing keeps to one side of the 16:9 screen, its
 // children's with it (psp/src/dolphin/gx_draw.c).
-extern "C" void psp_ui_anchor_push(void);
+extern "C" void psp_ui_anchor_push(const void *owner);
 extern "C" void psp_ui_anchor_pop(void);
 extern "C" void psp_ui_anchor_enable(int on);
 #endif
@@ -162,7 +162,7 @@ void TObject::render_nodes() {
     for (TObject *child = this->m_down; child != NULL; child = child->m_next) {
         if (!(child->m_flags & DISALLOW_RENDER)) {
 #ifdef __PSP__
-            psp_ui_anchor_push();
+            psp_ui_anchor_push(child);
 #endif
             PSP_PROF_PUSH_KIND("render", child->m_name);
             child->render();

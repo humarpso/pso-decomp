@@ -1,3 +1,6 @@
+#ifdef __PSP__
+#include "psp_widescreen.h"
+#endif
 #include "types.h"
 #include "pso/system/MatrixStack.h"
 #include "pso/player/TObjPlayer.h"
@@ -62,6 +65,9 @@ void TFontSmallTask::render() {
     f32 fade;
     f32 scale;
     char *cursor;
+#ifdef __PSP__
+    psp_ui_anchor_fix(0.0f); // over a 3D position
+#endif
 
     if (active == 0) {
         return;
@@ -95,6 +101,9 @@ void TFontSmallTask::render() {
     push_matrix();
     project_world_to_screen(0, &position, screen);
     pop_matrix();
+#ifdef __PSP__
+    screen[0] = psp_layout_x_from_screen(screen[0]);
+#endif
     if (is_split_screen()) {
         screen[0] -= (f32)TCameraCtrl::get_viewport_x();
         screen[0] /= TCameraCtrl::get_view_scale();
