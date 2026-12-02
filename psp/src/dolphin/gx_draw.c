@@ -75,6 +75,18 @@ typedef struct {
     u8 in[4];          /* GXSetTevColorIn */
 } TevStage;
 
+
+/* The GE reads textures, palettes, vertices and lists straight from memory,
+ * and with GU_DIRECT it starts each draw as soon as it is queued. The CPU's
+ * data cache writes back lazily, so anything the game wrote (decompressed
+ * texels, palettes, per-frame vertex colours) may still be only in the cache
+ * when the GE reads it: stale data on a real PSP, while PPSSPP, which has no
+ * cache, shows it right. The cache is 16 KB, so writing all of it back before
+ * each draw costs a few microseconds and covers whatever the game forgot. */
+void psp_gx_writeback_for_ge(void) {
+    sceKernelDcacheWritebackAll();
+}
+
 static u8 vcd[MAX_ATTR];
 static AttrFormat vat[NUM_FORMATS][MAX_ATTR];
 static const u8 *arrays[MAX_ATTR];
@@ -774,7 +786,7 @@ void psp_gx_flush_batch(void) {
         return;
     }
     batch.valid = 0;
-    sceKernelDcacheWritebackRange(batch.start, (u32)batch.count * sizeof(GeVertex));
+    psp_gx_writeback_for_ge();
     sceGuDrawArray(batch.ge_prim, GE_VERTEX_TYPE, batch.count, NULL, batch.start);
     frame_draws++;
 }
@@ -974,7 +986,7 @@ static void draw_collected(void) {
         /* Strips and fans cannot be joined; per-vertex matrices draw with
          * an identity model matrix. */
         psp_gx_flush_batch();
-        sceKernelDcacheWritebackRange(prim.out, (u32)prim.out_count * sizeof(GeVertex));
+        psp_gx_writeback_for_ge();
         restore_cpu_state();
         apply_state(has_normals);
         if (prim.matrix_per_vertex) {
@@ -1263,10 +1275,8 @@ static void call_ge_list(PspGeList *h) {
     int state, lighting_changed;
     PSP_PROF_PUSH("gx: GE list call");
     psp_gx_flush_batch();
-    if (!h->flushed) {
-        h->flushed = 1;
-        sceKernelDcacheWritebackRange(h, h->size);
-    }
+    h->flushed = 1;
+    psp_gx_writeback_for_ge();
     psp_gx_reserve_list();
     restore_cpu_state();
     state = apply_state(h->flags & GE_LIST_NORMAL);
