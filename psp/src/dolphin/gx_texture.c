@@ -446,7 +446,10 @@ static void bind(const PspTexObj *t) {
     if (t->indexed) {
         watch_image(t);
     }
-    if (layout.psm == PSPL_T4 || layout.psm == PSPL_T8 || layout.psm == PSPL_T16) {
+    if ((layout.psm == PSPL_T4 || layout.psm == PSPL_T8 || layout.psm == PSPL_T16) && psp_gx_debug_mode != 6) {
+        if (psp_gx_debug_mode == 5) {
+            psp_gx_drain(); /* diagnostic: the GE idle before the palette load */
+        }
         load_palette(t, layout.psm);
     }
     sceGuTexMode(layout.psm == PSPL_DXT1 ? GU_PSM_DXT1 : layout.psm, layout.levels - 1, 0, layout.swizzled);
@@ -458,6 +461,9 @@ static void bind(const PspTexObj *t) {
     sceGuTexWrap(psp_wrap(t->wrap_s), psp_wrap(t->wrap_t));
     if (layout.levels > 1) {
         sceGuTexLevelMode(GU_TEXTURE_AUTO, t->lod_bias);
+    }
+    if ((layout.psm == PSPL_T4 || layout.psm == PSPL_T8 || layout.psm == PSPL_T16) && psp_gx_debug_mode == 6) {
+        load_palette(t, layout.psm); /* diagnostic: the palette load last, just before the draw */
     }
 }
 

@@ -85,8 +85,9 @@ void psp_gx_dump_ge_state(void) {
 }
 
 static void debug_mode_input(void) {
-    static const char *const names[5] = {"off", "cache writeback before draws", "palettes as 8888",
-                                         "texture flush and rebind before draws", "texture flush before palette loads"};
+    static const char *const names[7] = {"off", "cache writeback before draws", "palettes as 8888",
+                                         "texture flush and rebind before draws", "texture flush before palette loads",
+                                         "GE idle before palette loads", "palette load last in the texture setup"};
     static int held, dump_held;
     SceCtrlData ctrl;
     const unsigned combo = PSP_CTRL_LTRIGGER | PSP_CTRL_RTRIGGER | PSP_CTRL_SELECT;
@@ -106,7 +107,7 @@ static void debug_mode_input(void) {
     dump_held = down;
     down = (ctrl.Buttons & combo) == combo;
     if (down && !held) {
-        psp_gx_debug_mode = (psp_gx_debug_mode + 1) % 5;
+        psp_gx_debug_mode = (psp_gx_debug_mode + 1) % 7;
         psp_gx_reports_quiet = 1;
         OSReport("GX debug mode %d: %s\n", psp_gx_debug_mode, names[psp_gx_debug_mode]);
     }
@@ -170,6 +171,11 @@ static void swap_buffers(void) {
     queued_index = draw_index;
     draw_index = next;
     draw_buffer = (void *)frame_buffers[draw_index];
+}
+
+void psp_gx_drain(void) {
+    finish_list();
+    begin_list(); /* the vertex ring keeps its contents: queued draws still read them */
 }
 
 /* Draws what the list holds so far and starts it again, within the frame. */

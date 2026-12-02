@@ -73,6 +73,9 @@ extern u32 psp_gx_state_epoch;
  * flush and texture rebind before every draw, 4 texture cache flush before
  * every palette load. */
 extern int psp_gx_debug_mode;
+/* gx.c: draws the list so far and waits for the GE, keeping the vertices
+ * (diagnostic mode 5). */
+void psp_gx_drain(void);
 /* gx_texture.c: logs palettes and indexed textures that change in memory
  * without being loaded again (a diagnostic, every few frames). */
 void psp_gx_watch_memory(void);
