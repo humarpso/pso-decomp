@@ -121,6 +121,14 @@ NO_TRACE void __cyg_profile_func_exit(void *fn, void *site) {
 
 /* Up to n call sites (module offsets) of the main thread's innermost game
  * functions, innermost first; 0 when called from another thread. */
+/* The latest function entered (any thread), its call site and the entry
+ * count: the loading spinner shows them on screen when the log goes quiet. */
+NO_TRACE void psp_trace_state(unsigned int *fn, unsigned int *site, unsigned int *count) {
+    *fn = offset(last_fn);
+    *site = offset(last_site);
+    *count = calls;
+}
+
 NO_TRACE int psp_trace_callers(unsigned int *out, int n) {
     unsigned int sp = (unsigned int)__builtin_frame_address(0);
     int i = 0;

@@ -32,26 +32,56 @@ static const signed char dot_offset[DOTS][2] = {
     {0, -11}, {8, -8}, {11, 0}, {8, 8}, {0, 11}, {-8, 8}, {-11, 0}, {-8, -8},
 };
 
-static void fill(void *top, int stride, int format, int x, int y, unsigned int rgb) {
+static void fill_size(void *top, int stride, int format, int x, int y, int size, unsigned int rgb) {
     int i, j;
     if (format == PSP_DISPLAY_PIXEL_FORMAT_8888) {
         unsigned int *p = (unsigned int *)top;
         unsigned int c = 0xFF000000u | rgb;
-        for (j = 0; j < DOT; j++) {
-            for (i = 0; i < DOT; i++) {
+        for (j = 0; j < size; j++) {
+            for (i = 0; i < size; i++) {
                 p[(y + j) * stride + x + i] = c;
             }
         }
     } else { /* 5650 */
         unsigned short *p = (unsigned short *)top;
         unsigned short c = (unsigned short)(((rgb >> 3) & 0x1F) | (((rgb >> 10) & 0x3F) << 5) | (((rgb >> 19) & 0x1F) << 11));
-        for (j = 0; j < DOT; j++) {
-            for (i = 0; i < DOT; i++) {
+        for (j = 0; j < size; j++) {
+            for (i = 0; i < size; i++) {
                 p[(y + j) * stride + x + i] = c;
             }
         }
     }
 }
+
+static void fill(void *top, int stride, int format, int x, int y, unsigned int rgb) {
+    fill_size(top, stride, format, x, y, DOT, rgb);
+}
+
+#ifdef PSO_PSP_TRACE
+/* Traced builds: the latest function, its call site and the entry count, in
+ * hex at the top left, so a hang that silences the USB log still shows where
+ * the game is (and, by the count moving or not, whether it runs at all). */
+void psp_trace_state(unsigned int *fn, unsigned int *site, unsigned int *count);
+
+/* 3x5 hex digits, rows top to bottom, 3 bits each (left = 4). */
+static const unsigned short hex_font[16] = {
+    075557, 026227, 071747, 071717, 055711, 074717, 074757, 071111,
+    075757, 075717, 075755, 065656, 074447, 065556, 074647, 074644,
+};
+
+static void draw_hex(void *top, int stride, int format, int x, int y, unsigned int v) {
+    int d, row, col;
+    for (d = 0; d < 8; d++) {
+        unsigned int glyph = hex_font[(v >> (28 - 4 * d)) & 15];
+        for (row = 0; row < 7; row++) {
+            for (col = 0; col < 4; col++) {
+                int on = row > 0 && row < 6 && col < 3 && ((glyph >> ((5 - row) * 3 + (2 - col))) & 1);
+                fill_size(top, stride, format, x + d * 8 + col * 2, y + row * 2, 2, on ? 0xFFFFFF : 0x000000);
+            }
+        }
+    }
+}
+#endif
 
 static void draw(int frame) {
     void *top;
@@ -67,6 +97,15 @@ static void draw(int frame) {
         fill(top, stride, format, CENTRE_X + dot_offset[k][0] - DOT / 2, CENTRE_Y + dot_offset[k][1] - DOT / 2,
              level | level << 8 | level << 16);
     }
+#ifdef PSO_PSP_TRACE
+    {
+        unsigned int fn, site, count;
+        psp_trace_state(&fn, &site, &count);
+        draw_hex(top, stride, format, 8, 8, fn);
+        draw_hex(top, stride, format, 80, 8, site);
+        draw_hex(top, stride, format, 152, 8, count);
+    }
+#endif
 }
 
 static int run(SceSize args, void *argp) {
