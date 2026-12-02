@@ -1,21 +1,32 @@
-/* A spinner while the screen stays black during loading.
+/* The game's NOW LOADING picture (or, without it, a spinner) while the
+ * screen stays black during loading.
  *
  * The game loads many files with plain synchronous reads (GameCube discs
  * answer in milliseconds; a memory stick, an ISO driver or PSPLink's USB do
  * not), and often shows only a black screen meanwhile. A thread of its own
  * looks at the frame on display every STEP_US; once it has been black for
- * DELAY_US, it draws a ring of dots into it with the CPU. A frame with
+ * DELAY_US, it draws into it with the CPU: the picture and turning compass
+ * the game shows when it loads (PSP_LOADING.BIN, made from NowLoading.prs by
+ * psp_resources' generated.py, at the screen's size), or a ring of dots
+ * when that file cannot be read. A frame with
  * anything on it (the game's own "Now Loading", a fade, a dialog) gets no
  * spinner, and a new black frame gets it back within a step, so it does not
  * blink. The GE only draws into the other buffer, so they never meet. */
 
+#include <math.h>
+#include <malloc.h>
 #include <pspdisplay.h>
+#include <pspiofilemgr.h>
 #include <pspkernel.h>
+#include <pspsdk.h>
+#include <stddef.h>
+#include <string.h>
 
 #include "psp_loading.h"
 
 #define DELAY_US 300000
 #define STEP_US 90000
+#define PICTURE_STEP_US 40000 /* how often the compass turns while it shows */
 #define DOTS 8
 #define DOT 4
 #define CENTRE_X 452
@@ -23,6 +34,50 @@
 #define RADIUS 11
 
 static SceUID thread = -1;
+
+void psp_dvd_path(const char *name, char *out, size_t size); /* dolphin/dvd.c */
+
+/* PSP_LOADING.BIN (generated.py has the layout). */
+typedef struct {
+    char magic[4];
+    unsigned short version, compass_size;
+    short x, y, width, height;
+    float compass_x, compass_y, scale;
+} PictureHeader;
+
+static PictureHeader picture;
+static unsigned int *picture_pixels; /* 0x00BBGGRR over black */
+static unsigned int *compass_pixels; /* 0xAABBGGRR, colour times alpha */
+static int picture_tried;
+
+static void load_picture(void) {
+    char path[256];
+    SceUID fd;
+    unsigned int bytes;
+    unsigned char *data;
+    picture_tried = 1;
+    psp_dvd_path("PSP_LOADING.BIN", path, sizeof(path));
+    fd = sceIoOpen(path, PSP_O_RDONLY, 0);
+    if (fd < 0) {
+        return;
+    }
+    if (sceIoRead(fd, &picture, sizeof(picture)) != (int)sizeof(picture) || memcmp(picture.magic, "PNLD", 4) != 0 ||
+        picture.version != 1 || picture.width <= 0 || picture.height <= 0 || picture.x < 0 || picture.y < 0 ||
+        picture.x + picture.width > 480 || picture.y + picture.height > 272 || picture.compass_size == 0 ||
+        picture.compass_size > 128) {
+        sceIoClose(fd);
+        return;
+    }
+    bytes = ((unsigned)picture.width * picture.height + (unsigned)picture.compass_size * picture.compass_size) * 4;
+    data = (unsigned char *)malloc(bytes);
+    if (data != NULL && sceIoRead(fd, data, bytes) == (int)bytes) {
+        picture_pixels = (unsigned int *)data;
+        compass_pixels = picture_pixels + picture.width * picture.height;
+    } else {
+        free(data);
+    }
+    sceIoClose(fd);
+}
 
 /* x, y of each dot (a circle of RADIUS, from 12 o'clock clockwise). */
 static const signed char dot_offset[DOTS][2] = {
@@ -94,7 +149,7 @@ static void *displayed(int *stride, int *format) {
  * spinner (and in traced builds the numbers) are drawn. */
 static int is_black(const void *top, int stride, int format) {
     int x, y;
-    for (y = 40; y < 224; y += 12) {
+    for (y = 40; y < 196; y += 12) { /* above the picture (y 199 on) */
         for (x = 16; x < 420; x += 12) {
             unsigned int r, g, b;
             if (format == PSP_DISPLAY_PIXEL_FORMAT_8888) {
@@ -112,14 +167,62 @@ static int is_black(const void *top, int stride, int format) {
     return 1;
 }
 
+static void put(void *top, int stride, int format, int x, int y, unsigned int r, unsigned int g, unsigned int b) {
+    if (format == PSP_DISPLAY_PIXEL_FORMAT_8888) {
+        ((unsigned int *)top)[y * stride + x] = 0xFF000000u | r | g << 8 | b << 16;
+    } else {
+        ((unsigned short *)top)[y * stride + x] = (unsigned short)((r >> 3) | (g >> 2) << 5 | (b >> 3) << 11);
+    }
+}
+
+/* The picture, with the compass added over it turned by `angle` (radians)
+ * and pulsing as the game's does (draw_loading_compass). The whole picture
+ * is written each time, so the compass never smears. */
+static void draw_picture(void *top, int stride, int format, float angle) {
+    float c = cosf(angle), s = sinf(angle), pulse = 0.5f + (1.0f + c) / 4.0f;
+    float inv = 1.0f / picture.scale, half = picture.compass_size * 0.5f;
+    int n = picture.compass_size, x, y;
+    /* the compass, rotated, fits in a square of its diagonal */
+    float reach = half * 1.415f * picture.scale;
+    for (y = 0; y < picture.height; y++) {
+        int sy = picture.y + y;
+        float dy = sy + 0.5f - picture.compass_y;
+        for (x = 0; x < picture.width; x++) {
+            int sx = picture.x + x;
+            unsigned int p = picture_pixels[y * picture.width + x];
+            unsigned int r = p & 0xFF, g = (p >> 8) & 0xFF, b = (p >> 16) & 0xFF;
+            float dx = sx + 0.5f - picture.compass_x;
+            if (dx > -reach && dx < reach && dy > -reach && dy < reach) {
+                /* layout units, turned back into the compass texture */
+                float lx = dx * inv, ly = dy * inv;
+                int u = (int)(c * lx + s * ly + half), v = (int)(-s * lx + c * ly + half);
+                if (u >= 0 && u < n && v >= 0 && v < n) {
+                    unsigned int q = compass_pixels[v * n + u];
+                    r += (unsigned int)((q & 0xFF) * pulse);
+                    g += (unsigned int)(((q >> 8) & 0xFF) * pulse);
+                    b += (unsigned int)(((q >> 16) & 0xFF) * pulse);
+                    r = r > 255 ? 255 : r, g = g > 255 ? 255 : g, b = b > 255 ? 255 : b;
+                }
+            }
+            put(top, stride, format, sx, sy, r, g, b);
+        }
+    }
+}
+
 static void draw(void *top, int stride, int format, int frame) {
     int k;
+    if (picture_pixels != NULL) {
+        /* the game turns it 2 degrees a frame at 60 frames a second */
+        draw_picture(top, stride, format, (float)frame * (PICTURE_STEP_US / 16667.0f) * 2.0f * 3.14159265f / 180.0f);
+        goto overlay;
+    }
     for (k = 0; k < DOTS; k++) {
         int age = (frame - k + DOTS) % DOTS; /* 0: the lit dot, then fading behind it */
         unsigned int level = age == 0 ? 0xFF : age == 1 ? 0xA0 : age == 2 ? 0x60 : 0x30;
         fill(top, stride, format, CENTRE_X + dot_offset[k][0] - DOT / 2, CENTRE_Y + dot_offset[k][1] - DOT / 2,
              level | level << 8 | level << 16);
     }
+overlay:
 #ifdef PSO_PSP_TRACE
     {
         unsigned int fn, site, count;
@@ -134,11 +237,17 @@ static void draw(void *top, int stride, int format, int frame) {
 static int run(SceSize args, void *argp) {
     int frame = 0, stride, format;
     unsigned int black_since = 0;
+    int drawing = 0;
     (void)args;
     (void)argp;
+    pspSdkDisableFPUExceptions();
     for (;;) {
         void *top;
-        sceKernelDelayThread(STEP_US);
+        if (!picture_tried) {
+            load_picture();
+        }
+        sceKernelDelayThread(drawing && picture_pixels != NULL ? PICTURE_STEP_US : STEP_US);
+        drawing = 0;
         top = displayed(&stride, &format);
         if (top == NULL || !is_black(top, stride, format)) {
             black_since = 0;
@@ -148,6 +257,7 @@ static int run(SceSize args, void *argp) {
             black_since = sceKernelGetSystemTimeLow() | 1;
         } else if (sceKernelGetSystemTimeLow() - black_since > DELAY_US) {
             draw(top, stride, format, frame++);
+            drawing = 1;
         }
     }
     return 0;
@@ -156,7 +266,7 @@ static int run(SceSize args, void *argp) {
 static void start_thread(void) {
     if (thread < 0) {
         /* Above the game's threads, to draw while they wait on the disc. */
-        thread = sceKernelCreateThread("loading spinner", run, 0x16, 0x1000, PSP_THREAD_ATTR_USER, NULL);
+        thread = sceKernelCreateThread("loading spinner", run, 0x16, 0x4000, PSP_THREAD_ATTR_USER, NULL);
         if (thread >= 0) {
             sceKernelStartThread(thread, 0, NULL);
         }

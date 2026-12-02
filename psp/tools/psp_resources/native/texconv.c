@@ -543,3 +543,19 @@ void texconv_palette(int tlut_format, u8 *entries, unsigned count) {
         put16(entries + i * 2, gx == GXL_RGB565 ? pack5650(rgba) : pack4444(rgba));
     }
 }
+
+/* Decodes level 0 of a GameCube texture (not a palette format) to RGBA8,
+ * width * height * 4 bytes, rows top to bottom. Returns 0, or -1 when src is
+ * short. */
+int texconv_gc_rgba(int gx_format, unsigned width, unsigned height, const u8 *src, unsigned src_len, u8 *dst) {
+    unsigned x, y;
+    if (gc_level_bytes(gx_format, width, height) > src_len) {
+        return -1;
+    }
+    for (y = 0; y < height; y++) {
+        for (x = 0; x < width; x++) {
+            gc_rgba(gx_format, src, width, x, y, dst + (y * width + x) * 4);
+        }
+    }
+    return 0;
+}

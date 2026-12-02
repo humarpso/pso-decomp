@@ -16,6 +16,11 @@ Results are cached by the input's SHA-1 and the converter's name and version,
 so an unchanged file with an unchanged converter is not converted again. The
 report (counts and bytes per converter and status, and the files still
 pending) is written next to the cache.
+
+Generators make files of the PSP's own from disc files (the loading picture
+the spinner draws, from NowLoading.prs): a name, the sources, a version and a
+function from the sources' bytes to the file's. They run after the
+conversions, again only when a source or the version changed.
 """
 
 from __future__ import annotations
@@ -91,6 +96,53 @@ def find_converter(rel: str) -> Converter | None:
         if c.matches(rel):
             return c
     return None
+
+
+@dataclass
+class Generator:
+    name: str
+    version: int
+    sources: list[str]
+    function: Callable[[list[bytes]], bytes]
+
+
+GENERATORS: list[Generator] = []
+
+
+def generated(name: str, sources: list[str], version: int = 1):
+    """Registers a generator of the USRDIR file `name` from disc files."""
+    def register(fn: Callable[[list[bytes]], bytes]):
+        GENERATORS.append(Generator(name, version, sources, fn))
+        return fn
+    return register
+
+
+def _run_generators(src: Path, dst: Path, cache: dict) -> int:
+    done = cache.setdefault("generated", {})
+    errors = 0
+    for g in GENERATORS:
+        paths = [src / s for s in g.sources]
+        if not all(p.exists() for p in paths):
+            print(f"psp_resources: {g.name}: missing sources {g.sources}")
+            errors += 1
+            continue
+        key = f"{g.version}:" + ",".join(_sha1(p) for p in paths)
+        out = dst / g.name
+        if done.get(g.name) == key and out.exists():
+            continue
+        try:
+            data = g.function([p.read_bytes() for p in paths])
+        except Exception as e:
+            print(f"psp_resources: {g.name}: {type(e).__name__}: {e}")
+            errors += 1
+            continue
+        out.parent.mkdir(parents=True, exist_ok=True)
+        tmp = out.with_name(out.name + ".tmp")
+        tmp.write_bytes(data)
+        os.replace(tmp, out)
+        done[g.name] = key
+        print(f"psp_resources: generated {g.name} ({len(data)} bytes)")
+    return errors
 
 
 # ---------------------------------------------------------------------------
@@ -209,6 +261,8 @@ def run(src: Path, dst: Path, cache_path: Path, jobs: int, verbose: bool = False
                                     "outcome": outcome.__dict__}
                 outcomes.append(outcome)
 
+    generator_errors = _run_generators(src, dst, cache)
+
     # Files that are no longer on the disc side are no longer shipped.
     for rel in list(entries):
         if rel not in digests and not (src / rel).exists():
@@ -223,7 +277,7 @@ def run(src: Path, dst: Path, cache_path: Path, jobs: int, verbose: bool = False
     converted_now = sum(1 for o in outcomes if not o.cached)
     print(f"psp_resources: {len(outcomes)} files ({converted_now} processed, "
           f"{len(outcomes) - converted_now} cached) in {time.time() - t0:.1f}s; report: {report_path}")
-    return 1 if errors else 0
+    return 1 if errors or generator_errors else 0
 
 
 def write_report(outcomes: list[Outcome], path: Path) -> int:

@@ -10,4 +10,5 @@ from . import rel  # noqa: F401
 from . import encrypted  # noqa: F401
 from . import scene  # noqa: F401
 from . import archives  # noqa: F401
+from . import generated  # noqa: F401
 from . import fallback  # noqa: F401
