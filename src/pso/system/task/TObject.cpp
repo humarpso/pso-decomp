@@ -156,6 +156,14 @@ void TObject::run_tasks() {
 extern "C" void psp_ui_anchor_push(const void *owner);
 extern "C" void psp_ui_anchor_pop(void);
 extern "C" void psp_ui_anchor_enable(int on);
+#include "pso/ui/keyboard/SystemBootInit.h"
+#include "pso/system/MainPhase.h"
+// The HUD's sides exist in play (and character creation); the title and its
+// menus keep their 4:3 layout centred (the title logo is several objects).
+static int psp_ui_anchor_phase(void) {
+    s32 phase = get_main_phase();
+    return phase == MAIN_PHASE_OFFLINE_GAME || phase == MAIN_PHASE_ONLINE || phase == MAIN_PHASE_CHAR_CREATE;
+}
 #endif
 
 void TObject::render_nodes() {
@@ -323,7 +331,7 @@ void TMainTask::render_clipout_and_fade() {
     set_model_render_flags(1);
 
 #ifdef __PSP__
-    psp_ui_anchor_enable(1); // windows drawn over the fade (the death dialog, the status) keep their sides
+    psp_ui_anchor_enable(psp_ui_anchor_phase()); // windows drawn over the fade (the death dialog, the status) keep their sides
 #endif
     tl_clipout->allow_rendering();
     tl_clipout->render_nodes();
@@ -495,7 +503,7 @@ void TMainTask::render_ui() {
     set_model_render_flags(1);
 
 #ifdef __PSP__
-    psp_ui_anchor_enable(1);
+    psp_ui_anchor_enable(psp_ui_anchor_phase());
 #endif
     tl_window->allow_rendering();
     tl_window->render_nodes();
