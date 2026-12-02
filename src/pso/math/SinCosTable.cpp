@@ -6,6 +6,9 @@
 #pragma push
 #pragma scheduling off
 f32 round_away_from_zero(f32 value) {
+#ifdef __PSP__
+    return value < 0.0f ? -ceilf(-value) : ceilf(value); // single precision: the PSP has no double FPU
+#endif
     if (value < 0.0f) {
         return -(f32) ceil(-value);
     }

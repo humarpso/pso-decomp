@@ -17,11 +17,15 @@ static inline f32 salSqrtf(f32 x) {
     static const f64 _three = 3.0;
     volatile f32 y;
     if (x > 0.0f) {
+#ifdef __PSP__
+        y = __builtin_sqrtf(x); // the FPU's sqrt.s; the Newton steps are software doubles here
+#else
         f64 guess = __frsqrte((f64)x);
         guess = _half * guess * (_three - guess * guess * x);
         guess = _half * guess * (_three - guess * guess * x);
         guess = _half * guess * (_three - guess * guess * x);
         y = (f32)(x * guess);
+#endif
         return y;
     }
     return x;

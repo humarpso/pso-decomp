@@ -159,6 +159,9 @@ static void write_tex_coord(f32 s, f32 t) {
 }
 
 f32 atan_float(f32 x) {
+#ifdef __PSP__
+    return atanf(x); // single precision: the PSP has no double FPU
+#endif
     return atan(x);
 }
 

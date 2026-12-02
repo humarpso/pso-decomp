@@ -109,7 +109,7 @@ extern unsigned char __lower_map[256];
 int ansi_fp_abs(int x);
 
 /* Reciprocal square root estimate; the exact value is fine where an estimate was asked for. */
-static inline double __frsqrte(double x) { return 1.0 / __builtin_sqrt(x); }
+static inline double __frsqrte(double x) { return (double)(1.0f / __builtin_sqrtf((float)x)); } /* single precision: the PSP has no double FPU */
 
 /* Logs the name of a function that has no PSP implementation yet (psp/src/unimplemented.c). */
 void psp_unimplemented(const char *name);

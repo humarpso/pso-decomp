@@ -47,11 +47,15 @@ void blend_quaternions_nlerp(const f32 *a, const f32 *b, f32 t, f32 *out) {
     mag = w * w + (z * z + (x * x + y * y));
     if (mag > 0.0f) {
         volatile f32 r;
+#ifdef __PSP__
+        r = __builtin_sqrtf(mag); // the FPU's sqrt.s; the Newton steps are software doubles here
+#else
         f64 g = __frsqrte(mag);
         g = (0.5) * g * ((3.0) - mag * (g * g));
         g = (0.5) * g * ((3.0) - mag * (g * g));
         g = (0.5) * g * ((3.0) - mag * (g * g));
         r = (f32)(mag * g);
+#endif
         mag = r;
     }
     inv = 1.0f / mag;

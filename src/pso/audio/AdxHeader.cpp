@@ -176,11 +176,15 @@ static inline f32 adx_cosf(f32 x) {
 static inline f32 adx_sqrtf(f32 x) {
     if (x > 0.0f) {
         volatile f32 r;
+#ifdef __PSP__
+        r = __builtin_sqrtf(x); // the FPU's sqrt.s; the Newton steps are software doubles here
+#else
         f64 g = __frsqrte(x);
         g = 0.5 * g * (3.0 - x * (g * g));
         g = 0.5 * g * (3.0 - x * (g * g));
         g = 0.5 * g * (3.0 - x * (g * g));
         r = (f32)(x * g);
+#endif
         return r;
     }
     return x;

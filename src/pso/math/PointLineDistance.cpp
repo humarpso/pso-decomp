@@ -25,11 +25,15 @@ f32 project_point_onto_line(Vec *p, Line *l, Vec *out) {
     }
     if (x > 0.0f) {
         volatile f32 y;
+#ifdef __PSP__
+        y = __builtin_sqrtf(x); // the FPU's sqrt.s; the Newton steps are software doubles here
+#else
         f64 g = __frsqrte(x);
         g = 0.5 * g * (3.0 - g * g * x);
         g = 0.5 * g * (3.0 - g * g * x);
         g = 0.5 * g * (3.0 - g * g * x);
         y = (f32)(x * g);
+#endif
         r = y;
     } else {
         r = x;

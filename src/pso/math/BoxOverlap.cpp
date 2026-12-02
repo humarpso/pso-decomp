@@ -56,22 +56,30 @@ f32 triangle_area(ProjectedPoint *a, ProjectedPoint *b, ProjectedPoint *c) {
     len = nx * nx + ny * ny;
     if (len > 0.0f) {
         volatile f32 y;
+#ifdef __PSP__
+        y = __builtin_sqrtf(len); // the FPU's sqrt.s; the Newton steps are software doubles here
+#else
         f64 g = __frsqrte(len);
         g = 0.5 * g * (3.0 - len * (g * g));
         g = 0.5 * g * (3.0 - len * (g * g));
         g = 0.5 * g * (3.0 - len * (g * g));
         y = (f32)(len * g);
+#endif
         len = y;
     }
     height = cross / len;
     base = (a->u - b->u) * (a->u - b->u) + (a->v - b->v) * (a->v - b->v);
     if (base > 0.0f) {
         volatile f32 y;
+#ifdef __PSP__
+        y = __builtin_sqrtf(base); // the FPU's sqrt.s; the Newton steps are software doubles here
+#else
         f64 g = __frsqrte(base);
         g = 0.5 * g * (3.0 - base * (g * g));
         g = 0.5 * g * (3.0 - base * (g * g));
         g = 0.5 * g * (3.0 - base * (g * g));
         y = (f32)(base * g);
+#endif
         r = y;
     } else {
         r = base;
@@ -115,11 +123,15 @@ s32 quad_corner_inside(ProjectedPoint *a, ProjectedPoint *b) {
 static inline f32 quad_sqrtf(f32 x) {
     volatile f32 y;
     if (x > 0.0f) {
+#ifdef __PSP__
+        y = __builtin_sqrtf(x); // the FPU's sqrt.s; the Newton steps are software doubles here
+#else
         f64 guess = __frsqrte(x);
         guess = 0.5 * guess * (3.0 - guess * guess * x);
         guess = 0.5 * guess * (3.0 - guess * guess * x);
         guess = 0.5 * guess * (3.0 - guess * guess * x);
         y = (f32)(x * guess);
+#endif
         return y;
     }
     return x;

@@ -354,6 +354,9 @@ s32 get_control_button_mask(s32 client_id) {
 }
 
 f32 floor_to_float(f32 value) {
+#ifdef __PSP__
+    return floorf(value); // single precision: the PSP has no double FPU
+#endif
     return (f32) floor((f64)value);
 }
 

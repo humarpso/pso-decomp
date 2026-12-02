@@ -463,6 +463,11 @@ extern const f32 __float_huge[];
 
 // MSL's double sqrt.
 f64 sqrt_double(f64 x) {
+#ifdef __PSP__
+    if (x > 0.0) {
+        return (f64)__builtin_sqrtf((f32)x); // the game's values are floats: the FPU's sqrt.s
+    }
+#endif
     if (x > sqrt_double_zero[0]) {
         f64 guess = __frsqrte(x);
         guess = sqrt_double_half[0] * guess * (sqrt_double_three[0] - x * (guess * guess));

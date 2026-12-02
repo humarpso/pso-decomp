@@ -183,6 +183,9 @@ CsnGroundCandidates::CsnGroundCandidates() {
 #pragma fp_contract on
 f32 newton_sqrtf(f32 x) {
     volatile f32 y;
+#ifdef __PSP__
+    return x > 0.0f ? __builtin_sqrtf(x) : x; // the FPU's sqrt.s; the Newton steps are software doubles here
+#endif
     if (x > 0.0f) {
         f64 guess = __frsqrte(x);
         guess = newton_sqrt_half * guess * (newton_sqrt_three - (f64) x * (guess * guess));
@@ -198,6 +201,9 @@ f32 newton_sqrtf(f32 x) {
 f64 fabs_double(f64 x) { return __fabs(x); }
 
 f32 atan2_float(f32 y, f32 x) {
+#ifdef __PSP__
+    return atan2f(y, x); // single precision: the PSP has no double FPU
+#endif
     return (f32) atan2((f64) y, (f64) x);
 }
 
