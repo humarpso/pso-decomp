@@ -398,6 +398,110 @@ void psp_gx_run_dialog(int (*step)(void *), void *context) {
     begin_list();
 }
 
+/* ---------------------------------------------------------------------------
+ * Self-test (diagnostic): how the GE samples the bound 8-bit texture
+ * ------------------------------------------------------------------------- */
+
+typedef struct {
+    u16 u, v;
+    s16 x, y, z;
+} TestVertex;
+
+static u16 rgb565_of_4444(u16 c) {
+    u32 r = (c & 15) * 17, g = ((c >> 4) & 15) * 17, b = ((c >> 8) & 15) * 17;
+    return (u16)((r >> 3) | (g >> 2) << 5 | (b >> 3) << 11);
+}
+
+/* The 8-bit index of texel (x, y) of a swizzled T8 texture (16-byte by
+ * 8-row blocks). */
+static u8 swizzled_t8(const u8 *image, int width, int x, int y) {
+    return image[((y / 8) * (width / 16) + x / 16) * 128 + (y % 8) * 16 + x % 16];
+}
+
+void psp_gx_selftest_bound(void) {
+    static u16 clut_copy[256] __attribute__((aligned(64)));
+    static int counts[16][17]; /* expected index (0-15) x drawn index (0-15, 16 = other) */
+    const u8 *image;
+    const u16 *clut;
+    int width, height, entries, x, y, i, j, w, h;
+    TestVertex *v;
+    const u16 *fb;
+    if (!psp_gx_bound_t8(&image, &width, &height, &clut, &entries) || width > 512 || height > 512) {
+        OSReport("selftest: no 8-bit indexed texture bound\n");
+        return;
+    }
+    entries = entries > 256 ? 256 : entries;
+    memcpy(clut_copy, clut, (size_t)entries * 2);
+    sceKernelDcacheWritebackRange(clut_copy, sizeof(clut_copy));
+    w = width < 480 ? width : 480;
+    h = height < 272 ? height : 272;
+    flush_list("self-test");
+    sceGuDrawBufferList(GU_PSM_5650, (void *)DIALOG_BACKDROP_OFFSET, FRAME_STRIDE);
+    sceGuScissor(0, 0, PSP_SCREEN_WIDTH, PSP_SCREEN_HEIGHT);
+    sceGuDisable(GU_BLEND);
+    sceGuDisable(GU_ALPHA_TEST);
+    sceGuDisable(GU_DEPTH_TEST);
+    sceGuDisable(GU_FOG);
+    sceGuDisable(GU_LIGHTING);
+    sceGuDisable(GU_COLOR_TEST);
+    sceGuDisable(GU_DITHER);
+    sceGuEnable(GU_TEXTURE_2D);
+    sceGuTexFunc(GU_TFX_REPLACE, GU_TCC_RGBA);
+    sceGuTexFilter(GU_NEAREST, GU_NEAREST);
+    sceGuTexWrap(GU_CLAMP, GU_CLAMP);
+    sceGuClutMode(GU_PSM_4444, 0, 0xFF, 0);
+    sceGuClutLoad((entries * 2 + 31) / 32, clut_copy);
+    sceGuTexMode(GU_PSM_T8, 0, 0, 1);
+    sceGuTexImage(0, width, height, width, image);
+    sceGuTexFlush();
+    v = (TestVertex *)sceGuGetMemory(2 * sizeof(TestVertex));
+    v[0].u = 0, v[0].v = 0, v[0].x = 0, v[0].y = 0, v[0].z = 0;
+    v[1].u = (u16)w, v[1].v = (u16)h, v[1].x = (s16)w, v[1].y = (s16)h, v[1].z = 0;
+    sceGuDrawArray(GU_SPRITES, GU_TEXTURE_16BIT | GU_VERTEX_16BIT | GU_TRANSFORM_2D, 2, NULL, v);
+    finish_list();
+    fb = (const u16 *)((uaddr)vram(DIALOG_BACKDROP_OFFSET) | 0x40000000u);
+    memset(counts, 0, sizeof(counts));
+    for (y = 0; y < h; y += 3) {
+        for (x = 0; x < w; x += 3) {
+            u8 want = swizzled_t8(image, width, x, y);
+            u16 got = fb[y * FRAME_STRIDE + x];
+            int match = 16;
+            if (rgb565_of_4444(clut_copy[want]) == got) {
+                match = want < 16 ? want : 16;
+            } else {
+                for (j = 0; j < 16 && j < entries; j++) {
+                    if (rgb565_of_4444(clut_copy[j]) == got) {
+                        match = j;
+                        break;
+                    }
+                }
+            }
+            if (want < 16) {
+                counts[want][match]++;
+            }
+        }
+    }
+    OSReport("selftest: texture %p %dx%d, palette %p (%d entries)\n", image, width, height, clut, entries);
+    for (i = 0; i < 16; i++) {
+        int total = 0;
+        for (j = 0; j < 17; j++) {
+            total += counts[i][j];
+        }
+        if (total == 0) {
+            continue;
+        }
+        OSReport("selftest: index %2d (%4d texels) drawn as: 0:%d 1:%d 2:%d 3:%d 4:%d 5:%d 6:%d 7:%d 8+:%d other:%d\n", i,
+                 total, counts[i][0], counts[i][1], counts[i][2], counts[i][3], counts[i][4], counts[i][5], counts[i][6],
+                 counts[i][7],
+                 counts[i][8] + counts[i][9] + counts[i][10] + counts[i][11] + counts[i][12] + counts[i][13] +
+                     counts[i][14] + counts[i][15],
+                 counts[i][16]);
+    }
+    vertex_used = 0;
+    begin_list();
+    GXInvalidateTexAll(); /* the test bound its own texture and palette */
+}
+
 /* Lists are drawn at GXCopyDisp, where the CPU waits for them. */
 void GXDrawDone(void) {
 }

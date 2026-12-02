@@ -83,5 +83,11 @@ extern int psp_gx_dump_armed, psp_gx_dump_pending;
 extern int psp_gx_trace_frame;
 #define PSP_GX_DUMP_TLUT 68
 void psp_gx_dump_ge_state(void);
+/* gx_texture.c: the bound texture, if an indexed 8-bit one with a 16-bit
+ * palette (the self-test's subject). */
+int psp_gx_bound_t8(const u8 **image, int *width, int *height, const u16 **clut, int *entries);
+/* gx.c: draws that texture one texel a pixel into spare VRAM, reads it back
+ * and logs which palette entry each sampled texel came out as. */
+void psp_gx_selftest_bound(void);
 
 #endif

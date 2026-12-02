@@ -499,6 +499,23 @@ int psp_gx_bind_texture(int map) {
     return 1;
 }
 
+int psp_gx_bound_t8(const u8 **image, int *width, int *height, const u16 **clut, int *entries) {
+    const PspTlutObj *p;
+    if (!bound_valid || !bound.indexed || bound.format != GX_TF_C8) {
+        return 0;
+    }
+    p = &tluts[bound.tlut_name % MAX_TLUTS];
+    if (p->entries == NULL || p->format == GX_TL_RGB565) {
+        return 0;
+    }
+    *image = (const u8 *)bound.image;
+    *width = bound.width;
+    *height = bound.height;
+    *clut = (const u16 *)p->entries;
+    *entries = p->count ? p->count : 256;
+    return 1;
+}
+
 void psp_gx_texture_signature(int map, u32 sig[8]) {
     memset(sig, 0, 8 * sizeof(u32));
     if (map < 0 || map >= MAX_MAPS || maps[map].image == NULL) {

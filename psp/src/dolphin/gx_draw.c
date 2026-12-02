@@ -818,6 +818,7 @@ void psp_gx_flush_batch(void) {
                      (double)v->x, (double)v->y, (double)v->z);
         }
         psp_gx_dump_ge_state();
+        psp_gx_selftest_bound();
     }
 }
 
