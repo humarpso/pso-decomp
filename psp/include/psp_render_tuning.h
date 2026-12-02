@@ -8,4 +8,11 @@
  * sections stop (TScene.cpp, SceneFog.cpp). */
 #define PSP_SCENE_DISTANCE 0.45f
 
+/* Particle emitters putting out more than one particle a frame put out this
+ * share of them (fewer, lighter effects: each particle is a draw), and none
+ * spawn farther than PSP_PARTICLE_DISTANCE from the camera (the GameCube's:
+ * 200). TParticleCtrl.cpp. */
+#define PSP_PARTICLE_RATE 0.5f
+#define PSP_PARTICLE_DISTANCE 140.0f
+
 #endif

@@ -1,3 +1,6 @@
+#ifdef __PSP__
+#include "psp_render_tuning.h"
+#endif
 #include "pso/system/BmlAccessors.h"
 #include "pso/effect/particle/TParticleCtrl.h"
 #include "pso/effect/particle/ParticleParam.h"
@@ -266,11 +269,20 @@ void TParticleCtrl::run_task() {
     if (emitter_entry == NULL) {
         return;
     }
-    if (0.0f == emitter_entry->emission_frequency) {
-        emit_count += emitter_entry->emission_rate * emit_rate;
-    } else {
-        emit_phase += (s32)(DEGREES_TO_ANGLE * emitter_entry->emission_frequency);
-        emit_count += emit_rate * (emitter_entry->emission_rate * fabs_float(sin_table_lookup(emit_phase)));
+    {
+        f32 rate = emitter_entry->emission_rate;
+#ifdef __PSP__
+        if (rate > 1.0f) {
+            rate *= PSP_PARTICLE_RATE;
+            rate = rate < 1.0f ? 1.0f : rate;
+        }
+#endif
+        if (0.0f == emitter_entry->emission_frequency) {
+            emit_count += rate * emit_rate;
+        } else {
+            emit_phase += (s32)(DEGREES_TO_ANGLE * emitter_entry->emission_frequency);
+            emit_count += emit_rate * (rate * fabs_float(sin_table_lookup(emit_phase)));
+        }
     }
     if (camera_ctrl_instance != NULL && !(emit_flags & 0x40)) {
         if (is_split_screen()) {
@@ -289,7 +301,12 @@ void TParticleCtrl::run_task() {
                 }
             }
         } else if (!TLoadCtrl::is_loading()) {
+#ifdef __PSP__
+            if (!(horizontal_distance_squared(&position, &camera_ctrl_instance->pos) <
+                  PSP_PARTICLE_DISTANCE * PSP_PARTICLE_DISTANCE)) {
+#else
             if (!(horizontal_distance_squared(&position, &camera_ctrl_instance->pos) < 40000.0f)) {
+#endif
                 emit_count = 0.0f;
             }
         }
