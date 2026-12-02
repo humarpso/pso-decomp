@@ -277,6 +277,7 @@ void psp_gx_run_dialog(int (*step)(void *), void *context) {
         }
         sceDisplayWaitVblankStart();
         draw_buffer = sceGuSwapBuffers();
+        psp_loading_frame(); /* the dialog's frames: no spinner over it */
     }
     vertex_used = 0;
     begin_list();
