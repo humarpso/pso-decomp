@@ -80,6 +80,9 @@ static const u8 *arrays[MAX_ATTR];
 static u8 strides[MAX_ATTR];
 
 static f32 pos_mtx[10][3][4];
+/* Position matrices that load_screen_space_matrix loaded: vertices drawn
+ * with them are (x, y, 1) scaled, x and y in the 640x480 layout. */
+static u8 pos_screen_space[10];
 static f32 nrm_mtx[10][3][4];
 static f32 tex_mtx[10][3][4];
 static u8 tex_mtx_rows[10];
@@ -715,11 +718,114 @@ void psp_gx_draw_stats(u32 *draws, u32 *prims) {
     frame_draws = frame_prims = 0;
 }
 
+/* ---------------------------------------------------------------------------
+ * The 640x480 layout on the 16:9 screen
+ *
+ * The 2D layout keeps its proportions in the middle of the screen (the 3D
+ * projection is psp_projection_widen wider than 4:3, and the screen-space
+ * matrix maps the layout by the 4:3 aspect). Each UI object (TObject's
+ * render walk: psp_ui_anchor_push/pop) moves to the screen's side its first
+ * screen-space primitive is on, by the extra width; its children move with
+ * it. A primitive across the whole layout (a fade, a backdrop) stretches
+ * over the whole screen.
+ * ------------------------------------------------------------------------- */
+
+#define UI_CENTRE_ZONE 100.0f /* layout pixels either side of the centre that stay put */
+#define UI_ANCHOR_DEPTH 32
+
+static struct {
+    s8 decided;
+    f32 offset;
+} ui_anchor[UI_ANCHOR_DEPTH];
+static int ui_anchor_depth;
+static int ui_anchor_enabled; /* TMainTask::render_ui's trees only */
+
+void psp_ui_anchor_enable(int on) {
+    ui_anchor_enabled = on;
+}
+
+/* The layout pixels the screen has beyond 640 on each side. */
+static f32 ui_extra(void) {
+    return 0.5f * 640.0f * ((480.0f / 272.0f) / (640.0f / 480.0f) - 1.0f);
+}
+
+void psp_ui_anchor_push(void) {
+    if (ui_anchor_depth < UI_ANCHOR_DEPTH) {
+        if (ui_anchor_depth > 0 && ui_anchor[ui_anchor_depth - 1].decided) {
+            ui_anchor[ui_anchor_depth] = ui_anchor[ui_anchor_depth - 1];
+        } else {
+            ui_anchor[ui_anchor_depth].decided = 0;
+            ui_anchor[ui_anchor_depth].offset = 0.0f;
+        }
+    }
+    ui_anchor_depth++;
+}
+
+void psp_ui_anchor_pop(void) {
+    if (ui_anchor_depth > 0) {
+        ui_anchor_depth--;
+    }
+}
+
+int psp_ui_anchor_active(void) {
+    return ui_anchor_enabled && ui_anchor_depth > 0;
+}
+
+/* The current UI object's horizontal shift in layout pixels (0 outside UI
+ * objects or before one has drawn). */
+f32 psp_ui_anchor_offset(void) {
+    if (!ui_anchor_enabled || ui_anchor_depth <= 0 || ui_anchor_depth > UI_ANCHOR_DEPTH || !ui_anchor[ui_anchor_depth - 1].decided) {
+        return 0.0f;
+    }
+    return ui_anchor[ui_anchor_depth - 1].offset;
+}
+
+static void anchor_screen_primitive(void) {
+    f32 lo = 1e30f, hi = -1e30f, offset;
+    int i;
+    GeVertex *v = prim.out;
+    for (i = 0; i < prim.out_count; i++) {
+        f32 x;
+        if (v[i].z == 0.0f) {
+            return;
+        }
+        x = v[i].x / v[i].z;
+        lo = x < lo ? x : lo;
+        hi = x > hi ? x : hi;
+    }
+    if (lo <= 1.0f && hi >= 639.0f) {
+        f32 stretch = (480.0f / 272.0f) / (640.0f / 480.0f);
+        for (i = 0; i < prim.out_count; i++) {
+            v[i].x = (320.0f + (v[i].x / v[i].z - 320.0f) * stretch) * v[i].z;
+        }
+        return;
+    }
+    if (!ui_anchor_enabled || ui_anchor_depth <= 0 || ui_anchor_depth > UI_ANCHOR_DEPTH) {
+        return;
+    }
+    if (!ui_anchor[ui_anchor_depth - 1].decided) {
+        f32 centre = 0.5f * (lo + hi);
+        ui_anchor[ui_anchor_depth - 1].decided = 1;
+        ui_anchor[ui_anchor_depth - 1].offset = centre < 320.0f - UI_CENTRE_ZONE   ? -ui_extra()
+                                                : centre > 320.0f + UI_CENTRE_ZONE ? ui_extra()
+                                                                                   : 0.0f;
+    }
+    offset = ui_anchor[ui_anchor_depth - 1].offset;
+    if (offset != 0.0f) {
+        for (i = 0; i < prim.out_count; i++) {
+            v[i].x += offset * v[i].z;
+        }
+    }
+}
+
 static void draw_collected(void) {
     DrawKey key;
     int ge_prim, has_normals = vcd[GX_VA_NRM] != GX_NONE;
     if (prim.out == NULL || prim.out_count == 0) {
         return;
+    }
+    if (pos_screen_space[current_mtx] && !prim.matrix_per_vertex) {
+        anchor_screen_primitive();
     }
     frame_prims++;
     ge_prim = ge_primitive(prim.prim);
@@ -1130,11 +1236,16 @@ static void load_model(f32 m[3][4]) {
     sceGuSetMatrix(GU_MODEL, &ge);
 }
 
+void psp_gx_mark_screen_space(void) {
+    pos_screen_space[current_mtx] = 1;
+}
+
 void GXLoadPosMtxImm(f32 mtx[3][4], u32 id) {
     int i = (int)(id / 3);
     if (i < 0 || i >= 10) {
         return;
     }
+    pos_screen_space[i] = 0;
     memcpy(pos_mtx[i], mtx, sizeof(pos_mtx[i]));
     if (i == current_mtx) {
         load_model(pos_mtx[i]);

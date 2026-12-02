@@ -56,6 +56,9 @@ void psp_gx_texture_signature(int map, u32 sig[8]);
  * the GE as one draw. Every GX call that sends GE state or matrices sends
  * the batch first, so the GE sees commands in the order the game made them. */
 void psp_gx_flush_batch(void);
+/* The 640x480 layout on the 16:9 screen (gx_draw.c). */
+int psp_ui_anchor_active(void);
+f32 psp_ui_anchor_offset(void);
 /* gx_draw.c: GE draws and GX primitives since the last call (the frame report in gx.c). */
 void psp_gx_draw_stats(u32 *draws, u32 *prims);
 

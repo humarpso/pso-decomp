@@ -7,6 +7,9 @@
 #include <dolphin/gx.h>
 #undef PSO_SDK_COMPACT_MATH
 #include <dolphin/mtx.h>
+#ifdef __PSP__
+extern "C" void psp_gx_mark_screen_space(void);
+#endif
 
 
 // Maps (x, y, 1) / -w of a screen-space vertex onto the view the projection draws with.
@@ -24,6 +27,9 @@ void load_screen_space_matrix() {
     m[1][2] = (0.5f * (f32)(-active_gx_render_mode->efbHeight)) * z;
     GXLoadPosMtxImm(m, GX_PNMTX0);
     GXSetCurrentMtx(GX_PNMTX0);
+#ifdef __PSP__
+    psp_gx_mark_screen_space(); // the 640x480 layout on the 16:9 screen (gx_draw.c)
+#endif
 }
 
 #pragma push

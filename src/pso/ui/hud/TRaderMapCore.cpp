@@ -1283,14 +1283,7 @@ void TRaderMapCore::setup_overhead_projection(RadarMapViewState *view) {
     rotate_matrix_y(0, ANGLE_DEGREES(180) - view->camera.roll);
     rotate_vector_by_matrix(0, &up, &up);
     pop_matrix();
-#ifdef __PSP__
-    // The map fills its frame, which keeps the 640x480 layout's stretch.
-    psp_projection_widen = 1.0f;
     set_perspective_projection_from_fov((DEGREES_TO_ANGLE * radar_overhead_projection_scale), 1.1333334f, 1.0f, 10000.0f);
-    psp_projection_widen = (480.0f / 272.0f) / (640.0f / 480.0f);
-#else
-    set_perspective_projection_from_fov((DEGREES_TO_ANGLE * radar_overhead_projection_scale), 1.1333334f, 1.0f, 10000.0f);
-#endif
     set_camera_look_at(&eye, &at, &up);
 }
 #pragma fp_contract on

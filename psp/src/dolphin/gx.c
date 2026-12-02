@@ -367,10 +367,22 @@ void GXSetViewport(f32 left, f32 top, f32 wd, f32 ht, f32 nearz, f32 farz) {
 
 /* The viewport's centre and size in the PSP's frame (the GE's screen is
  * centred on 2048), less the scissor box offset. */
+/* A UI object drawing through an offset viewport (the radar's map) is
+ * placed like the rest of the 2D layout: the layout keeps its proportions
+ * in the middle of the screen, moved by the object's anchor (gx_draw.c). */
+static int ui_offset_view(void) {
+    return psp_ui_anchor_active() && (scissor_offset[0] != 0 || scissor_offset[1] != 0);
+}
+
+static f32 ui_layout_x(f32 x) {
+    return PSP_SCREEN_WIDTH / 2 + (x + psp_ui_anchor_offset() - 320.0f) * ((f32)PSP_SCREEN_HEIGHT / 480.0f);
+}
+
 static void send_viewport(void) {
     f32 left = viewport[0] - (f32)scissor_offset[0], top = viewport[1] - (f32)scissor_offset[1];
     f32 wd = viewport[2], ht = viewport[3];
-    sceGuViewport(2048 - PSP_SCREEN_WIDTH / 2 + (int)((left + wd / 2) * PSP_SCALE_X),
+    int centre_x = ui_offset_view() ? (int)ui_layout_x(left + wd / 2) : (int)((left + wd / 2) * PSP_SCALE_X);
+    sceGuViewport(2048 - PSP_SCREEN_WIDTH / 2 + centre_x,
                   2048 - PSP_SCREEN_HEIGHT / 2 + (int)((top + ht / 2) * PSP_SCALE_Y), (int)(wd * PSP_SCALE_X),
                   (int)(ht * PSP_SCALE_Y));
     sceGuDepthRange((int)(viewport[4] * 65535.0f), (int)(viewport[5] * 65535.0f));
@@ -381,6 +393,10 @@ void GXSetScissor(u32 left, u32 top, u32 wd, u32 ht) {
     f32 sx = (f32)((s32)left - scissor_offset[0]), sy = (f32)((s32)top - scissor_offset[1]);
     int x0 = (int)(sx * PSP_SCALE_X), y0 = (int)(sy * PSP_SCALE_Y);
     int x1 = (int)((sx + wd) * PSP_SCALE_X + 0.5f), y1 = (int)((sy + ht) * PSP_SCALE_Y + 0.5f);
+    if (ui_offset_view()) {
+        x0 = (int)ui_layout_x(sx);
+        x1 = (int)(ui_layout_x(sx + wd) + 0.5f);
+    }
     static int last[4] = {-1, -1, -1, -1};
     scissor_box[0] = left, scissor_box[1] = top, scissor_box[2] = wd, scissor_box[3] = ht;
     if (x0 < 0) {
@@ -388,6 +404,12 @@ void GXSetScissor(u32 left, u32 top, u32 wd, u32 ht) {
     }
     if (y0 < 0) {
         y0 = 0;
+    }
+    if (x1 > PSP_SCREEN_WIDTH) {
+        x1 = PSP_SCREEN_WIDTH;
+    }
+    if (y1 > PSP_SCREEN_HEIGHT) {
+        y1 = PSP_SCREEN_HEIGHT;
     }
     static u32 last_epoch;
     if (last_epoch == psp_gx_state_epoch && last[0] == x0 && last[1] == y0 && last[2] == x1 && last[3] == y1) {

@@ -140,11 +140,25 @@ void TObject::run_tasks() {
     }
 }
 
+#ifdef __PSP__
+// Each object's 2D drawing keeps to one side of the 16:9 screen, its
+// children's with it (psp/src/dolphin/gx_draw.c).
+extern "C" void psp_ui_anchor_push(void);
+extern "C" void psp_ui_anchor_pop(void);
+extern "C" void psp_ui_anchor_enable(int on);
+#endif
+
 void TObject::render_nodes() {
     for (TObject *child = this->m_down; child != NULL; child = child->m_next) {
         if (!(child->m_flags & DISALLOW_RENDER)) {
+#ifdef __PSP__
+            psp_ui_anchor_push();
+#endif
             child->render();
             child->render_nodes();
+#ifdef __PSP__
+            psp_ui_anchor_pop();
+#endif
         }
     }
 }
@@ -462,10 +476,16 @@ void TMainTask::render_ui() {
     saved_render_flags = model_render_flags;
     set_model_render_flags(1);
 
+#ifdef __PSP__
+    psp_ui_anchor_enable(1);
+#endif
     tl_window->allow_rendering();
     tl_window->render_nodes();
     tl_radermap->allow_rendering();
     tl_radermap->render_nodes();
+#ifdef __PSP__
+    psp_ui_anchor_enable(0);
+#endif
 
     set_model_render_flags(saved_render_flags);
     restore_depth_buffer_settings();
