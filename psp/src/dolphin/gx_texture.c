@@ -19,6 +19,7 @@
 #include <dolphin/os.h>
 
 #include "gx_internal.h"
+#include "psp_profile.h"
 #include "gx_texture_layout.h"
 
 #define MAX_TLUTS 128
@@ -665,7 +666,9 @@ static void bind(const PspTexObj *t) {
      * window drawing cyan where its background is dark and the damage
      * numbers with a white box. PPSSPP draws it either way. */
     if (e->paletted) {
+        PSP_PROF_PUSH("gx: palette load");
         load_palette(t, e->psm);
+        PSP_PROF_POP();
     }
 }
 
@@ -696,7 +699,9 @@ int psp_gx_bind_texture(int map) {
      * changes is loaded again; an unchanged one is not (indexed textures,
      * the menu font among them, used to reload theirs on every draw). */
     if (!bound_valid || memcmp(&bound, t, sizeof(bound)) != 0) {
+        PSP_PROF_PUSH("gx: texture bind");
         bind(t);
+        PSP_PROF_POP();
         bound = *t;
         bound_valid = 1;
     } else if (bound_vram != NULL) {
