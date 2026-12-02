@@ -65,9 +65,12 @@ s32 init_city_area(void) {
     lobby_rule_settings.reset_settings_to_default();
     TLobby::create_tasks();
     TObjBgmColCtrl::create_controller();
+#ifndef __PSP__
+    // Not on the PSP: the flying traffic cost 7-19 ms a frame there.
     if (get_current_floor_area() == AREA_PIONEER2_EP1) {
         new TObjCityAirCar_Ctrl(tl_05);
     }
+#endif
     new TQuestBgmCtrl(tl_05);
     create_bag_warn_window_4p(tl_07);
     return 1;
