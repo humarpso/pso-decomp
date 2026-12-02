@@ -92,7 +92,36 @@ void TOKey::init_switch_id() {
     mode = KEY_MODE_ONCE;
 }
 
+#if defined(__PSP__) && defined(PSO_PSP_TRACE)
+#include <stdio.h>
+// Why a switch cannot be used: its state whenever the local player comes in
+// or out of range, or it changes while in range.
+static void psp_trace_key(TOKey *key) {
+    static TOKey *last_key;
+    static s32 last_state = -1;
+    TObjPlayer *player = get_player_by_client_id(local_client_id);
+    s32 in_range = key->is_local_player_in_range();
+    s32 state;
+    if (!in_range && last_key != key) {
+        return;
+    }
+    state = in_range | key->in_view << 1 | key->is_on << 2 | key->mode << 3 | (key->room & 0xFF) << 8 |
+            ((player != NULL ? player->room : -1) & 0xFF) << 16;
+    if (key == last_key && state == last_state) {
+        return;
+    }
+    last_key = in_range ? key : NULL;
+    last_state = state;
+    printf("key: id %d in range %d in view %d on %d mode %d room %d (player room %d) flags %08x actor %08x\n",
+           (int)key->switch_id, (int)in_range, (int)key->in_view, (int)key->is_on, (int)key->mode, (int)key->room,
+           player != NULL ? (int)player->room : -1, (unsigned)key->m_flags, (unsigned)key->actorFlags);
+}
+#endif
+
 void TOKey::run_task() {
+#if defined(__PSP__) && defined(PSO_PSP_TRACE)
+    psp_trace_key(this);
+#endif
     update_armed_switch();
     in_view = 0;
 }
