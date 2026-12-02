@@ -269,14 +269,13 @@ void TParticleCtrl::run_task() {
     if (emitter_entry == NULL) {
         return;
     }
+#ifdef __PSP__
     {
         f32 rate = emitter_entry->emission_rate;
-#ifdef __PSP__
         if (rate > 1.0f) {
             rate *= PSP_PARTICLE_RATE;
             rate = rate < 1.0f ? 1.0f : rate;
         }
-#endif
         if (0.0f == emitter_entry->emission_frequency) {
             emit_count += rate * emit_rate;
         } else {
@@ -284,6 +283,14 @@ void TParticleCtrl::run_task() {
             emit_count += emit_rate * (rate * fabs_float(sin_table_lookup(emit_phase)));
         }
     }
+#else
+    if (0.0f == emitter_entry->emission_frequency) {
+        emit_count += emitter_entry->emission_rate * emit_rate;
+    } else {
+        emit_phase += (s32)(DEGREES_TO_ANGLE * emitter_entry->emission_frequency);
+        emit_count += emit_rate * (emitter_entry->emission_rate * fabs_float(sin_table_lookup(emit_phase)));
+    }
+#endif
     if (camera_ctrl_instance != NULL && !(emit_flags & 0x40)) {
         if (is_split_screen()) {
             if (!TLoadCtrl::is_loading()) {
