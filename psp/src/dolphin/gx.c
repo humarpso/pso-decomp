@@ -85,12 +85,13 @@ static void debug_mode_input(void) {
     static int held, dump_held;
     SceCtrlData ctrl;
     const unsigned combo = PSP_CTRL_LTRIGGER | PSP_CTRL_RTRIGGER | PSP_CTRL_SELECT;
-    const unsigned dump_combo = PSP_CTRL_LTRIGGER | PSP_CTRL_RTRIGGER | PSP_CTRL_START;
+    const unsigned dump_combo = PSP_CTRL_LTRIGGER | PSP_CTRL_RTRIGGER;
     int down;
     if (sceCtrlPeekBufferPositive(&ctrl, 1) < 0) {
         return;
     }
-    down = (ctrl.Buttons & dump_combo) == dump_combo;
+    /* L+R alone (with SELECT it cycles the modes instead) */
+    down = (ctrl.Buttons & (dump_combo | PSP_CTRL_SELECT | PSP_CTRL_START)) == dump_combo;
     if (down && !dump_held) {
         psp_gx_dump_armed = 1;
         OSReport("GX: GE state dump armed (next draw with TLUT %d)\n", PSP_GX_DUMP_TLUT);
