@@ -65,7 +65,7 @@ u32 psp_gx_frame_count; /* frames whose drawing the GE has finished, plus one */
 int psp_gx_experiment;
 
 static void experiment_input(void) {
-    static const char *const names[4] = {"none", "no texturing", "no converted-model draws on the GE",
+    static const char *const names[5] = {"none", "no texturing", "no converted-model draws on the GE",
                                          "textures drawn from RAM", "scene draws not deferred"};
     static int held;
     SceCtrlData ctrl;
