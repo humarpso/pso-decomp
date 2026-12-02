@@ -5,6 +5,7 @@
  * What reaches the screen is the GX layer's business; the frame buffer the
  * game hands over here is only recorded. */
 
+#include <pspsdk.h>
 #include <pspdisplay.h>
 #include <pspkernel.h>
 
@@ -21,6 +22,7 @@ static BOOL black;
 static SceUID retrace_thread = -1;
 
 static int run_retrace_callbacks(SceSize args, void *argp) {
+    pspSdkDisableFPUExceptions(); /* NaN and overflow give NaN and infinity, as on the GameCube, instead of trapping */
     (void)args;
     (void)argp;
     for (;;) {

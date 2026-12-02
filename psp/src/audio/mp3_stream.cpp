@@ -20,6 +20,7 @@
 // and output. The PSP has two sceMp3 handles, so a source holds one only
 // while it plays.
 
+#include <pspsdk.h>
 #include "psp_profile.h"
 #include <malloc.h>
 #include <math.h>
@@ -365,6 +366,7 @@ bool play_source(Player *p, const Source *src, u32 generation, int *fill) {
 }
 
 int run_player(SceSize args, void *argp) {
+    pspSdkDisableFPUExceptions(); /* NaN and overflow give NaN and infinity, as on the GameCube, instead of trapping */
     Player *p = *(Player **)argp;
     (void)args;
     while (!p->quit) {

@@ -21,6 +21,7 @@
 
 void psp_gx_run_dialog(int (*step)(void *), void *context); /* gx.c */
 
+static const char save_key[16] = {'P', 'S', 'O', '-', 'E', 'P', '1', '&', '2', '-', 'G', 'C', '-', 'P', 'S', 'P'};
 static char save_names[][20] = {"CARD0", "CARD1", "CARD2", "CARD3", "CARD4", ""};
 
 
@@ -37,6 +38,10 @@ static void init_param(SceUtilitySavedataParam *p, int mode, void *buf, u32 buf_
     p->dataBufSize = buf_size;
     p->dataSize = size;
     p->focus = PSP_UTILITY_SAVEDATA_FOCUS_LATEST;
+    /* Real firmware refuses a save without an encryption key ("invalid
+     * parameter", 0x80110388; PPSSPP lets it through). Any fixed 16 bytes
+     * do, the same for loading; the PSPSDK sample sets one too. */
+    memcpy(p->key, save_key, sizeof(p->key));
 }
 
 static void describe(SceUtilitySavedataParam *p, const char *slot, const char *detail) {

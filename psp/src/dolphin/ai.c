@@ -7,6 +7,7 @@
  * synthesizer. A thread plays the buffers and makes those calls, two buffers
  * per output since the PSP channel takes multiples of 64 samples. */
 
+#include <pspsdk.h>
 #include <string.h>
 
 #include <pspaudio.h>
@@ -37,6 +38,7 @@ static const u8 *buffer(uaddr addr) {
 }
 
 static int run_dma(SceSize args, void *argp) {
+    pspSdkDisableFPUExceptions(); /* NaN and overflow give NaN and infinity, as on the GameCube, instead of trapping */
     int samples = BLOCKS_PER_OUTPUT * (dma_length / 4);
     (void)args;
     (void)argp;

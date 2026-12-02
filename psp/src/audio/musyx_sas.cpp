@@ -23,6 +23,7 @@
  *
  * The aux buses (reverb, chorus) are not processed. */
 
+#include <pspsdk.h>
 #include "psp_loading.h"
 #include <string.h>
 
@@ -483,6 +484,7 @@ void salCtrlDsp(s16 *dest) {
  * ------------------------------------------------------------------------- */
 
 static int audio_thread(SceSize args, void *argp) {
+    pspSdkDisableFPUExceptions(); /* NaN and overflow give NaN and infinity, as on the GameCube, instead of trapping */
     int channel = sceAudioChReserve(PSP_AUDIO_NEXT_CHANNEL, GRAIN, PSP_AUDIO_FORMAT_STEREO);
     u32 clock = 0, buffer = 0;
     (void)args;

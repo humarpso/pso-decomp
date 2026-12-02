@@ -12,6 +12,7 @@
  * keeps whatever was in it. A software mixer that runs the command list goes
  * where the second mail is handled. */
 
+#include <pspsdk.h>
 #include <dolphin/dsp.h>
 #include <dolphin/os.h>
 
@@ -24,6 +25,7 @@
 static DSPTaskInfo *task;
 
 static int deliver_init(SceSize args, void *argp) {
+    pspSdkDisableFPUExceptions(); /* NaN and overflow give NaN and infinity, as on the GameCube, instead of trapping */
     (void)args;
     (void)argp;
     sceKernelDelayThread(INIT_DELAY_US);

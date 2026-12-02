@@ -11,6 +11,7 @@
  * suspended by another one is suspended with sceKernelSuspendThread, and a
  * thread suspending itself sleeps until it is resumed. */
 
+#include <pspsdk.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -49,6 +50,7 @@ static PspThread *find(OSThread *thread) {
 }
 
 static int thread_entry(SceSize args, void *argp) {
+    pspSdkDisableFPUExceptions(); /* NaN and overflow give NaN and infinity, as on the GameCube, instead of trapping */
     PspThread *t = *(PspThread **)argp;
     (void)args;
     t->thread->val = t->func(t->param);

@@ -6,6 +6,7 @@
  * threads and calls the completion callback when the read is done, where the
  * GameCube calls it from the DVD interrupt. */
 
+#include <pspsdk.h>
 #include "psp_loading.h"
 #include <stdio.h>
 #include <string.h>
@@ -223,6 +224,7 @@ static SceUID queue_sema = -1;
 static DVDFileInfo *volatile running;
 
 static int run_reads(SceSize args, void *argp) {
+    pspSdkDisableFPUExceptions(); /* NaN and overflow give NaN and infinity, as on the GameCube, instead of trapping */
     (void)args;
     (void)argp;
     for (;;) {

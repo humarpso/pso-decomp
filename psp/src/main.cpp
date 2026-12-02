@@ -1,6 +1,7 @@
 // PSP entry point. Sets up the HOME-button exit callback, then runs the game's
 // main(), which the build renames to pso_main.
 
+#include <pspsdk.h>
 #include <stdio.h>
 
 #include <pspkernel.h>
@@ -28,6 +29,7 @@ static int callback_thread(SceSize, void *) {
 }
 
 int main(int argc, char **argv) {
+    pspSdkDisableFPUExceptions(); /* NaN and overflow give NaN and infinity, as on the GameCube, instead of trapping */
     printf("main: start (%s)\n", argc > 0 ? argv[0] : "?");
     int thread = sceKernelCreateThread("exit_callback", callback_thread, 0x11, 0xFA0, 0, NULL);
     if (thread >= 0) {
