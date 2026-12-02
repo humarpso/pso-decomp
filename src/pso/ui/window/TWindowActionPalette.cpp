@@ -199,6 +199,14 @@ void TWindowActionPalette::run_task() {
 }
 
 void TWindowActionPalette::render() {
+#ifdef __PSP__
+    // Always at the screen's right edge: while it opens (closing the pause
+    // menu) its frame is not there yet, and placing it by the frame kept it
+    // in the 4:3 layout until the animation ended.
+    if (!is_split_screen()) {
+        psp_ui_anchor_fix(PSP_WIDESCREEN_EXTRA);
+    }
+#endif
     WindowDrawContext *context = setup_window_draw_context((f32 *)&scale);
     draw_visible_window_entries(
         this,
