@@ -1794,6 +1794,10 @@ void GXCopyTex(void *dest, GXBool clear) {
  * ------------------------------------------------------------------------- */
 
 #define DEFERRED_MAX 512
+/* The kept draws go out every DEFER_CHUNK, sorted among themselves: the GE
+ * keeps drawing while the CPU walks the scene (one batch at the scene's end
+ * left it idle for 30 ms, then late). */
+#define DEFER_CHUNK 96
 
 typedef struct {
     PspGeList *h;
@@ -1866,7 +1870,7 @@ static int defer_record(PspGeList *h) {
     if (cur_blend[0] != GX_BM_NONE || pos_screen_space[current_mtx] || psp_gx_experiment == 2) {
         return 0;
     }
-    if (deferred_count == DEFERRED_MAX) {
+    if (deferred_count >= DEFER_CHUNK) {
         defer_flush();
     }
     d = &deferred[deferred_count++];
@@ -1892,7 +1896,19 @@ static int defer_record(PspGeList *h) {
     return 1;
 }
 
-static void defer_apply(const Deferred *d) {
+/* Puts back the state a kept draw had; `prev`, the draw before it in this
+ * send (or NULL), skips the settings that are the same. */
+static void defer_apply(const Deferred *d, const Deferred *prev) {
+    if (prev != NULL && memcmp(prev->blend, d->blend, sizeof(d->blend)) == 0 &&
+        memcmp(prev->alpha, d->alpha, sizeof(d->alpha)) == 0 && memcmp(prev->z, d->z, sizeof(d->z)) == 0 &&
+        prev->cull == d->cull && memcmp(&prev->fog, &d->fog, sizeof(d->fog)) == 0 &&
+        memcmp(&prev->st0, &d->st0, sizeof(d->st0)) == 0 && memcmp(prev->tex, d->tex, sizeof(d->tex)) == 0 &&
+        memcmp(&prev->channel, &d->channel, sizeof(d->channel)) == 0 && prev->num_texgens == d->num_texgens &&
+        memcmp(&prev->texgen0, &d->texgen0, sizeof(d->texgen0)) == 0 && d->texmtx_index < 0 &&
+        prev->texmtx_index < 0) {
+        load_model((f32(*)[4])d->mtx);
+        return;
+    }
     if (memcmp(&stages[0], &d->st0, sizeof(d->st0)) != 0) {
         stages[0] = d->st0;
         psp_gx_state_gen++;
@@ -1956,7 +1972,7 @@ static void defer_flush(void) {
 
     for (i = 0; i < n; i++) {
         const Deferred *d = &deferred[deferred_order[i]];
-        defer_apply(d);
+        defer_apply(d, i > 0 ? &deferred[deferred_order[i - 1]] : NULL);
         call_ge_list(d->h);
     }
     deferred_count = 0;
