@@ -62,17 +62,40 @@ static u32 vertex_used;
 
 u32 psp_gx_state_epoch;
 int psp_gx_debug_mode;
+int psp_gx_dump_armed, psp_gx_dump_pending;
+static void flush_list(const char *why);
+
+/* Draws the list so far, then logs every GE register as the GE left it. */
+void psp_gx_dump_ge_state(void) {
+    int i;
+    psp_gx_dump_pending = 0;
+    flush_list("GE state dump");
+    OSReport("GE dump (debug mode %d):\n", psp_gx_debug_mode);
+    for (i = 0; i < 256; i += 8) {
+        OSReport("GE %02x: %06x %06x %06x %06x %06x %06x %06x %06x\n", i, sceGeGetCmd(i) & 0xFFFFFF,
+                 sceGeGetCmd(i + 1) & 0xFFFFFF, sceGeGetCmd(i + 2) & 0xFFFFFF, sceGeGetCmd(i + 3) & 0xFFFFFF,
+                 sceGeGetCmd(i + 4) & 0xFFFFFF, sceGeGetCmd(i + 5) & 0xFFFFFF, sceGeGetCmd(i + 6) & 0xFFFFFF,
+                 sceGeGetCmd(i + 7) & 0xFFFFFF);
+    }
+}
 
 static void debug_mode_input(void) {
     static const char *const names[4] = {"off", "cache writeback before draws", "palettes as 8888",
                                          "texture flush and rebind before draws"};
-    static int held;
+    static int held, dump_held;
     SceCtrlData ctrl;
     const unsigned combo = PSP_CTRL_LTRIGGER | PSP_CTRL_RTRIGGER | PSP_CTRL_SELECT;
+    const unsigned dump_combo = PSP_CTRL_LTRIGGER | PSP_CTRL_RTRIGGER | PSP_CTRL_START;
     int down;
     if (sceCtrlPeekBufferPositive(&ctrl, 1) < 0) {
         return;
     }
+    down = (ctrl.Buttons & dump_combo) == dump_combo;
+    if (down && !dump_held) {
+        psp_gx_dump_armed = 1;
+        OSReport("GX: GE state dump armed (next draw with TLUT %d)\n", PSP_GX_DUMP_TLUT);
+    }
+    dump_held = down;
     down = (ctrl.Buttons & combo) == combo;
     if (down && !held) {
         psp_gx_debug_mode = (psp_gx_debug_mode + 1) % 4;

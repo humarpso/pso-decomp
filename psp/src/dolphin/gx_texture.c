@@ -460,6 +460,12 @@ int psp_gx_bind_texture(int map) {
         return 0;
     }
     t = &maps[map];
+    if (psp_gx_dump_armed && t->indexed && t->tlut_name == PSP_GX_DUMP_TLUT) {
+        psp_gx_dump_armed = 0;
+        psp_gx_dump_pending = 1;
+        OSReport("GE dump: texture %p %ux%u format %u TLUT %u\n", t->image, (unsigned)t->width, (unsigned)t->height,
+                 (unsigned)t->format, (unsigned)t->tlut_name);
+    }
     /* GXLoadTlut and GXInvalidateTexAll clear bound_valid, so a palette that
      * changes is loaded again; an unchanged one is not (indexed textures,
      * the menu font among them, used to reload theirs on every draw). */

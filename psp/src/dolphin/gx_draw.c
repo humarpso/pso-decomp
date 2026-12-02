@@ -787,6 +787,12 @@ void psp_gx_flush_batch(void) {
     debug_before_draw();
     sceGuDrawArray(batch.ge_prim, GE_VERTEX_TYPE, batch.count, NULL, batch.start);
     frame_draws++;
+    if (psp_gx_dump_pending) {
+        const GeVertex *v = batch.start;
+        OSReport("GE dump: draw of %d vertices, first: colour %08x uv %f %f pos %f %f %f\n", batch.count,
+                 (unsigned)v->color, (double)v->u, (double)v->v, (double)v->x, (double)v->y, (double)v->z);
+        psp_gx_dump_ge_state();
+    }
 }
 
 void psp_gx_draw_stats(u32 *draws, u32 *prims) {
@@ -1286,6 +1292,10 @@ static void call_ge_list(PspGeList *h) {
     }
     debug_before_draw();
     sceGuCallList((const u8 *)h + h->list_offset);
+    if (psp_gx_dump_pending) {
+        OSReport("GE dump: converted model list\n");
+        psp_gx_dump_ge_state();
+    }
     /* The blocks hold no state of their own: only ge_list_material's
      * lighting change makes apply_state's record stale. */
     if (lighting_changed) {

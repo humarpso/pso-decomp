@@ -75,5 +75,10 @@ extern int psp_gx_debug_mode;
 /* gx_texture.c: logs palettes and indexed textures that change in memory
  * without being loaded again (a diagnostic, every few frames). */
 void psp_gx_watch_memory(void);
+/* Diagnostic: L+R+START arms a dump of every GE register right after the
+ * next draw with TLUT psp_gx_dump_tlut (the status panel's, 68). */
+extern int psp_gx_dump_armed, psp_gx_dump_pending;
+#define PSP_GX_DUMP_TLUT 68
+void psp_gx_dump_ge_state(void);
 
 #endif
