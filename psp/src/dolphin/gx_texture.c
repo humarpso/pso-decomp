@@ -417,6 +417,11 @@ static void load_palette(const PspTexObj *t, int psm) {
                          (unsigned)slot, (unsigned)count, (unsigned)p->format, p->entries, clut, e[0], e[1], e[2], e[3],
                          e[4], e[5], e[6], e[7]);
             }
+            if (psp_gx_debug_mode == 4) {
+                /* diagnostic: palette loads after an emptied texture cache */
+                sceGuTexFlush();
+                sceGuTexSync();
+            }
             sceGuClutLoad(clut_blocks(count * 2), clut);
         }
     } else if (t->format == GXL_I4) {

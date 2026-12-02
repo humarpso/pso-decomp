@@ -80,8 +80,8 @@ void psp_gx_dump_ge_state(void) {
 }
 
 static void debug_mode_input(void) {
-    static const char *const names[4] = {"off", "cache writeback before draws", "palettes as 8888",
-                                         "texture flush and rebind before draws"};
+    static const char *const names[5] = {"off", "cache writeback before draws", "palettes as 8888",
+                                         "texture flush and rebind before draws", "texture flush before palette loads"};
     static int held, dump_held;
     SceCtrlData ctrl;
     const unsigned combo = PSP_CTRL_LTRIGGER | PSP_CTRL_RTRIGGER | PSP_CTRL_SELECT;
@@ -99,7 +99,7 @@ static void debug_mode_input(void) {
     dump_held = down;
     down = (ctrl.Buttons & combo) == combo;
     if (down && !held) {
-        psp_gx_debug_mode = (psp_gx_debug_mode + 1) % 4;
+        psp_gx_debug_mode = (psp_gx_debug_mode + 1) % 5;
         OSReport("GX debug mode %d: %s\n", psp_gx_debug_mode, names[psp_gx_debug_mode]);
     }
     held = down;
