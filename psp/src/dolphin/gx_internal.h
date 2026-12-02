@@ -56,29 +56,6 @@ void psp_gx_texture_signature(int map, u32 sig[8]);
  * the GE as one draw. Every GX call that sends GE state or matrices sends
  * the batch first, so the GE sees commands in the order the game made them. */
 void psp_gx_flush_batch(void);
-/* The same without sending the deferred model draws: for the GX calls whose
- * state those draws keep with them (blend, alpha test, depth, cull, the
- * model matrix). */
-void psp_gx_flush_batch_only(void);
-/* Model draws deferred and sorted by texture (gx_draw.c): the game's static
- * scene draws between begin and end. Any GX call that sends state the
- * deferred draws do not keep (psp_gx_flush_batch) sends them first. */
-void psp_gx_defer_begin(void);
-void psp_gx_defer_end(void);
-/* The deferred draws' report line (gx.c's frame report, over `frames`). */
-void psp_gx_defer_report(u32 frames);
-/* gx_texture.c: a texture map's object, saved and put back (32 bytes). */
-void psp_gx_map_get(int map, u32 out[8]);
-void psp_gx_map_set(int map, const u32 in[8]);
-/* gx_state.c: the cull mode last set (the deferred draws keep it). */
-extern int psp_gx_cull_mode;
-/* gx_state.c: the fog last set (the deferred draws keep it). */
-typedef struct {
-    int type;
-    f32 startz, endz, nearz, farz;
-    GXColor color;
-} PspGxFog;
-extern PspGxFog psp_gx_fog;
 /* sceGuAmbient, sent only when it changes (gx_draw.c). */
 void psp_gx_send_ambient(u32 color);
 /* gx.c: the projection for the draw about to be sent: the game's own for
@@ -101,8 +78,7 @@ extern u32 psp_gx_state_gen;
 
 /* Performance experiments, cycled with SELECT (gx.c): 0 none, 1 no
  * texturing, 2 no converted-model draws on the GE (their CPU work stays),
- * 3 textures drawn from RAM (no VRAM copies), 4 the scene's draws not
- * deferred and sorted. */
+ * 3 textures drawn from RAM (no VRAM copies). */
 extern int psp_gx_experiment;
 /* VRAM past the frame buffers and the depth buffer (gx.c: 4 x 272 KB),
  * for textures (gx_texture.c), and the GE frame count they age by. */

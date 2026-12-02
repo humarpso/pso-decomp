@@ -122,12 +122,6 @@ u32 psp_gx_state_gen;
 /* call_ge_list's record of the state it last set up (ge_list_state_valid: no
  * other draw has changed the GE's state since). */
 static int ge_list_state_valid;
-/* The blend, alpha test and depth settings last asked for (the deferred
- * draws keep them). */
-static u32 cur_blend[4] = {GX_BM_NONE, GX_BL_ONE, GX_BL_ZERO, GX_LO_CLEAR};
-static u32 cur_alpha[5] = {GX_ALWAYS, 0, GX_AOP_AND, GX_ALWAYS, 0};
-static u32 cur_z[3] = {GX_TRUE, GX_LEQUAL, GX_TRUE};
-static int defer_active, defer_bypass, defer_replaying;
 
 /* ---------------------------------------------------------------------------
  * Vertex description
@@ -779,16 +773,7 @@ static struct {
 
 static u32 frame_draws, frame_prims; /* the memory report's draw counts (psp_gx_draw_stats) */
 
-static void defer_flush(void);
-static void defer_note_trigger(void *caller);
-
 void psp_gx_flush_batch(void) {
-    defer_note_trigger(__builtin_return_address(0));
-    defer_flush();
-    psp_gx_flush_batch_only();
-}
-
-void psp_gx_flush_batch_only(void) {
     if (!batch.valid) {
         return;
     }
@@ -998,7 +983,6 @@ static void draw_collected(void) {
     if (prim.out == NULL || prim.out_count == 0) {
         return;
     }
-    defer_flush(); /* the deferred model draws go first, in their order */
     if (pos_screen_space[current_mtx] && !prim.matrix_per_vertex) {
         anchor_screen_primitive();
     }
@@ -1295,13 +1279,8 @@ static void ge_list_texture(const PspGeList *h) {
     sceGuTexProjMapMode(g->src == GX_TG_TEX0 ? GU_UV : g->src == GX_TG_NRM ? GU_NORMAL : GU_POSITION);
 }
 
-static int defer_record(PspGeList *h);
-
 static void call_ge_list(PspGeList *h) {
     int state, lighting_changed;
-    if (defer_active && !defer_bypass && !defer_replaying && defer_record(h)) {
-        return;
-    }
     PSP_PROF_PUSH_FINE("gx: GE list call");
     psp_gx_flush_batch();
     psp_gx_use_projection(1);
@@ -1351,7 +1330,6 @@ void psp_gx_call_ge_list_skinned(void *block, const f32 (*const *bones)[4]) {
     PspGeList *h = (PspGeList *)block;
     int i;
     psp_gx_flush_batch();
-    defer_bypass = 1; /* its bones go to the GE now: not deferred */
     psp_gx_reserve_list(); /* the bones and the draw in the same list */
     for (i = 0; i < h->bone_count && i < 8; i++) {
         const f32(*m)[4] = bones[i];
@@ -1363,7 +1341,6 @@ void psp_gx_call_ge_list_skinned(void *block, const f32 (*const *bones)[4]) {
         sceGuBoneMatrix((unsigned)i, &b);
     }
     call_ge_list(h);
-    defer_bypass = 0;
 }
 
 void GXCallDisplayList(void *list, u32 nbytes) {
@@ -1441,7 +1418,7 @@ static void load_model(f32 m[3][4]) {
     if (sent_model_valid && sent_model_epoch == psp_gx_state_epoch && memcmp(sent_model, m, sizeof(sent_model)) == 0) {
         return;
     }
-    psp_gx_flush_batch_only();
+    psp_gx_flush_batch();
     memcpy(sent_model, m, sizeof(sent_model));
     sent_model_valid = 1;
     sent_model_epoch = psp_gx_state_epoch;
@@ -1618,13 +1595,12 @@ static int ge_compare(GXCompare c) {
 void GXSetZMode(GXBool compare_enable, GXCompare func, GXBool update_enable) {
     static u32 last = 0xFFFFFFFF, last_epoch;
     u32 key = (u32)compare_enable | (u32)func << 8 | (u32)update_enable << 16;
-    cur_z[0] = compare_enable, cur_z[1] = func, cur_z[2] = update_enable;
     if (key == last && last_epoch == psp_gx_state_epoch) {
         return;
     }
     last = key;
     last_epoch = psp_gx_state_epoch;
-    psp_gx_flush_batch_only();
+    psp_gx_flush_batch();
     if (compare_enable) {
         sceGuEnable(GU_DEPTH_TEST);
         sceGuDepthFunc(ge_compare(func));
@@ -1656,13 +1632,12 @@ void GXSetAlphaCompare(GXCompare comp0, u8 ref0, GXAlphaOp op, GXCompare comp1, 
     u8 ref = ref0;
     static u32 last = 0xFFFFFFFF, last_epoch;
     u32 key = (u32)comp0 | (u32)ref0 << 4 | (u32)op << 12 | (u32)comp1 << 16 | (u32)ref1 << 20;
-    cur_alpha[0] = comp0, cur_alpha[1] = ref0, cur_alpha[2] = op, cur_alpha[3] = comp1, cur_alpha[4] = ref1;
     if (key == last && last_epoch == psp_gx_state_epoch) {
         return;
     }
     last = key;
     last_epoch = psp_gx_state_epoch;
-    psp_gx_flush_batch_only();
+    psp_gx_flush_batch();
     if (comp0 == GX_ALWAYS && op == GX_AOP_AND) {
         comp = comp1, ref = ref1;
     }
@@ -1717,13 +1692,13 @@ void GXSetBlendMode(GXBlendMode type, GXBlendFactor src_factor, GXBlendFactor ds
     u32 src_fix, dst_fix;
     static u32 last = 0xFFFFFFFF, last_epoch;
     u32 key = (u32)type | (u32)src_factor << 8 | (u32)dst_factor << 16;
-    cur_blend[0] = type, cur_blend[1] = src_factor, cur_blend[2] = dst_factor, cur_blend[3] = op;
+    (void)op;
     if (key == last && last_epoch == psp_gx_state_epoch) {
         return;
     }
     last = key;
     last_epoch = psp_gx_state_epoch;
-    psp_gx_flush_batch_only();
+    psp_gx_flush_batch();
     if (type == GX_BM_NONE || type == GX_BM_LOGIC) {
         sceGuDisable(GU_BLEND);
         return;
@@ -1776,235 +1751,4 @@ void GXSetTexCopyDst(u16 wd, u16 ht, GXTexFmt fmt, GXBool mipmap) {
 void GXCopyTex(void *dest, GXBool clear) {
     (void)dest;
     (void)clear;
-}
-
-/* ---------------------------------------------------------------------------
- * Deferred model draws, sorted by texture
- *
- * The GameCube switches textures nearly for free, and the game's static
- * scene binds one per model list: some 660 binds a frame in Pioneer 2 for
- * 275 textures, each a texture cache flush and fresh texel reads on the GE.
- * Between psp_gx_defer_begin and psp_gx_defer_end (the scene's sections),
- * opaque converted-model draws are kept with the state they read instead
- * of drawn, then drawn sorted by texture: opaque surfaces with depth tests
- * come out the same in any order. Blended draws are drawn at once (after the
- * kept ones), as is anything else: a GX call sending state the kept draws do
- * not keep sends them first (psp_gx_flush_batch), so the order around it
- * holds. The GX state is the game's again afterwards.
- * ------------------------------------------------------------------------- */
-
-#define DEFERRED_MAX 512
-/* The kept draws go out every DEFER_CHUNK, sorted among themselves: the GE
- * keeps drawing while the CPU walks the scene (one batch at the scene's end
- * left it idle for 30 ms, then late). */
-#define DEFER_CHUNK 96
-
-typedef struct {
-    PspGeList *h;
-    u32 key; /* the texture's address: what the draws sort by */
-    f32 mtx[3][4];
-    u32 tex[8];
-    TevStage st0;
-    PspGxChannel channel;
-    u8 num_texgens;
-    TexGen texgen0;
-    s8 texmtx_index;
-    u8 texmtx_rows;
-    f32 texmtx[3][4];
-    u32 blend[4], alpha[5], z[3];
-    int cull;
-    PspGxFog fog;
-} Deferred;
-
-static Deferred deferred[DEFERRED_MAX];
-static u16 deferred_order[DEFERRED_MAX];
-static int deferred_count;
-
-/* What sends the kept draws early (the frame report): flushes, the draws
- * they sent, and the callers of psp_gx_flush_batch that forced them. */
-#define DEFER_TRIGGERS 8
-static u32 defer_flushes, defer_drawn;
-static struct {
-    void *caller;
-    u32 count;
-} defer_triggers[DEFER_TRIGGERS];
-
-static void defer_note_trigger(void *caller) {
-    int i, least = 0;
-    if (deferred_count == 0 || defer_replaying) {
-        return;
-    }
-    for (i = 0; i < DEFER_TRIGGERS; i++) {
-        if (defer_triggers[i].caller == caller) {
-            defer_triggers[i].count++;
-            return;
-        }
-        if (defer_triggers[i].count < defer_triggers[least].count) {
-            least = i;
-        }
-    }
-    defer_triggers[least].caller = caller;
-    defer_triggers[least].count = 1;
-}
-
-void psp_gx_defer_report(u32 frames) {
-    int i;
-    if (defer_flushes == 0) {
-        return;
-    }
-    OSReport("perf: deferred draws: %u sends, %u draws a frame (%u a send); early sends from:", defer_flushes / frames,
-             defer_drawn / frames, defer_drawn / defer_flushes);
-    for (i = 0; i < DEFER_TRIGGERS; i++) {
-        if (defer_triggers[i].count != 0) {
-            OSReport(" %p x%u", (void *)((uaddr)defer_triggers[i].caller - 0x08804000u), defer_triggers[i].count / frames);
-        }
-    }
-    OSReport("\n");
-    defer_flushes = defer_drawn = 0;
-    memset(defer_triggers, 0, sizeof(defer_triggers));
-}
-
-static int defer_record(PspGeList *h) {
-    Deferred *d;
-    const TexGen *g = &texgens[0];
-    if (cur_blend[0] != GX_BM_NONE || pos_screen_space[current_mtx] || psp_gx_experiment == 2) {
-        return 0;
-    }
-    if (deferred_count >= DEFER_CHUNK) {
-        defer_flush();
-    }
-    d = &deferred[deferred_count++];
-    d->h = h;
-    memcpy(d->mtx, pos_mtx[current_mtx], sizeof(d->mtx));
-    d->st0 = stages[0];
-    psp_gx_map_get(d->st0.map, d->tex);
-    d->key = d->st0.map < 8 ? d->tex[0] : 0;
-    d->channel = psp_gx_channel;
-    d->num_texgens = num_texgens;
-    d->texgen0 = *g;
-    d->texmtx_index = -1;
-    if (num_texgens > 0 && g->mtx >= GX_TEXMTX0 && g->mtx < GX_IDENTITY) {
-        d->texmtx_index = (s8)((g->mtx - GX_TEXMTX0) / 3);
-        d->texmtx_rows = tex_mtx_rows[d->texmtx_index];
-        memcpy(d->texmtx, tex_mtx[d->texmtx_index], sizeof(d->texmtx));
-    }
-    memcpy(d->blend, cur_blend, sizeof(d->blend));
-    memcpy(d->alpha, cur_alpha, sizeof(d->alpha));
-    memcpy(d->z, cur_z, sizeof(d->z));
-    d->cull = psp_gx_cull_mode;
-    d->fog = psp_gx_fog;
-    return 1;
-}
-
-/* Puts back the state a kept draw had; `prev`, the draw before it in this
- * send (or NULL), skips the settings that are the same. */
-static void defer_apply(const Deferred *d, const Deferred *prev) {
-    if (prev != NULL && memcmp(prev->blend, d->blend, sizeof(d->blend)) == 0 &&
-        memcmp(prev->alpha, d->alpha, sizeof(d->alpha)) == 0 && memcmp(prev->z, d->z, sizeof(d->z)) == 0 &&
-        prev->cull == d->cull && memcmp(&prev->fog, &d->fog, sizeof(d->fog)) == 0 &&
-        memcmp(&prev->st0, &d->st0, sizeof(d->st0)) == 0 && memcmp(prev->tex, d->tex, sizeof(d->tex)) == 0 &&
-        memcmp(&prev->channel, &d->channel, sizeof(d->channel)) == 0 && prev->num_texgens == d->num_texgens &&
-        memcmp(&prev->texgen0, &d->texgen0, sizeof(d->texgen0)) == 0 && d->texmtx_index < 0 &&
-        prev->texmtx_index < 0) {
-        load_model((f32(*)[4])d->mtx);
-        return;
-    }
-    if (memcmp(&stages[0], &d->st0, sizeof(d->st0)) != 0) {
-        stages[0] = d->st0;
-        psp_gx_state_gen++;
-    }
-    psp_gx_map_set(d->st0.map, d->tex);
-    if (memcmp(&psp_gx_channel, &d->channel, sizeof(d->channel)) != 0) {
-        psp_gx_channel = d->channel;
-        psp_gx_state_gen++;
-    }
-    num_texgens = d->num_texgens;
-    texgens[0] = d->texgen0;
-    if (d->texmtx_index >= 0) {
-        tex_mtx_rows[d->texmtx_index] = d->texmtx_rows;
-        memcpy(tex_mtx[d->texmtx_index], d->texmtx, sizeof(d->texmtx));
-    }
-    GXSetBlendMode((GXBlendMode)d->blend[0], (GXBlendFactor)d->blend[1], (GXBlendFactor)d->blend[2],
-                   (GXLogicOp)d->blend[3]);
-    GXSetAlphaCompare((GXCompare)d->alpha[0], (u8)d->alpha[1], (GXAlphaOp)d->alpha[2], (GXCompare)d->alpha[3],
-                      (u8)d->alpha[4]);
-    GXSetZMode((GXBool)d->z[0], (GXCompare)d->z[1], (GXBool)d->z[2]);
-    GXSetCullMode((GXCullMode)d->cull);
-    GXSetFog((GXFogType)d->fog.type, d->fog.startz, d->fog.endz, d->fog.nearz, d->fog.farz, d->fog.color);
-    load_model((f32(*)[4])d->mtx);
-}
-
-/* Draws the kept draws sorted by texture, then puts the GX state back. */
-static void defer_flush(void) {
-    static Deferred saved;
-    static u32 saved_maps[8][8];
-    static f32 saved_tex_mtx[10][3][4];
-    static u8 saved_rows[10];
-    int i, j, n = deferred_count;
-    if (n == 0 || defer_replaying) {
-        return;
-    }
-    defer_replaying = 1;
-    defer_flushes++;
-    defer_drawn += (u32)n;
-    /* insertion sort by texture, stable: draws of one texture keep their order */
-    for (i = 0; i < n; i++) {
-        u16 k = (u16)i;
-        for (j = i; j > 0 && deferred[deferred_order[j - 1]].key > deferred[k].key; j--) {
-            deferred_order[j] = deferred_order[j - 1];
-        }
-        deferred_order[j] = k;
-    }
-    saved.st0 = stages[0];
-    saved.channel = psp_gx_channel;
-    saved.num_texgens = num_texgens;
-    saved.texgen0 = texgens[0];
-    memcpy(saved.blend, cur_blend, sizeof(saved.blend));
-    memcpy(saved.alpha, cur_alpha, sizeof(saved.alpha));
-    memcpy(saved.z, cur_z, sizeof(saved.z));
-    saved.cull = psp_gx_cull_mode;
-    saved.fog = psp_gx_fog;
-    for (i = 0; i < 8; i++) {
-        psp_gx_map_get(i, saved_maps[i]);
-    }
-    memcpy(saved_tex_mtx, tex_mtx, sizeof(saved_tex_mtx));
-    memcpy(saved_rows, tex_mtx_rows, sizeof(saved_rows));
-
-    for (i = 0; i < n; i++) {
-        const Deferred *d = &deferred[deferred_order[i]];
-        defer_apply(d, i > 0 ? &deferred[deferred_order[i - 1]] : NULL);
-        call_ge_list(d->h);
-    }
-    deferred_count = 0;
-
-    stages[0] = saved.st0;
-    psp_gx_channel = saved.channel;
-    num_texgens = saved.num_texgens;
-    texgens[0] = saved.texgen0;
-    for (i = 0; i < 8; i++) {
-        psp_gx_map_set(i, saved_maps[i]);
-    }
-    memcpy(tex_mtx, saved_tex_mtx, sizeof(saved_tex_mtx));
-    memcpy(tex_mtx_rows, saved_rows, sizeof(saved_rows));
-    psp_gx_state_gen++;
-    GXSetBlendMode((GXBlendMode)saved.blend[0], (GXBlendFactor)saved.blend[1], (GXBlendFactor)saved.blend[2],
-                   (GXLogicOp)saved.blend[3]);
-    GXSetAlphaCompare((GXCompare)saved.alpha[0], (u8)saved.alpha[1], (GXAlphaOp)saved.alpha[2],
-                      (GXCompare)saved.alpha[3], (u8)saved.alpha[4]);
-    GXSetZMode((GXBool)saved.z[0], (GXCompare)saved.z[1], (GXBool)saved.z[2]);
-    GXSetCullMode((GXCullMode)saved.cull);
-    GXSetFog((GXFogType)saved.fog.type, saved.fog.startz, saved.fog.endz, saved.fog.nearz, saved.fog.farz,
-             saved.fog.color);
-    load_model(pos_mtx[current_mtx]);
-    defer_replaying = 0;
-}
-
-void psp_gx_defer_begin(void) {
-    defer_flush();
-    defer_active = psp_gx_experiment != 4;
-}
-
-void psp_gx_defer_end(void) {
-    defer_flush();
-    defer_active = 0;
 }

@@ -65,8 +65,8 @@ u32 psp_gx_frame_count; /* frames whose drawing the GE has finished, plus one */
 int psp_gx_experiment;
 
 static void experiment_input(void) {
-    static const char *const names[5] = {"none", "no texturing", "no converted-model draws on the GE",
-                                         "textures drawn from RAM", "scene draws not deferred"};
+    static const char *const names[4] = {"none", "no texturing", "no converted-model draws on the GE",
+                                         "textures drawn from RAM"};
     static int held;
     SceCtrlData ctrl;
     int down;
@@ -75,7 +75,7 @@ static void experiment_input(void) {
     }
     down = (ctrl.Buttons & (PSP_CTRL_SELECT | PSP_CTRL_START | PSP_CTRL_LTRIGGER | PSP_CTRL_RTRIGGER)) == PSP_CTRL_SELECT;
     if (down && !held) {
-        psp_gx_experiment = (psp_gx_experiment + 1) % 5;
+        psp_gx_experiment = (psp_gx_experiment + 1) % 4;
         OSReport("GX experiment %d: %s\n", psp_gx_experiment, names[psp_gx_experiment]);
         GXInvalidateTexAll(); /* the texture settings again with the new mode */
     }
@@ -278,7 +278,6 @@ static void frame_report(void) {
             OSReport("perf: %u.%u fps (avg %u.%u ms, worst %u.%u ms), %u draws / %u primitives / %u texture binds a frame\n",
                      avg ? 1000000u / avg : 0, avg ? (10000000u / avg) % 10 : 0, avg / 1000, avg / 100 % 10,
                      worst / 1000, worst / 100 % 10, draws_total / count, prims_total / count, binds_total / count);
-            psp_gx_defer_report(count);
             total = worst = count = draws_total = prims_total = binds_total = 0;
         }
     }
@@ -567,7 +566,6 @@ static void load_projection(f32 m[4][4]) {
     if (last_valid && memcmp(last, m, sizeof(last)) == 0) {
         return;
     }
-    psp_gx_flush_batch(); /* the deferred draws (gx_draw.c) with the projection they had */
     memcpy(last, m, sizeof(last));
     last_valid = 1;
     ge_projection(m, &projection_screen);

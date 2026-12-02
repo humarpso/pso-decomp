@@ -629,20 +629,6 @@ u32 psp_gx_take_bind_count(void) {
 
 static PspTexObj bound;
 
-void psp_gx_map_get(int map, u32 out[8]) {
-    memset(out, 0, 8 * sizeof(u32));
-    if ((u32)map < MAX_MAPS) {
-        memcpy(out, &maps[map], sizeof(maps[map]));
-    }
-}
-
-void psp_gx_map_set(int map, const u32 in[8]) {
-    if ((u32)map < MAX_MAPS && memcmp(&maps[map], in, sizeof(maps[map])) != 0) {
-        memcpy(&maps[map], in, sizeof(maps[map]));
-        psp_gx_state_gen++;
-    }
-}
-
 void GXLoadTexObj(GXTexObj *obj, GXTexMapID id) {
     if ((u32)id < MAX_MAPS && memcmp(&maps[id], tex(obj), sizeof(maps[id])) != 0) {
         maps[id] = *tex(obj);
