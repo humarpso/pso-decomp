@@ -115,6 +115,12 @@ target_compile_options(pso_code_settings INTERFACE
     # PowerPC's divide gives a meaningless result on zero, where MIPS GCC adds a
     # trap; the game (MusyX's mixer among it) divides by zero now and then.
     -mno-check-zero-division
+    # The decomp calls member functions on a null this where CodeWarrior's
+    # code did (((TLobby *)0)->...), and reads through pointers it may have
+    # nulled: GCC turns paths it proves dereference null into traps (break),
+    # which inlining across files (LTO) finds at boot. Keep the code as written.
+    -fno-isolate-erroneous-paths-dereference
+    -fno-delete-null-pointer-checks
     # Every function and variable in its own section, so the linker drops the
     # ones nothing uses (--gc-sections below); no unwind tables (no exceptions).
     -ffunction-sections -fdata-sections
