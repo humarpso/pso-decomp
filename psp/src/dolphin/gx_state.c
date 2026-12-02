@@ -65,9 +65,27 @@ void GXLoadLightObjImm(GXLightObj *lt_obj, GXLightID id) {
     pos.x = l->pos[0];
     pos.y = l->pos[1];
     pos.z = l->pos[2];
-    sceGuLight(index, GU_POINTLIGHT, GU_DIFFUSE, &pos);
+    {
+        /* The game's sun is a point light 10^8 units away (gjLight.c). The GE
+         * keeps light parameters as 24-bit floats and lights in its own
+         * precision; as a directional light (its position is then the
+         * direction towards it) it lights the same, steadily, and cheaper. */
+        f32 d2 = pos.x * pos.x + pos.y * pos.y + pos.z * pos.z;
+        f32 k0 = l->k[0], k1 = l->k[1], k2 = l->k[2];
+        if (k0 == 0.0f && k1 == 0.0f && k2 == 0.0f) {
+            k0 = 1.0f; /* never set (lights 1-3): no attenuation, not 1/0 */
+        }
+        if (d2 > 1.0e10f) {
+            f32 inv = 1.0f / __builtin_sqrtf(d2);
+            pos.x *= inv, pos.y *= inv, pos.z *= inv;
+            sceGuLight(index, GU_DIRECTIONAL, GU_DIFFUSE, &pos);
+            sceGuLightAtt(index, 1.0f, 0.0f, 0.0f);
+        } else {
+            sceGuLight(index, GU_POINTLIGHT, GU_DIFFUSE, &pos);
+            sceGuLightAtt(index, k0, k1, k2);
+        }
+    }
     sceGuLightColor(index, GU_DIFFUSE, l->color);
-    sceGuLightAtt(index, l->k[0], l->k[1], l->k[2]);
 }
 
 PspGxChannel psp_gx_channel = {{255, 255, 255, 255}, {0, 0, 0, 255}, 0, 0, 0, 1};
