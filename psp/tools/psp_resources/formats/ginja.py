@@ -202,11 +202,11 @@ def _color(data: bytes, off: int, typ: str) -> int:
 # triangle near the camera (a stretch of ground under it) drops out and
 # leaves a hole as the camera moves. Floor triangles (facing up or down:
 # what lies under the camera) are cut until no edge is longer than this
-# (world units; the player is about 18 tall), so what drops out is small and
+# (world units; the player is about 18 tall: 56, after 80 left holes), so what drops out is small and
 # off the screen's edge. Walls stay whole: cutting everything doubles
 # Pioneer 2's scene in memory.
-MAX_EDGE = 80.0
-MAX_CUTS = 3  # halvings of one triangle at most (eight pieces): some floors are huge
+MAX_EDGE = 56.0
+MAX_CUTS = 4  # halvings of one triangle at most (sixteen pieces): some floors are huge
 _cutting = False
 
 
