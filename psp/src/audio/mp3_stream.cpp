@@ -248,6 +248,13 @@ void feed(SceInt32 h, SceUID fd) {
         if (sceMp3GetInfoToAddStreamData(h, &dst, &towrite, &srcpos) >= 0) {
             sceIoLseek32(fd, srcpos, PSP_SEEK_SET);
             int n = sceIoRead(fd, dst, towrite);
+            if (n < 0 || (n == 0 && towrite > 0)) {
+                static int reported;
+                if (reported < 8) {
+                    printf("mp3_stream: read of %d bytes at %d failed (%08x)\n", (int)towrite, (int)srcpos, n);
+                    reported++;
+                }
+            }
             sceMp3NotifyAddStreamData(h, n < 0 ? 0 : n);
         }
     }
@@ -353,6 +360,17 @@ bool play_source(Player *p, const Source *src, u32 generation, int *fill) {
                 ok = false; // nothing decodes at all
                 break;
             }
+            // The file may be what failed (a USB read on host0): open it again.
+            sceMp3ReleaseMp3Handle(h);
+            h = -1;
+            sceIoClose(fd);
+            sceKernelDelayThread(100000 * restarts);
+            fd = sceIoOpen(src->path, PSP_O_RDONLY, 0);
+            if (fd < 0) {
+                report_code("cannot open %s again (%08x)", src->path, fd);
+                ok = false;
+                break;
+            }
             position = end;
         } else {
         int count = bytes / 4;
@@ -372,7 +390,9 @@ bool play_source(Player *p, const Source *src, u32 generation, int *fill) {
             // Back to the loop start: decoding restarts a few frames earlier.
             // The handle can be briefly unavailable (the PSP has two, and a
             // crossfade holds both): try again for a while before giving up.
-            sceMp3ReleaseMp3Handle(h);
+            if (h >= 0) {
+                sceMp3ReleaseMp3Handle(h);
+            }
             h = -1;
             for (int attempt = 0; attempt < 20 && h < 0 && p->generation == generation && !p->quit; attempt++) {
                 h = open_decoder(p, fd, &info, (u32)info.loop_offset);
@@ -393,7 +413,9 @@ bool play_source(Player *p, const Source *src, u32 generation, int *fill) {
     if (h >= 0) {
         sceMp3ReleaseMp3Handle(h);
     }
-    sceIoClose(fd);
+    if (fd >= 0) {
+        sceIoClose(fd);
+    }
     return ok;
 }
 
