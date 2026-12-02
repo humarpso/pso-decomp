@@ -62,6 +62,9 @@ static u32 vertex_used;
 
 u32 psp_gx_state_epoch;
 int psp_gx_debug_mode;
+/* No periodic perf/prof/mem reports while diagnosing: set by a debug mode
+ * other than 0 and, for the rest of the session, by the first L+R. */
+int psp_gx_reports_quiet;
 int psp_gx_dump_armed, psp_gx_dump_pending;
 int psp_gx_trace_frame;
 static int trace_next;
@@ -97,12 +100,14 @@ static void debug_mode_input(void) {
     if (down && !dump_held) {
         trace_next = 1;
         psp_gx_dump_armed = 1;
+        psp_gx_reports_quiet = 1;
         OSReport("GX: tracing the draws of the next frame, GE dump at the next TLUT %d draw\n", PSP_GX_DUMP_TLUT);
     }
     dump_held = down;
     down = (ctrl.Buttons & combo) == combo;
     if (down && !held) {
         psp_gx_debug_mode = (psp_gx_debug_mode + 1) % 5;
+        psp_gx_reports_quiet = 1;
         OSReport("GX debug mode %d: %s\n", psp_gx_debug_mode, names[psp_gx_debug_mode]);
     }
     held = down;
@@ -296,7 +301,7 @@ static void frame_report(void) {
         worst = dt > worst ? dt : worst;
         draws_total += draws;
         prims_total += prims;
-        if (++count == REPORT_FRAMES && psp_gx_debug_mode != 0) {
+        if (++count == REPORT_FRAMES && psp_gx_reports_quiet) {
             total = worst = count = draws_total = prims_total = 0;
         } else if (count == REPORT_FRAMES) {
             u32 avg = total / count;
