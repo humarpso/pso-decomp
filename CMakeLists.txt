@@ -198,6 +198,13 @@ if(PSO_PSP_PROFILE)
     target_compile_definitions(pso_code_settings INTERFACE PSO_PSP_PROFILE)
 endif()
 
+# Link-time optimisation: the whole game optimised as one program (inlining
+# the decomp's many small functions across files). About 370 KB smaller.
+option(PSO_PSP_LTO "Optimise the whole program at link time" OFF)
+if(PSO_PSP_LTO)
+    target_compile_options(pso_code_settings INTERFACE -flto=auto)
+endif()
+
 # The game's main() becomes pso_main(); psp/src/main.cpp is the PSP entry point.
 target_compile_definitions(pso_game PRIVATE main=pso_main)
 
@@ -216,6 +223,9 @@ endif()
 # module information and the import stubs; the export table (module_start and
 # module_info, from prxexports.o) has to be kept by naming it.
 target_link_options(pso PRIVATE -Wl,--gc-sections -Wl,--undefined=__library_exports)
+if(PSO_PSP_LTO)
+    target_link_options(pso PRIVATE -flto=auto -Os)
+endif()
 set_target_properties(pso PROPERTIES
     C_STANDARD 11
     C_EXTENSIONS ON
