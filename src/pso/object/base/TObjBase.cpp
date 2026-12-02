@@ -183,6 +183,11 @@ s32 TObjBase::classify_actor_view_detail(f32 near_depth, f32 far_depth, f32 radi
 
 s32 TObjBase::update_object_view_visibility(f32 far_depth, f32 radius) {
     ViewProbe probe;
+#ifdef __PSP__
+    // Objects draw to half the GameCube's distance on the PSP (the fog
+    // covers the edge); each one drawn costs a few hundred microseconds.
+    far_depth *= 0.5f;
+#endif
     if (this->m_flags & 0x400) {
         if (is_in_shadow_range(&position, radius)) {
             visibility = 1;
