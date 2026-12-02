@@ -69,8 +69,7 @@ void psp_gx_draw_stats(u32 *draws, u32 *prims);
 extern u32 psp_gx_state_epoch;
 
 /* Performance experiments, cycled with SELECT (gx.c): 0 none, 1 no
- * texturing, 2 no converted-model draws on the GE (their CPU work stays),
- * 3 a texture cache flush with every bind (as before). */
+ * texturing, 2 no converted-model draws on the GE (their CPU work stays). */
 extern int psp_gx_experiment;
 /* gx_texture.c: texture binds since the last call (the frame report). */
 u32 psp_gx_take_bind_count(void);
