@@ -64,8 +64,7 @@ u32 psp_gx_state_epoch;
 int psp_gx_experiment;
 
 static void experiment_input(void) {
-    static const char *const names[7] = {"none", "nearest mip instead of trilinear", "LOD bias +1", "nearest filtering",
-                                         "at most one light", "no texturing", "no converted-model draws on the GE"};
+    static const char *const names[3] = {"none", "no texturing", "no converted-model draws on the GE"};
     static int held;
     SceCtrlData ctrl;
     int down;
@@ -74,7 +73,7 @@ static void experiment_input(void) {
     }
     down = (ctrl.Buttons & (PSP_CTRL_SELECT | PSP_CTRL_START | PSP_CTRL_LTRIGGER | PSP_CTRL_RTRIGGER)) == PSP_CTRL_SELECT;
     if (down && !held) {
-        psp_gx_experiment = (psp_gx_experiment + 1) % 7;
+        psp_gx_experiment = (psp_gx_experiment + 1) % 3;
         OSReport("GX experiment %d: %s\n", psp_gx_experiment, names[psp_gx_experiment]);
         GXInvalidateTexAll(); /* the texture settings again with the new mode */
     }
@@ -262,21 +261,22 @@ static unsigned frames;
 #define REPORT_FRAMES 120
 
 static void frame_report(void) {
-    static u32 last, total, worst, count, draws_total, prims_total;
-    u32 now = sceKernelGetSystemTimeLow(), draws, prims;
+    static u32 last, total, worst, count, draws_total, prims_total, binds_total;
+    u32 now = sceKernelGetSystemTimeLow(), draws, prims, binds = psp_gx_take_bind_count();
     psp_gx_draw_stats(&draws, &prims);
     if (last != 0) {
         u32 dt = now - last;
         total += dt;
         worst = dt > worst ? dt : worst;
         draws_total += draws;
+        binds_total += binds;
         prims_total += prims;
         if (++count == REPORT_FRAMES) {
             u32 avg = total / count;
-            OSReport("perf: %u.%u fps (avg %u.%u ms, worst %u.%u ms), %u draws / %u primitives a frame\n",
+            OSReport("perf: %u.%u fps (avg %u.%u ms, worst %u.%u ms), %u draws / %u primitives / %u texture binds a frame\n",
                      avg ? 1000000u / avg : 0, avg ? (10000000u / avg) % 10 : 0, avg / 1000, avg / 100 % 10,
-                     worst / 1000, worst / 100 % 10, draws_total / count, prims_total / count);
-            total = worst = count = draws_total = prims_total = 0;
+                     worst / 1000, worst / 100 % 10, draws_total / count, prims_total / count, binds_total / count);
+            total = worst = count = draws_total = prims_total = binds_total = 0;
         }
     }
     last = now;

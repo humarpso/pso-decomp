@@ -303,41 +303,91 @@ static void load_palette(const PspTexObj *t, int psm) {
     }
 }
 
-static void bind(const PspTexObj *t) {
+/* A texture's GE setup (mode, each level's address, width and size,
+ * filter, wrap, level mode), worked out once per texture object and sent
+ * as raw commands with one texture cache flush at the end. pspGu's
+ * sceGuTexMode and sceGuTexImage each flush the cache: a mipmapped texture
+ * flushed it up to nine times a bind, and the GE then read its texels from
+ * RAM again, slowing the CPU's own memory accesses too. */
+#define BIND_CACHE 128
+#define BIND_COMMANDS (4 + 3 * GXL_MAX_LEVELS + 2)
+typedef struct {
+    PspTexObj key;
+    u8 valid, count, paletted, psm;
+    u32 command[BIND_COMMANDS]; /* cmd << 24 | argument */
+} BindEntry;
+static BindEntry bind_cache[BIND_CACHE];
+static u32 frame_binds;
+
+/* pspGu's getExp: the size's log2, at most 9. */
+static u32 size_exp(u32 v) {
+    u32 i;
+    for (i = 9; i > 0 && !((v >> i) & 1); i--) {
+    }
+    return i;
+}
+
+static const BindEntry *bind_commands(const PspTexObj *t) {
+    u32 h = (((uaddr)t->image >> 4) ^ ((uaddr)t->image >> 13) ^ t->format ^ ((u32)t->tlut_name << 3)) % BIND_CACHE;
+    BindEntry *e = &bind_cache[h];
     GxlLayout layout;
+    u32 *c;
+    int i;
+    if (e->valid && memcmp(&e->key, t, sizeof(*t)) == 0) {
+        return e;
+    }
+    gxl_layout(t->format, t->width, t->height, t->levels, &layout);
+    c = e->command;
+    *c++ = 0xC2u << 24 | (u32)(layout.levels - 1) << 16 | (u32)layout.swizzled;
+    *c++ = 0xC3u << 24 | (u32)(layout.psm == PSPL_DXT1 ? GU_PSM_DXT1 : layout.psm);
+    for (i = 0; i < layout.levels; i++) {
+        const GxlLevel *l = &layout.level[i];
+        uaddr a = (uaddr)t->image + l->offset;
+        *c++ = (0xA0u + i) << 24 | (a & 0xFFFFFF);
+        *c++ = (0xA8u + i) << 24 | ((a >> 8) & 0x0F0000) | l->bufw;
+        *c++ = (0xB8u + i) << 24 | size_exp(l->height) << 8 | size_exp(l->width);
+    }
+    *c++ = 0xC6u << 24 | (u32)psp_filter(t->mag_filter) << 8 | (u32)psp_filter(t->min_filter);
+    *c++ = 0xC7u << 24 | (u32)psp_wrap(t->wrap_t) << 8 | (u32)psp_wrap(t->wrap_s);
+    if (layout.levels > 1) {
+        int bias = (int)(t->lod_bias * 16.0f);
+        bias = bias < -128 ? -128 : bias > 127 ? 127 : bias;
+        *c++ = 0xC8u << 24 | ((u32)bias & 0xFF) << 16 | GU_TEXTURE_AUTO;
+    }
+    *c++ = 0xCBu << 24; /* texture cache flush */
+    e->count = (u8)(c - e->command);
+    e->paletted = layout.psm == PSPL_T4 || layout.psm == PSPL_T8 || layout.psm == PSPL_T16;
+    e->psm = (u8)layout.psm;
+    e->key = *t;
+    e->valid = 1;
+    return e;
+}
+
+static void bind(const PspTexObj *t) {
+    const BindEntry *e;
     int i;
     if (t->image == NULL) {
         return;
     }
-    gxl_layout(t->format, t->width, t->height, t->levels, &layout);
-    sceGuTexMode(layout.psm == PSPL_DXT1 ? GU_PSM_DXT1 : layout.psm, layout.levels - 1, 0, layout.swizzled);
-    for (i = 0; i < layout.levels; i++) {
-        const GxlLevel *l = &layout.level[i];
-        sceGuTexImage(i, (int)l->width, (int)l->height, (int)l->bufw, (u8 *)t->image + l->offset);
+    e = bind_commands(t);
+    for (i = 0; i < e->count; i++) {
+        sceGuSendCommandi((int)(e->command[i] >> 24), (int)(e->command[i] & 0xFFFFFF));
     }
-    {
-        int min = psp_filter(t->min_filter), mag = psp_filter(t->mag_filter);
-        if (psp_gx_experiment == 1) {
-            min = min == GU_LINEAR_MIPMAP_LINEAR ? GU_LINEAR_MIPMAP_NEAREST
-                  : min == GU_NEAREST_MIPMAP_LINEAR ? GU_NEAREST_MIPMAP_NEAREST : min;
-        } else if (psp_gx_experiment == 3) {
-            min = layout.levels > 1 ? GU_NEAREST_MIPMAP_NEAREST : GU_NEAREST;
-            mag = GU_NEAREST;
-        }
-        sceGuTexFilter(min, mag);
-    }
-    sceGuTexWrap(psp_wrap(t->wrap_s), psp_wrap(t->wrap_t));
-    if (layout.levels > 1) {
-        sceGuTexLevelMode(GU_TEXTURE_AUTO, t->lod_bias + (psp_gx_experiment == 2 ? 1.0f : 0.0f));
-    }
+    frame_binds++;
     /* The palette last, after the texture's setup (its cache flush among
      * it): loaded before it, the palette a real PSP ends up with is garbled
      * whenever the GE is still busy with earlier draws, the HUD's status
      * window drawing cyan where its background is dark and the damage
      * numbers with a white box. PPSSPP draws it either way. */
-    if (layout.psm == PSPL_T4 || layout.psm == PSPL_T8 || layout.psm == PSPL_T16) {
-        load_palette(t, layout.psm);
+    if (e->paletted) {
+        load_palette(t, e->psm);
     }
+}
+
+u32 psp_gx_take_bind_count(void) {
+    u32 n = frame_binds;
+    frame_binds = 0;
+    return n;
 }
 
 static PspTexObj bound;

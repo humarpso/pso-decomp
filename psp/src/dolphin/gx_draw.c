@@ -682,7 +682,7 @@ static int apply_state(int has_normals) {
         sent.epoch = psp_gx_state_epoch;
         sent.textured = sent.tfx = sent.lit = sent.light_mask = -1;
     }
-    if (psp_gx_experiment != 5 && tev_uses_texture(st, &tfx) && psp_gx_bind_texture(st->map)) {
+    if (psp_gx_experiment != 1 && tev_uses_texture(st, &tfx) && psp_gx_bind_texture(st->map)) {
         textured = 1;
         if (sent.textured != 1) {
             sceGuEnable(GU_TEXTURE_2D);
@@ -698,9 +698,6 @@ static int apply_state(int has_normals) {
     if (psp_gx_channel.num_chans > 0 && psp_gx_channel.lighting && has_normals) {
         lit = 1;
         mask = psp_gx_channel.light_mask & 15;
-        if (psp_gx_experiment == 4) {
-            mask &= mask & -mask; /* the lowest one only */
-        }
         if (sent.lit != 1) {
             sceGuEnable(GU_LIGHTING);
         }
@@ -1291,7 +1288,7 @@ static void call_ge_list(PspGeList *h) {
     if ((state & 1) && (h->flags & GE_LIST_TEXTURE)) {
         ge_list_texture(h);
     }
-    if (psp_gx_experiment != 6) {
+    if (psp_gx_experiment != 2) {
         sceGuCallList((const u8 *)h + h->list_offset);
     }
     /* The blocks hold no state of their own: only ge_list_material's
