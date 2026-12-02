@@ -233,6 +233,8 @@ endif()
 # module information and the import stubs; the export table (module_start and
 # module_info, from prxexports.o) has to be kept by naming it.
 target_link_options(pso PRIVATE -Wl,--gc-sections -Wl,--undefined=__library_exports)
+# pspGu's GE kicks go through gx.c, which sends fewer of them.
+target_link_options(pso PRIVATE -Wl,--wrap=sceGeListUpdateStallAddr)
 if(PSO_PSP_LTO)
     target_link_options(pso PRIVATE -flto=auto -Os)
 endif()

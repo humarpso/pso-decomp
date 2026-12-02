@@ -3,8 +3,9 @@
  * and reads back, and the calculations GX does on the CPU. Lighting and the
  * other render state are in gx_state.c.
  *
- * The display: two 16-bit (565) colour buffers and a 16-bit depth buffer in
- * VRAM, 820 KB, which leaves the rest of the 2 MB for textures. The GE's
+ * The display: three 16-bit (565) colour buffers and a 16-bit depth buffer
+ * in VRAM, 1.1 MB. With three, the next frame draws into a free buffer while
+ * the last one waits for its vblank, so the CPU never waits for one. The GE's
  * display lists live in the FIFO buffer the game gives GXInit (on the
  * GameCube, GX's command FIFO), split in two: one is built while the other
  * draws, so they cost no memory of their own.
@@ -35,7 +36,13 @@ static const ScePspFMatrix4 identity_matrix = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0
 static u32 *lists[2];
 static u32 list_size;
 static int list_index;
-static void *draw_buffer; /* the buffer drawn to (VRAM offset), the other one shows */
+/* The colour buffers (VRAM offsets; the depth buffer sits between them):
+ * the one drawn to, the one swapped in last (on screen from the vblank after
+ * psp_gx_swap_vcount) and the one shown before it. */
+static const u32 frame_buffers[3] = {0, FRAME_BYTES, 3 * FRAME_BYTES};
+static int draw_index, queued_index = 1;
+static void *draw_buffer;
+static u32 previous_swap_vcount;
 
 void psp_card_frame(void); /* card.c: saves the card once the game stops writing */
 void psp_memory_frame(void); /* memory_report.c: the periodic memory report */
@@ -54,13 +61,63 @@ static u32 vertex_used;
 
 u32 psp_gx_state_epoch;
 /* The vblank count when the last frame was swapped: it shows from the next
- * vblank, and drawing into the old front buffer before then tears (the
- * game's frame pacing waits for it, gjSystem.c). */
-u32 psp_gx_swap_vcount;
+ * vblank (swap_buffers). */
+static u32 psp_gx_swap_vcount;
+
+/* ---------------------------------------------------------------------------
+ * Kicking the GE
+ *
+ * pspGu tells the GE how far a direct list goes (sceGeListUpdateStallAddr)
+ * after every draw and list call: a system call each, ~800 a frame. Here the
+ * GE is told only once KICK_BYTES more of the list are ready, and always at
+ * the list's end (finish). It only ever runs later than it did, never ahead
+ * of the CPU, so what it reads is still there.
+ * ------------------------------------------------------------------------- */
+
+#define KICK_BYTES (8u << 10)
+static int kick_force;
+static const u8 *kicked;
+
+int __real_sceGeListUpdateStallAddr(int qid, void *stall);
+int __wrap_sceGeListUpdateStallAddr(int qid, void *stall) {
+    const u8 *p = (const u8 *)stall;
+    if (!kick_force && kicked != NULL && p >= kicked && (u32)(p - kicked) < KICK_BYTES) {
+        return 0;
+    }
+    kicked = p;
+    return __real_sceGeListUpdateStallAddr(qid, stall);
+}
+
+/* Ends the list and waits until the GE has drawn it. */
+static void finish_list(void) {
+    kick_force = 1;
+    sceGuFinish();
+    kick_force = 0;
+    sceGuSync(0, 0);
+}
 
 static void begin_list(void) {
+    kicked = NULL;
     sceGuStart(GU_DIRECT, lists[list_index]);
+    sceGuDrawBuffer(GU_PSM_5650, draw_buffer, FRAME_STRIDE);
     psp_gx_state_epoch++; /* send all state again in the new list */
+}
+
+/* Shows the buffer just drawn from the next vblank and draws the next frame
+ * into the one shown before the last swap, once the last swap is on screen
+ * (it is, unless two frames end within one vblank). */
+static void swap_buffers(void) {
+    int next = 3 - draw_index - queued_index;
+    sceDisplaySetFrameBuf((u8 *)sceGeEdramGetAddr() + frame_buffers[draw_index], FRAME_STRIDE,
+                          PSP_DISPLAY_PIXEL_FORMAT_565, PSP_DISPLAY_SETBUF_NEXTFRAME);
+    previous_swap_vcount = psp_gx_swap_vcount;
+    psp_gx_swap_vcount = (u32)sceDisplayGetVcount();
+    while ((u32)sceDisplayGetVcount() == previous_swap_vcount) {
+        sceDisplayWaitVblankStart();
+    }
+    queued_index = draw_index;
+    draw_index = next;
+    draw_buffer = (void *)frame_buffers[draw_index];
 }
 
 /* Draws what the list holds so far and starts it again, within the frame. */
@@ -72,8 +129,7 @@ static void flush_list(const char *why) {
         reported++;
     }
     PSP_PROF_PUSH("gx: wait for the GE (list full)");
-    sceGuFinish();
-    sceGuSync(0, 0);
+    finish_list();
     PSP_PROF_POP();
     vertex_used = 0;
     begin_list();
@@ -154,9 +210,8 @@ GXFifoObj *GXInit(void *base, u32 size) {
     sceGuClearColor(0);
     sceGuClearDepth(65535);
     sceGuClear(GU_COLOR_BUFFER_BIT | GU_DEPTH_BUFFER_BIT);
-    sceGuFinish();
     OSReport("GXInit: waiting for the GE\n");
-    sceGuSync(0, 0);
+    finish_list();
     OSReport("GXInit: waiting for a vertical blank\n");
     sceDisplayWaitVblankStart();
     sceGuDisplay(GU_TRUE);
@@ -217,12 +272,10 @@ void GXCopyDisp(void *dest, GXBool clear) {
     psp_prof_frame();
 #endif
     PSP_PROF_PUSH("gx: wait for the GE (frame end)");
-    sceGuFinish();
-    sceGuSync(0, 0);
+    finish_list();
     PSP_PROF_POP();
     PSP_PROF_PUSH("gx: swap buffers");
-    draw_buffer = sceGuSwapBuffers();
-    psp_gx_swap_vcount = (u32)sceDisplayGetVcount();
+    swap_buffers();
     PSP_PROF_POP();
     list_index ^= 1;
     vertex_used = 0;
@@ -243,7 +296,7 @@ void GXCopyDisp(void *dest, GXBool clear) {
 
 /* Where the game's last finished frame is kept while a dialog shows over it:
  * VRAM after the depth buffer, which nothing else uses. */
-#define DIALOG_BACKDROP_OFFSET (3 * FRAME_BYTES)
+#define DIALOG_BACKDROP_OFFSET (4 * FRAME_BYTES)
 
 static void *vram(u32 offset) {
     return (u8 *)sceGeEdramGetAddr() + offset;
@@ -255,28 +308,26 @@ static void *vram(u32 offset) {
  * nonzero while the dialog runs. The game's frame in progress is drawn first;
  * its list starts again afterwards. */
 void psp_gx_run_dialog(int (*step)(void *), void *context) {
-    u32 shown = (uaddr)draw_buffer == 0 ? FRAME_BYTES : 0;
+    u32 shown = frame_buffers[queued_index];
     psp_gx_flush_batch();
-    sceGuFinish();
-    sceGuSync(0, 0);
+    finish_list();
     sceGuStart(GU_DIRECT, lists[list_index]);
     sceGuCopyImage(GU_PSM_5650, 0, 0, PSP_SCREEN_WIDTH, PSP_SCREEN_HEIGHT, FRAME_STRIDE, vram(shown), 0, 0,
                    FRAME_STRIDE, vram(DIALOG_BACKDROP_OFFSET));
     sceGuTexSync();
-    sceGuFinish();
-    sceGuSync(0, 0);
+    finish_list();
     for (;;) {
         sceGuStart(GU_DIRECT, lists[list_index]);
+        sceGuDrawBuffer(GU_PSM_5650, draw_buffer, FRAME_STRIDE);
         sceGuCopyImage(GU_PSM_5650, 0, 0, PSP_SCREEN_WIDTH, PSP_SCREEN_HEIGHT, FRAME_STRIDE,
                        vram(DIALOG_BACKDROP_OFFSET), 0, 0, FRAME_STRIDE, vram((uaddr)draw_buffer));
         sceGuTexSync();
-        sceGuFinish();
-        sceGuSync(0, 0);
+        finish_list();
         if (!step(context)) {
             break;
         }
         sceDisplayWaitVblankStart();
-        draw_buffer = sceGuSwapBuffers();
+        swap_buffers();
         psp_loading_frame(); /* the dialog's frames: no spinner over it */
     }
     vertex_used = 0;
