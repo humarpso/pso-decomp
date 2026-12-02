@@ -646,7 +646,7 @@ void adxt_set_output_vol(AdxtPlayer *player, s32 volume) { as_player(player)->vo
 
 // Queues an entry of an AFS partition loaded through ADXF (the music blocks).
 void ADXT_EntryAfs(AdxtPlayer *player, s32 partition_id, s32 file_id) {
-    char name[64];
+    char name[256]; /* ADXF_GetFnameRangeEx copies (and zero-fills) a whole 256-byte name */
     s32 dir, sector, sectors;
     if (ADXF_GetFnameRangeEx(partition_id, file_id, name, &dir, &sector, &sectors) < 0) {
         char id[32];

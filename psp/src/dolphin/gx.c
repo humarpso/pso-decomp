@@ -373,15 +373,26 @@ void GXGetViewportv(f32 *vp) {
     memcpy(vp, viewport, sizeof(viewport));
 }
 
+/* The nearest a perspective projection's near plane gets on the PSP. The GE
+ * culls a whole triangle when, after near clipping, a vertex lands more than
+ * 2048 pixels from the screen's centre (its guard band): with the game's
+ * near plane at 1, ground triangles below and beside the camera clip to
+ * points far outside it and pop out as the camera moves. A farther near
+ * plane keeps the clipped points closer; it also spreads the 16-bit depth
+ * buffer better over the game's 21000 units. */
+#define PSP_NEAR_MIN 5.0f
+
 /* GX's clip-space depth runs from -w (near) to 0 (far), the GE's from -w to w:
  * the depth row becomes twice itself plus the w row. The GE multiplies row
- * vectors, so its matrix is GX's transposed. */
+ * vectors, so its matrix is GX's transposed. A perspective matrix's near
+ * plane moves out to PSP_NEAR_MIN (MTXPerspective's depth terms: m22 =
+ * -n / (f - n), m23 = -f n / (f - n)). */
 static void load_projection(f32 m[4][4]) {
     static f32 last[4][4];
     static u32 last_epoch;
     static int last_valid;
     ScePspFMatrix4 ge;
-    f32 z[4];
+    f32 z[4], depth22 = m[2][2], depth23 = m[2][3];
     int i;
     /* The game sets the projection before most draws; only a change goes
      * to the GE (and ends the batch). */
@@ -392,8 +403,17 @@ static void load_projection(f32 m[4][4]) {
     last_valid = 1;
     last_epoch = psp_gx_state_epoch;
     psp_gx_flush_batch();
+    if (m[3][2] == -1.0f && m[3][3] == 0.0f && depth22 != 0.0f && depth22 != 1.0f) {
+        f32 far_z = depth23 / depth22;
+        f32 near_z = depth22 * far_z / (depth22 - 1.0f);
+        if (near_z > 0.0f && near_z < PSP_NEAR_MIN && far_z > PSP_NEAR_MIN * 2.0f) {
+            near_z = PSP_NEAR_MIN;
+            depth22 = -near_z / (far_z - near_z);
+            depth23 = -far_z * near_z / (far_z - near_z);
+        }
+    }
     for (i = 0; i < 4; i++) {
-        z[i] = 2.0f * m[2][i] + m[3][i];
+        z[i] = 2.0f * (i == 2 ? depth22 : i == 3 ? depth23 : m[2][i]) + m[3][i];
     }
     ge.x.x = m[0][0], ge.x.y = m[1][0], ge.x.z = z[0], ge.x.w = m[3][0];
     ge.y.x = m[0][1], ge.y.y = m[1][1], ge.y.z = z[1], ge.y.w = m[3][1];
