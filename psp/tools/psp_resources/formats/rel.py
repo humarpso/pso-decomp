@@ -19,7 +19,7 @@ import fnmatch
 import struct
 from typing import Callable
 
-from . import ninja
+from . import ginja, ninja
 from .ninja import Body
 
 TRAILER = 0x20
@@ -632,7 +632,9 @@ def convert_rel(name: str, data: bytes, stats: dict | None = None) -> bytes | No
         return None
     image, pointers, root, extra = parse(data)
     b = Body(image, pointers)
-    result = walker(b, root)
+    base = name.replace("\\", "/").split("/")[-1].lower()
+    with ginja.cutting_floors(base.startswith("map_") and base.endswith("n.rel")):
+        result = walker(b, root)
     if stats is not None:
         stats["uncovered"] = [(o, n) for o, n in b.uncovered() if o not in b.pointers]
     if result is None:
@@ -650,7 +652,7 @@ def convert_rel(name: str, data: bytes, stats: dict | None = None) -> bytes | No
 from ..core import Converted, Pending, converter  # noqa: E402
 
 
-@converter("rel", ["*.rel"], version=4)
+@converter("rel", ["*.rel"], version=6)
 def rel_file(rel: str, data: bytes):
     """REL data files: structures converted by family; a file whose walker
     leaves bytes unexplained stays pending (listing them) rather than half

@@ -45,6 +45,8 @@ lists, for the runtime's GX path.
 from __future__ import annotations
 
 import bisect
+import contextlib
+import math
 import struct
 
 from .ninja import Body, pof0_offsets
@@ -195,8 +197,129 @@ def _color(data: bytes, off: int, typ: str) -> int:
     return r | g << 8 | b << 16 | a << 24
 
 
+# The GE culls a whole triangle when one of its corners lands far outside the
+# screen (more than 2048 pixels from the centre, after near clipping): a big
+# triangle near the camera (a stretch of ground under it) drops out and
+# leaves a hole as the camera moves. Floor triangles (facing up or down:
+# what lies under the camera) are cut until no edge is longer than this
+# (world units; the player is about 18 tall), so what drops out is small and
+# off the screen's edge. Walls stay whole: cutting everything doubles
+# Pioneer 2's scene in memory.
+MAX_EDGE = 120.0
+MAX_CUTS = 3  # halvings of one triangle at most (eight pieces): some floors are huge
+_cutting = False
+
+
+@contextlib.contextmanager
+def cutting_floors(on: bool):
+    """Cuts big floor triangles in the blocks built inside the block (the
+    area scenes' models: map_*n.rel)."""
+    global _cutting
+    previous = _cutting
+    _cutting = on
+    try:
+        yield
+    finally:
+        _cutting = previous
+
+
+def _triangles(prim, verts):
+    """A primitive's triangles, each in its drawing order (the GE culls by
+    winding), or None for lines and points."""
+    if prim == "quads":
+        return [t for k in range(0, len(verts) - 3, 4)
+                for t in ([verts[k], verts[k + 1], verts[k + 2]], [verts[k], verts[k + 2], verts[k + 3]])]
+    if prim == GU_TRIANGLES:
+        return [verts[k:k + 3] for k in range(0, len(verts) - 2, 3)]
+    if prim == GU_TRIANGLE_STRIP:
+        return [[verts[k], verts[k + 1], verts[k + 2]] if k % 2 == 0 else [verts[k + 1], verts[k], verts[k + 2]]
+                for k in range(len(verts) - 2)]
+    if prim == GU_TRIANGLE_FAN:
+        return [[verts[0], verts[k], verts[k + 1]] for k in range(1, len(verts) - 1)]
+    return None
+
+
+def _edge(a, b) -> float:
+    pa, pb = a[ATTR_POS], b[ATTR_POS]
+    return math.sqrt(sum((x - y) * (x - y) for x, y in zip(pa, pb)))
+
+
+def _midpoint(a, b, frac: int):
+    m = {}
+    for attr in a:
+        va, vb = a[attr], b.get(attr, a[attr])
+        if attr == ATTR_TEX0:
+            ua = va[1] / (1 << frac) if va[0] == "raw" else va[1]
+            ta = va[2] / (1 << frac) if va[0] == "raw" else va[2]
+            ub = vb[1] / (1 << frac) if vb[0] == "raw" else vb[1]
+            tb = vb[2] / (1 << frac) if vb[0] == "raw" else vb[2]
+            m[attr] = ("f", 0.5 * (ua + ub), 0.5 * (ta + tb))
+        elif attr == ATTR_CLR0:
+            m[attr] = sum((((va >> s) & 255) + ((vb >> s) & 255) + 1) // 2 << s for s in (0, 8, 16, 24))
+        elif attr == ATTR_NRM:
+            n = [0.5 * (x + y) for x, y in zip(va, vb)]
+            length = math.sqrt(sum(c * c for c in n)) or 1.0
+            m[attr] = tuple(c / length for c in n)
+        else:
+            m[attr] = tuple(0.5 * (x + y) for x, y in zip(va, vb))
+    return m
+
+
+def _floor(tri) -> bool:
+    """Whether the triangle faces up or down more than sideways (ground: what
+    lies under the camera, where the holes show)."""
+    a, b, c = (t[ATTR_POS] for t in tri)
+    u = [b[i] - a[i] for i in range(3)]
+    v = [c[i] - a[i] for i in range(3)]
+    n = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
+    length = math.sqrt(sum(x * x for x in n))
+    return length > 0.0 and abs(n[1]) > 0.7 * length
+
+
+def _too_big(tri) -> bool:
+    return max(_edge(tri[0], tri[1]), _edge(tri[1], tri[2]), _edge(tri[2], tri[0])) > MAX_EDGE and _floor(tri)
+
+
+def _cut(tri, frac: int, out: list, depth: int = 0) -> None:
+    """tri, or the halves of it along its longest edge until none is longer
+    than MAX_EDGE (or MAX_CUTS deep), into out (winding kept)."""
+    a, b, c = tri
+    edges = [(_edge(a, b), 0), (_edge(b, c), 1), (_edge(c, a), 2)]
+    longest, which = max(edges)
+    if depth >= MAX_CUTS or not _too_big(tri):
+        out.extend(tri)
+        return
+    if which == 1:
+        a, b, c = b, c, a
+    elif which == 2:
+        a, b, c = c, a, b
+    m = _midpoint(a, b, frac)
+    _cut([a, m, c], frac, out, depth + 1)
+    _cut([m, b, c], frac, out, depth + 1)
+
+
+def _subdivide(prims, frac: int):
+    """prims with any primitive holding a triangle longer than MAX_EDGE as
+    triangles, cut."""
+    if not _cutting:
+        return prims
+    out = []
+    for prim, verts in prims:
+        tris = _triangles(prim, verts)
+        if tris is None or not any(_too_big(t) for t in tris if len(t) == 3):
+            out.append((prim, verts))
+            continue
+        cut = []
+        for t in tris:
+            if len(t) == 3:
+                _cut(t, frac, cut)
+        out.append((GU_TRIANGLES, cut))
+    return out
+
+
 def build_block(prims, frac: int) -> bytes:
     """The PspGeList block for a record's primitives."""
+    prims = _subdivide(prims, frac)
     attrs = set()
     for _, verts in prims:
         for v in verts:

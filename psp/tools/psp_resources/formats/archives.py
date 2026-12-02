@@ -12,7 +12,7 @@ from .containers import rebuild_afs, rebuild_bml, rebuild_gsl
 from .entries import NotConverted, convert_compressed, convert_entry, convert_plain
 
 
-@converter("bml", ["*.bml"], version=11)
+@converter("bml", ["*.bml"], version=13)
 def bml_file(rel: str, data: bytes):
     """BML archives: little-endian table; models, motions and textures converted."""
     try:
@@ -22,7 +22,7 @@ def bml_file(rel: str, data: bytes):
         return Pending(str(e))
 
 
-@converter("gsl", ["*.gsl"], version=10)
+@converter("gsl", ["*.gsl"], version=12)
 def gsl_file(rel: str, data: bytes):
     """GSL archives: little-endian table, the entries converted."""
     with texture.halving_for(rel):
@@ -56,7 +56,7 @@ def prs_file(rel: str, data: bytes):
     return Converted(converted)
 
 
-@converter("ninja", ["*.nj", "*.njm", "*.gj"], version=9)
+@converter("ninja", ["*.nj", "*.njm", "*.gj"], version=11)
 def ninja_file(rel: str, data: bytes):
     """Ninja chunk files: models, motions and texture lists."""
     if not ninja.is_chunk_file(data):
