@@ -557,9 +557,27 @@ void *salAiGetDest(void) {
 
 void psp_dvd_path(const char *name, char *out, size_t size); /* dvd.c */
 
+/* The archive's table: count, then {offset, size} per entry. One read for
+ * all of it (a read is a round trip on a memory stick, an ISO driver or
+ * PSPLink's USB). Returns the entries read. */
+static u32 read_afs_table(SceUID fd, u32 *table, u32 max_entries) {
+    u32 header[2], n;
+    if (sceIoLseek32(fd, 0, PSP_SEEK_SET) != 0 || sceIoRead(fd, header, sizeof(header)) != (int)sizeof(header)) {
+        return 0;
+    }
+    n = header[1] < max_entries ? header[1] : max_entries;
+    if (n == 0 || sceIoRead(fd, table, n * 8) != (int)(n * 8)) {
+        return 0;
+    }
+    return n;
+}
+
+#define AFS_TABLE_MAX 256
+
 void psp_afs_file_sizes(const char *name, u32 *sizes, u32 count) {
+    static u32 table[AFS_TABLE_MAX * 2];
     char path[256];
-    u32 header[2], i;
+    u32 i, n;
     SceUID fd;
     psp_dvd_path(name, path, sizeof(path));
     fd = sceIoOpen(path, PSP_O_RDONLY, 0);
@@ -567,16 +585,37 @@ void psp_afs_file_sizes(const char *name, u32 *sizes, u32 count) {
         OSReport("psp_afs_file_sizes: cannot open %s\n", path);
         return;
     }
-    if (sceIoRead(fd, header, sizeof(header)) == sizeof(header)) {
-        for (i = 0; i < count && i < header[1]; i++) {
-            u32 entry[2];
-            if (sceIoRead(fd, entry, sizeof(entry)) != sizeof(entry)) {
-                break;
-            }
-            sizes[i] = entry[1];
+    n = read_afs_table(fd, table, AFS_TABLE_MAX);
+    for (i = 0; i < count && i < n; i++) {
+        sizes[i] = table[i * 2 + 1];
+    }
+    sceIoClose(fd);
+}
+
+/* Entry `index` of an AFS archive into buf (at most size bytes) in one read,
+ * for loading the sound banks at boot (SoundControlState) without CRI's
+ * stream, which waits a frame per step. Returns the bytes read or -1. */
+s32 psp_afs_read_entry(const char *name, u32 index, void *buf, u32 size) {
+    static u32 table[AFS_TABLE_MAX * 2];
+    char path[256];
+    u32 n, length;
+    s32 got = -1;
+    SceUID fd;
+    psp_dvd_path(name, path, sizeof(path));
+    fd = sceIoOpen(path, PSP_O_RDONLY, 0);
+    if (fd < 0) {
+        OSReport("psp_afs_read_entry: cannot open %s\n", path);
+        return -1;
+    }
+    n = read_afs_table(fd, table, AFS_TABLE_MAX);
+    if (index < n) {
+        length = table[index * 2 + 1] < size ? table[index * 2 + 1] : size;
+        if (sceIoLseek32(fd, (int)table[index * 2], PSP_SEEK_SET) == (int)table[index * 2]) {
+            got = sceIoRead(fd, buf, length);
         }
     }
     sceIoClose(fd);
+    return got;
 }
 
 } /* extern "C" */

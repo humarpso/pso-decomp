@@ -173,6 +173,7 @@ s16 sound_bank_load_list_b6_enemy[] = { 11, -1 };
 
 #ifdef __PSP__
 extern "C" void psp_afs_file_sizes(const char *name, u32 *sizes, u32 count);
+extern "C" s32 psp_afs_read_entry(const char *name, u32 index, void *buf, u32 size);
 #endif
 u32 sound_bank_file_sizes[153] = {
     0x200, 0x684, 0x994, 0x7B040,
@@ -981,6 +982,16 @@ s32 SoundControlState::init_sound_aux_effects() {
             return 3;
         }
         memset(musyx_sdir_buffers[i], 0, size);
+#ifdef __PSP__
+        // One read per bank: CRI's stream would wait a frame per step, which
+        // on a memory stick, an ISO driver or USB makes this take minutes.
+        if (psp_afs_read_entry("SOUND.BIN", sound_bank_file_indices[i][2], musyx_sdir_buffers[i], size) < 0) {
+            return 2;
+        }
+        draw_loading_compass();
+        render_tick();
+        continue;
+#endif
         AdxfHandle *handle = ADXF_OpenAfs(0, sound_bank_file_indices[i][2]);
         if (handle != NULL) {
             ADXF_ReadNw(handle, (s32)size / 0x800, musyx_sdir_buffers[i]);
