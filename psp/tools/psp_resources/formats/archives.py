@@ -7,24 +7,26 @@ from __future__ import annotations
 import struct
 
 from ..core import Converted, Native, Pending, converter
-from . import ninja
+from . import ninja, texture
 from .containers import rebuild_afs, rebuild_bml, rebuild_gsl
 from .entries import NotConverted, convert_compressed, convert_entry, convert_plain
 
 
-@converter("bml", ["*.bml"], version=8)
+@converter("bml", ["*.bml"], version=9)
 def bml_file(rel: str, data: bytes):
     """BML archives: little-endian table; models, motions and textures converted."""
     try:
-        return Converted(rebuild_bml(data, convert_entry, convert_entry))
+        with texture.halving_for(rel):
+            return Converted(rebuild_bml(data, convert_entry, convert_entry))
     except (ValueError, struct.error) as e:
         return Pending(str(e))
 
 
-@converter("gsl", ["*.gsl"], version=7)
+@converter("gsl", ["*.gsl"], version=8)
 def gsl_file(rel: str, data: bytes):
     """GSL archives: little-endian table, the entries converted."""
-    return Converted(rebuild_gsl(data, convert_entry))
+    with texture.halving_for(rel):
+        return Converted(rebuild_gsl(data, convert_entry))
 
 
 @converter("afs", ["ItemTexture.afs", "ItemKT.afs", "ItemModel.afs", "pl*tex.afs", "plZsmpnj.afs"], version=7)

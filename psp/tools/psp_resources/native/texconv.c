@@ -233,6 +233,260 @@ static int convert_level(int gx_format, const u8 *src, const GxlLevel *l, int bi
 }
 
 /* ---------------------------------------------------------------------------
+ * Halving (the PSP's screen is 480x272: large textures at half their
+ * resolution look the same there and take a quarter of the memory)
+ * ------------------------------------------------------------------------- */
+
+static void be16_put(u8 *p, u16 v) {
+    p[0] = (u8)(v >> 8);
+    p[1] = (u8)v;
+}
+
+static u16 pack565_gc(const u8 rgba[4]) {
+    return (u16)(round_to(rgba[0], 5) << 11 | round_to(rgba[1], 6) << 5 | round_to(rgba[2], 5));
+}
+
+static u16 pack5a3_gc(const u8 rgba[4]) {
+    if (rgba[3] >= 0xF8) {
+        return (u16)(0x8000 | round_to(rgba[0], 5) << 10 | round_to(rgba[1], 5) << 5 | round_to(rgba[2], 5));
+    }
+    return (u16)(round_to(rgba[3], 3) << 12 | round_to(rgba[0], 4) << 8 | round_to(rgba[1], 4) << 4 |
+                 round_to(rgba[2], 4));
+}
+
+/* The four colours of a CMPR block from its two endpoints. */
+static void cmpr_palette(u16 c0, u16 c1, u8 pal[4][4]) {
+    int i;
+    decode16(GXL_RGB565, c0, pal[0]);
+    decode16(GXL_RGB565, c1, pal[1]);
+    for (i = 0; i < 3; i++) {
+        if (c0 > c1) {
+            pal[2][i] = (u8)((2 * pal[0][i] + pal[1][i]) / 3);
+            pal[3][i] = (u8)((pal[0][i] + 2 * pal[1][i]) / 3);
+        } else {
+            pal[2][i] = (u8)((pal[0][i] + pal[1][i]) / 2);
+            pal[3][i] = 0;
+        }
+    }
+    pal[2][3] = 255;
+    pal[3][3] = c0 > c1 ? 255 : 0;
+}
+
+/* The texel at (x, y) of a level as 8-bit RGBA (not for indexed formats). */
+static void gc_rgba(int gx_format, const u8 *src, unsigned w, unsigned x, unsigned y, u8 rgba[4]) {
+    switch (gx_format) {
+    case GXL_CMPR: {
+        unsigned tiles_x = (w + 7) / 8;
+        const u8 *b = src + (((y / 8) * tiles_x + x / 8) * 4 + ((y / 4) & 1) * 2 + ((x / 4) & 1)) * 8;
+        u8 pal[4][4];
+        unsigned idx = (b[4 + (y & 3)] >> (6 - 2 * (x & 3))) & 3;
+        cmpr_palette(be16(b), be16(b + 2), pal);
+        memcpy(rgba, pal[idx], 4);
+        break;
+    }
+    case GXL_RGBA8:
+        gc_rgba8(src, w, x, y, rgba);
+        break;
+    case GXL_I4:
+        rgba[0] = rgba[1] = rgba[2] = rgba[3] = expand4(gc_texel(gx_format, src, w, x, y));
+        break;
+    case GXL_I8:
+        rgba[0] = rgba[1] = rgba[2] = rgba[3] = (u8)gc_texel(gx_format, src, w, x, y);
+        break;
+    case GXL_IA4: {
+        unsigned v = gc_texel(gx_format, src, w, x, y);
+        rgba[0] = rgba[1] = rgba[2] = expand4(v & 15);
+        rgba[3] = expand4(v >> 4);
+        break;
+    }
+    default: /* IA8, RGB565, RGB5A3 */
+        decode16(gx_format, (u16)gc_texel(gx_format, src, w, x, y), rgba);
+        break;
+    }
+}
+
+/* Where texel (x, y) of a tiled level of width w lives: its tile's bytes and
+ * its index in the tile. */
+static u8 *gc_tile_at(int gx_format, u8 *dst, unsigned w, unsigned x, unsigned y, unsigned *i) {
+    unsigned tw, th, tb;
+    tile_size(gx_format, &tw, &th, &tb);
+    *i = (y % th) * tw + x % tw;
+    return dst + ((y / th) * ((w + tw - 1) / tw) + x / tw) * tb;
+}
+
+static void gc_put(int gx_format, u8 *dst, unsigned w, unsigned x, unsigned y, unsigned value, const u8 rgba[4]) {
+    unsigned i;
+    u8 *t = gc_tile_at(gx_format, dst, w, x, y, &i);
+    switch (gx_format) {
+    case GXL_I4:
+    case GXL_C4:
+        t[i / 2] |= (u8)((i & 1) ? value & 15 : (value & 15) << 4);
+        break;
+    case GXL_I8:
+    case GXL_IA4:
+    case GXL_C8:
+        t[i] = (u8)value;
+        break;
+    case GXL_RGBA8:
+        t[i * 2] = rgba[3];
+        t[i * 2 + 1] = rgba[0];
+        t[32 + i * 2] = rgba[1];
+        t[32 + i * 2 + 1] = rgba[2];
+        break;
+    default: /* 16-bit */
+        be16_put(t + i * 2, (u16)value);
+        break;
+    }
+}
+
+static unsigned colour_distance(const u8 *a, const u8 *b) {
+    int dr = a[0] - b[0], dg = a[1] - b[1], db = a[2] - b[2];
+    return (unsigned)(dr * dr * 3 + dg * dg * 4 + db * db * 2);
+}
+
+/* One CMPR block from 16 RGBA texels: endpoints at the colour range's ends
+ * (along its widest channel), one-bit alpha when any texel is transparent. */
+static void cmpr_encode_block(const u8 px[16][4], u8 *out) {
+    int i, lo = -1, hi = -1, axis = 0, transparent = 0;
+    unsigned min[3] = {255, 255, 255}, max[3] = {0, 0, 0}, spread = 0;
+    u16 c0, c1;
+    u8 pal[4][4];
+    for (i = 0; i < 16; i++) {
+        int c;
+        if (px[i][3] < 128) {
+            transparent = 1;
+            continue;
+        }
+        for (c = 0; c < 3; c++) {
+            if (px[i][c] < min[c]) min[c] = px[i][c];
+            if (px[i][c] > max[c]) max[c] = px[i][c];
+        }
+    }
+    for (i = 0; i < 3; i++) {
+        if (max[i] >= min[i] && max[i] - min[i] >= spread) {
+            spread = max[i] - min[i];
+            axis = i;
+        }
+    }
+    for (i = 0; i < 16; i++) {
+        if (px[i][3] < 128) {
+            continue;
+        }
+        if (lo < 0 || px[i][axis] < px[lo][axis]) lo = i;
+        if (hi < 0 || px[i][axis] > px[hi][axis]) hi = i;
+    }
+    if (lo < 0) { /* all transparent */
+        c0 = 0, c1 = 0;
+    } else {
+        c0 = pack565_gc(px[hi]);
+        c1 = pack565_gc(px[lo]);
+    }
+    /* c0 > c1 gives four colours, c0 <= c1 three and transparency */
+    if (transparent ? c0 > c1 : c0 < c1) {
+        u16 t = c0;
+        c0 = c1, c1 = t;
+    }
+    cmpr_palette(c0, c1, pal);
+    be16_put(out, c0);
+    be16_put(out + 2, c1);
+    for (i = 0; i < 16; i++) {
+        unsigned best = 0, best_d = ~0u, k, n = transparent || c0 <= c1 ? 3 : 4;
+        if (px[i][3] < 128 && (transparent || c0 <= c1)) {
+            best = 3;
+        } else {
+            for (k = 0; k < n; k++) {
+                unsigned d = colour_distance(px[i], pal[k]);
+                if (d < best_d) best_d = d, best = k;
+            }
+        }
+        if (i % 4 == 0) out[4 + i / 4] = 0;
+        out[4 + i / 4] |= (u8)(best << (6 - 2 * (i % 4)));
+    }
+}
+
+/* Level 0 of a texture (GameCube layout) at half its width and height into
+ * dst (GameCube layout too, gc_level_bytes of the new size): colours
+ * averaged over 2x2 texels (alpha-weighted), indexed formats point-sampled.
+ * Returns 0, or -1 when src is short. */
+int texconv_halve(int gx_format, unsigned width, unsigned height, const u8 *src, unsigned src_len, u8 *dst) {
+    unsigned nw = width / 2, nh = height / 2, x, y;
+    int indexed = gx_format == GXL_C4 || gx_format == GXL_C8 || gx_format == GXL_C14X2;
+    u8 *rgba;
+    if (gc_level_bytes(gx_format, width, height) > src_len || nw == 0 || nh == 0) {
+        return -1;
+    }
+    memset(dst, 0, gc_level_bytes(gx_format, nw, nh));
+    rgba = malloc((size_t)nw * nh * 4);
+    if (rgba == NULL) {
+        return -1;
+    }
+    for (y = 0; y < nh; y++) {
+        for (x = 0; x < nw; x++) {
+            u8 *o = rgba + (y * nw + x) * 4;
+            unsigned sum[4] = {0, 0, 0, 0}, k;
+            if (indexed) {
+                gc_put(gx_format, dst, nw, x, y, gc_texel(gx_format, src, width, x * 2, y * 2), o);
+                continue;
+            }
+            for (k = 0; k < 4; k++) {
+                u8 t[4];
+                gc_rgba(gx_format, src, width, x * 2 + (k & 1), y * 2 + (k >> 1), t);
+                sum[0] += t[0] * (t[3] + 1u);
+                sum[1] += t[1] * (t[3] + 1u);
+                sum[2] += t[2] * (t[3] + 1u);
+                sum[3] += t[3];
+            }
+            for (k = 0; k < 3; k++) {
+                o[k] = (u8)((sum[k] + (sum[3] + 4) / 2) / (sum[3] + 4));
+            }
+            o[3] = (u8)((sum[3] + 2) / 4);
+            switch (gx_format) {
+            case GXL_CMPR:
+                break;
+            case GXL_I4:
+            case GXL_I8:
+                gc_put(gx_format, dst, nw, x, y, gx_format == GXL_I4 ? o[0] >> 4 : o[0], o);
+                break;
+            case GXL_IA4:
+                gc_put(gx_format, dst, nw, x, y, (o[3] >> 4) << 4 | o[0] >> 4, o);
+                break;
+            case GXL_IA8:
+                gc_put(gx_format, dst, nw, x, y, (unsigned)o[3] << 8 | o[0], o);
+                break;
+            case GXL_RGB565:
+                gc_put(gx_format, dst, nw, x, y, pack565_gc(o), o);
+                break;
+            case GXL_RGBA8:
+                gc_put(gx_format, dst, nw, x, y, 0, o);
+                break;
+            default:
+                gc_put(gx_format, dst, nw, x, y, pack5a3_gc(o), o);
+                break;
+            }
+        }
+    }
+    if (gx_format == GXL_CMPR) {
+        unsigned bx, by, tiles_x = (nw + 7) / 8;
+        for (by = 0; by < (nh + 3) / 4; by++) {
+            for (bx = 0; bx < (nw + 3) / 4; bx++) {
+                u8 px[16][4];
+                int i;
+                for (i = 0; i < 16; i++) {
+                    unsigned sx = bx * 4 + i % 4, sy = by * 4 + i / 4;
+                    if (sx >= nw) sx = nw - 1;
+                    if (sy >= nh) sy = nh - 1;
+                    memcpy(px[i], rgba + (sy * nw + sx) * 4, 4);
+                }
+                cmpr_encode_block((const u8(*)[4])px,
+                                  dst + (((by / 2) * tiles_x + bx / 2) * 4 + (by & 1) * 2 + (bx & 1)) * 8);
+            }
+        }
+    }
+    free(rgba);
+    return 0;
+}
+
+/* ---------------------------------------------------------------------------
  * Entry points
  * ------------------------------------------------------------------------- */
 

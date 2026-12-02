@@ -13,11 +13,21 @@ no-op on the PSP); the GVM header's flags and count, its directory entries,
 the GBIX global index, the GVRT description (format word, width, height) and
 the GVPL header were big-endian and become little-endian. Each GVRT chunk's
 size is rewritten for the new texel data.
+
+Large textures of the 3D world (HALVED_FILES: areas, enemies, NPCs) are
+halved in width and height: the PSP's 480x272 screen shows them the same and
+the 24 MB console has no room for the GameCube's full-size ones. A mipmapped
+texture drops its first level; one without mipmaps is box-filtered
+(texconv_halve). The game reads each texture's size from its GVRT header,
+and Ninja's texture coordinates are normalised, so nothing else changes.
+Menus and 2D textures keep their size (sprites are drawn texel for pixel).
 """
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
+import fnmatch
 import struct
 
 from ..core import Converted, Pending, converter
@@ -26,12 +36,35 @@ from ..native import library
 TEXTURE_TAGS = (b"GVMH", b"GBIX", b"GCIX", b"GVRT", b"GVPL")
 MAX_LEVELS = 8
 
+# Files (fnmatch on the lower-case base name) whose large textures are halved,
+# and from which size: a texture is halved when its longer side is at least
+# HALVE_FROM and its shorter at least HALVE_MIN.
+HALVED_FILES = ("map_*.gvm", "gsl_*.gsl", "*.bml")
+HALVE_FROM = 128
+HALVE_MIN = 16
+_halving = False
+
+
+@contextlib.contextmanager
+def halving_for(rel: str):
+    """Halves the large textures converted inside the block if rel (a disc
+    file) is one of HALVED_FILES."""
+    global _halving
+    base = rel.replace("\\", "/").split("/")[-1].lower()
+    previous = _halving
+    _halving = any(fnmatch.fnmatch(base, p) for p in HALVED_FILES)
+    try:
+        yield
+    finally:
+        _halving = previous
+
 
 def _texconv():
     lib = library("texconv")
     lib.texconv_size.restype = ctypes.c_uint
     lib.texconv_gc_size.restype = ctypes.c_uint
     lib.texconv_convert.restype = ctypes.c_int
+    lib.texconv_halve.restype = ctypes.c_int
     return lib
 
 
@@ -43,15 +76,37 @@ def _full_chain(w: int, h: int) -> int:
     return n
 
 
+def _halved(lib, gx_format: int, width: int, height: int, mipmapped: bool, src: bytes):
+    """The GameCube texels of a texture at half its size: (width, height, texels)."""
+    level0 = lib.texconv_gc_size(gx_format, width, height, 1)
+    w, h = width // 2, height // 2
+    if mipmapped:
+        # the levels after the first; a chain capped at MAX_LEVELS is one
+        # level short of the halved texture's, which repeats its last level
+        have = _full_chain(width, height) - 1
+        rest = src[level0:level0 + lib.texconv_gc_size(gx_format, w, h, have)]
+        need = _full_chain(w, h)
+        if need > have:
+            last = lib.texconv_gc_size(gx_format, w, h, have - 1)
+            rest += rest[last:last + lib.texconv_gc_size(gx_format, max(1, w >> need - 1), max(1, h >> need - 1), 1)]
+        return w, h, rest
+    out = ctypes.create_string_buffer(lib.texconv_gc_size(gx_format, w, h, 1))
+    if lib.texconv_halve(gx_format, width, height, src, len(src), out) != 0:
+        raise ValueError(f"texture data too short ({width}x{height}, format {gx_format:#x})")
+    return w, h, out.raw
+
+
 def convert_gvrt_body(body: bytes) -> bytes:
     """A GVRT chunk's body (description + texels) for the PSP."""
     fmt_word, width, height = struct.unpack_from(">IHH", body, 0)
     gx_format = fmt_word & 0xFF
-    levels = _full_chain(width, height) if fmt_word & 0x100 else 1
     lib = _texconv()
+    src = body[8:]
+    if _halving and max(width, height) >= HALVE_FROM and min(width, height) >= HALVE_MIN:
+        width, height, src = _halved(lib, gx_format, width, height, bool(fmt_word & 0x100), src)
+    levels = _full_chain(width, height) if fmt_word & 0x100 else 1
     size = lib.texconv_size(gx_format, width, height, levels)
     out = ctypes.create_string_buffer(size)
-    src = body[8:]
     if lib.texconv_convert(gx_format, width, height, levels, src, len(src), out) != 0:
         raise ValueError(f"texture data too short ({width}x{height}, format {gx_format:#x})")
     return struct.pack("<IHH", fmt_word, width, height) + out.raw
@@ -125,10 +180,11 @@ def convert_texture_data(data: bytes) -> bytes | None:
 # Converters (archives that hold textures: archives.py)
 # ---------------------------------------------------------------------------
 
-@converter("texture", ["*.gvm", "*.gvr", "*.gvp"], version=1)
+@converter("texture", ["*.gvm", "*.gvr", "*.gvp"], version=2)
 def texture_file(rel: str, data: bytes):
     """GVM/GVR/GVP texture files."""
-    converted = convert_texture_data(data)
+    with halving_for(rel):
+        converted = convert_texture_data(data)
     if converted is None:
         return Pending("not a GVM/GVR/GVP texture")
     return Converted(converted)
