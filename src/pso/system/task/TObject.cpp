@@ -60,7 +60,7 @@ u32 old_render_shadow_flags;
 
 #ifdef __MWERKS__
 void __sinit_TObject_cpp();
-__declspec(section ".ctors") static void *const object_global_initializer = (void *)__sinit_TObject_cpp;
+STATIC_INITIALIZER(object_global_initializer, __sinit_TObject_cpp)
 #endif
 
 #pragma defer_codegen on

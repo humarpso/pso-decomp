@@ -819,7 +819,7 @@ void __sinit_CsnQuery_cpp() {
     csn_query_map_object.init();
 }
 
-__declspec(section ".ctors") static void *const csn_query_global_initializer = (void *)__sinit_CsnQuery_cpp;
+STATIC_INITIALIZER(csn_query_global_initializer, __sinit_CsnQuery_cpp)
 
 
 CsnGroup **TMapCsnCtrl::get_collision_groups() { return groups; }

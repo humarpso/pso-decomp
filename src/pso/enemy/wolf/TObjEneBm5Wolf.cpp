@@ -133,7 +133,7 @@ __declspec(section ".data") TObjEneBm5WolfList bm5_wolf_instance_list;
 
 #ifdef __MWERKS__
 void __sinit_TObjEneBm5Wolf_cpp();
-__declspec(section ".ctors") static void *const bm5_wolf_global_initializer = (void *)__sinit_TObjEneBm5Wolf_cpp;
+STATIC_INITIALIZER(bm5_wolf_global_initializer, __sinit_TObjEneBm5Wolf_cpp)
 #endif
 
 s32 TObjEneBm5Wolf::get_group_id() { return this->group_id; }

@@ -122,7 +122,7 @@ int item_system_generation;
 
 #ifdef __MWERKS__
 void __sinit_TItem_cpp();
-__declspec(section ".ctors") static void *const item_global_initializer = (void *)__sinit_TItem_cpp;
+STATIC_INITIALIZER(item_global_initializer, __sinit_TItem_cpp)
 #endif
 
 void CursorAction::set_pick_up() { kind = CURSOR_ACTION_PICK_UP; }

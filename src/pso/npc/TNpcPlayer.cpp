@@ -84,7 +84,7 @@ const char *TNpcPlayer::name = "TNpcPlayer";
 // of this file, which no compiler-generated __sinit reproduces; other compilers construct it.
 #ifdef __MWERKS__
 void __sinit_TNpcPlayer_cpp();
-__declspec(section ".ctors") static void *const npc_player_global_initializer = (void *)__sinit_TNpcPlayer_cpp;
+STATIC_INITIALIZER(npc_player_global_initializer, __sinit_TNpcPlayer_cpp)
 #endif
 
 int get_registered_object_count(void);

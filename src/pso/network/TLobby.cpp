@@ -2944,7 +2944,7 @@ void *TProtocol::operator new(size_t size) { return obj_heap->heap_alloc(size); 
 
 // CodeWarrior: the .ctors entry of the hand-written static initializer above.
 #ifdef __MWERKS__
-__declspec(section ".ctors") static void *const lobby_global_initializer = (void *)__sinit_TLobby_cpp;
+STATIC_INITIALIZER(lobby_global_initializer, __sinit_TLobby_cpp)
 #endif
 
 // Window positions copied by the message/menu openers above, and the lobby log and

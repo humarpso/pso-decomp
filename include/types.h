@@ -67,6 +67,16 @@ typedef __SIZE_TYPE__ size_t;
 #define ATTRIBUTE_ALIGN_PARAM(num)
 #endif
 #define DECL_WEAK __declspec(weak)
+
+/* Registers a file's static initializer (a hand-written __sinit_*) the way
+ * CodeWarrior does: a pointer to it in .ctors, which the runtime calls before
+ * main. GCC on the PSP ignores __declspec, so there it is a constructor. */
+#ifdef __PSP__
+#define STATIC_INITIALIZER(name, fn) \
+    __attribute__((constructor)) static void name(void) { fn(); }
+#else
+#define STATIC_INITIALIZER(name, fn) __declspec(section ".ctors") static void *const name = (void *)fn;
+#endif
 #define __REGISTER register
 
 /* The game's byte-swap helpers turn the little-endian data it reads (files

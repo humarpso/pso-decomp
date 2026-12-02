@@ -229,7 +229,7 @@ void reset_com_card_list_callback(void) { TLobby::reset_com_card_list(); }
 // CodeWarrior: the original's static initializer precedes this file's inline copies.
 #ifdef __MWERKS__
 static void __sinit_GuildCardRecord_cpp();
-__declspec(section ".ctors") static void *const com_card_global_initializer = (void *)__sinit_GuildCardRecord_cpp;
+STATIC_INITIALIZER(com_card_global_initializer, __sinit_GuildCardRecord_cpp)
 
 static void __sinit_GuildCardRecord_cpp() {
     __ct__15GuildCardRecordFv(&selected_guild_card_record);

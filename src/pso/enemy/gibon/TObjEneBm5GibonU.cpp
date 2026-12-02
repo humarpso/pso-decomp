@@ -2472,5 +2472,5 @@ void TObjEneBm5GibonU::dispatch_action(u32 state, s32 reason) {
 }
 
 #ifdef __MWERKS__
-__declspec(section ".ctors") static void *const bm5_gibon_u_global_initializer = (void *)__sinit_TObjEneBm5GibonU_cpp;
+STATIC_INITIALIZER(bm5_gibon_u_global_initializer, __sinit_TObjEneBm5GibonU_cpp)
 #endif
