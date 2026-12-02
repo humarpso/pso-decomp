@@ -508,22 +508,33 @@ void psp_gx_selftest_bound(void) {
 }
 
 void psp_gx_replay_test(const void *vertices, int count, int prim, int vtype) {
-    static const char *const names[4] = {"as drawn", "nearest filter", "+ blending off", "+ REPLACE"};
+    static const char *const names[5] = {"as drawn", "+ texture cache flush", "+ palette reloaded from the game's address",
+                                         "+ palette reloaded from a fresh copy", "+ nearest, blending off, REPLACE"};
+    static u16 fresh[256] __attribute__((aligned(64)));
+    const void *game_clut = (const void *)((sceGeGetCmd(0xB0) & 0xFFFFFF) | ((sceGeGetCmd(0xB1) & 0x0F0000) << 8));
+    int game_blocks = (int)(sceGeGetCmd(0xC4) & 0x3F);
     int variant;
-    for (variant = 0; variant < 4; variant++) {
+    memcpy(fresh, (const void *)((uaddr)game_clut | 0x40000000u), sizeof(fresh)); /* RAM as the GE sees it */
+    OSReport("replay: game palette %p, %d blocks; in RAM: %04x %04x %04x %04x %04x %04x\n", game_clut, game_blocks,
+             fresh[0], fresh[1], fresh[2], fresh[3], fresh[4], fresh[5]);
+    memcpy(fresh, game_clut, sizeof(fresh)); /* as the CPU sees it */
+    sceKernelDcacheWritebackRange(fresh, sizeof(fresh));
+    for (variant = 0; variant < 5; variant++) {
         const u16 *fb = (const u16 *)((uaddr)vram(DIALOG_BACKDROP_OFFSET) | 0x40000000u);
         u16 colour[12];
         int hits[12], kinds = 0, other = 0, x0 = 999, x1 = -1, y0 = 999, y1 = -1, x, y, i;
         sceGuDrawBufferList(GU_PSM_5650, (void *)DIALOG_BACKDROP_OFFSET, FRAME_STRIDE);
         sceGuClearColor(0);
         sceGuClear(GU_COLOR_BUFFER_BIT);
-        if (variant >= 1) {
+        if (variant == 1) {
+            sceGuTexFlush();
+        } else if (variant == 2) {
+            sceGuClutLoad(game_blocks, game_clut);
+        } else if (variant == 3) {
+            sceGuClutLoad(game_blocks, fresh);
+        } else if (variant == 4) {
             sceGuTexFilter(GU_NEAREST, GU_NEAREST);
-        }
-        if (variant >= 2) {
             sceGuDisable(GU_BLEND);
-        }
-        if (variant >= 3) {
             sceGuTexFunc(GU_TFX_REPLACE, GU_TCC_RGBA);
         }
         sceGuDrawArray(prim, vtype, count, NULL, vertices);
