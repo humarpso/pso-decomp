@@ -65,6 +65,8 @@ void psp_gx_flush_batch_only(void);
  * deferred draws do not keep (psp_gx_flush_batch) sends them first. */
 void psp_gx_defer_begin(void);
 void psp_gx_defer_end(void);
+/* The deferred draws' report line (gx.c's frame report, over `frames`). */
+void psp_gx_defer_report(u32 frames);
 /* gx_texture.c: a texture map's object, saved and put back (32 bytes). */
 void psp_gx_map_get(int map, u32 out[8]);
 void psp_gx_map_set(int map, const u32 in[8]);

@@ -278,6 +278,7 @@ static void frame_report(void) {
             OSReport("perf: %u.%u fps (avg %u.%u ms, worst %u.%u ms), %u draws / %u primitives / %u texture binds a frame\n",
                      avg ? 1000000u / avg : 0, avg ? (10000000u / avg) % 10 : 0, avg / 1000, avg / 100 % 10,
                      worst / 1000, worst / 100 % 10, draws_total / count, prims_total / count, binds_total / count);
+            psp_gx_defer_report(count);
             total = worst = count = draws_total = prims_total = binds_total = 0;
         }
     }

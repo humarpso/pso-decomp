@@ -780,8 +780,10 @@ static struct {
 static u32 frame_draws, frame_prims; /* the memory report's draw counts (psp_gx_draw_stats) */
 
 static void defer_flush(void);
+static void defer_note_trigger(void *caller);
 
 void psp_gx_flush_batch(void) {
+    defer_note_trigger(__builtin_return_address(0));
     defer_flush();
     psp_gx_flush_batch_only();
 }
@@ -1813,6 +1815,50 @@ static Deferred deferred[DEFERRED_MAX];
 static u16 deferred_order[DEFERRED_MAX];
 static int deferred_count;
 
+/* What sends the kept draws early (the frame report): flushes, the draws
+ * they sent, and the callers of psp_gx_flush_batch that forced them. */
+#define DEFER_TRIGGERS 8
+static u32 defer_flushes, defer_drawn;
+static struct {
+    void *caller;
+    u32 count;
+} defer_triggers[DEFER_TRIGGERS];
+
+static void defer_note_trigger(void *caller) {
+    int i, least = 0;
+    if (deferred_count == 0 || defer_replaying) {
+        return;
+    }
+    for (i = 0; i < DEFER_TRIGGERS; i++) {
+        if (defer_triggers[i].caller == caller) {
+            defer_triggers[i].count++;
+            return;
+        }
+        if (defer_triggers[i].count < defer_triggers[least].count) {
+            least = i;
+        }
+    }
+    defer_triggers[least].caller = caller;
+    defer_triggers[least].count = 1;
+}
+
+void psp_gx_defer_report(u32 frames) {
+    int i;
+    if (defer_flushes == 0) {
+        return;
+    }
+    OSReport("perf: deferred draws: %u sends, %u draws a frame (%u a send); early sends from:", defer_flushes / frames,
+             defer_drawn / frames, defer_drawn / defer_flushes);
+    for (i = 0; i < DEFER_TRIGGERS; i++) {
+        if (defer_triggers[i].count != 0) {
+            OSReport(" %p x%u", (void *)((uaddr)defer_triggers[i].caller - 0x08804000u), defer_triggers[i].count / frames);
+        }
+    }
+    OSReport("\n");
+    defer_flushes = defer_drawn = 0;
+    memset(defer_triggers, 0, sizeof(defer_triggers));
+}
+
 static int defer_record(PspGeList *h) {
     Deferred *d;
     const TexGen *g = &texgens[0];
@@ -1880,6 +1926,8 @@ static void defer_flush(void) {
         return;
     }
     defer_replaying = 1;
+    defer_flushes++;
+    defer_drawn += (u32)n;
     /* insertion sort by texture, stable: draws of one texture keep their order */
     for (i = 0; i < n; i++) {
         u16 k = (u16)i;
