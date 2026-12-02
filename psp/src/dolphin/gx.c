@@ -296,7 +296,9 @@ static void frame_report(void) {
         worst = dt > worst ? dt : worst;
         draws_total += draws;
         prims_total += prims;
-        if (++count == REPORT_FRAMES) {
+        if (++count == REPORT_FRAMES && psp_gx_debug_mode != 0) {
+            total = worst = count = draws_total = prims_total = 0;
+        } else if (count == REPORT_FRAMES) {
             u32 avg = total / count;
             OSReport("perf: %u.%u fps (avg %u.%u ms, worst %u.%u ms), %u draws / %u primitives a frame\n",
                      avg ? 1000000u / avg : 0, avg ? (10000000u / avg) % 10 : 0, avg / 1000, avg / 100 % 10,
