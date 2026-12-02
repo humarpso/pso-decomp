@@ -81,7 +81,7 @@ void copy_rotation_to_current_matrix(const GC_Mtx *src) {
 }
 
 void traverse_model_node_tree(NJS_OBJECT *node, s32 (*draw)(void *model)) {
-    PSP_PROF_SCOPE("ginja: walk node tree");
+    PSP_PROF_SCOPE_FINE("ginja: walk node tree");
     do {
         u32 f = node->evalflags;
         if (f & 0x800) {

@@ -1281,7 +1281,7 @@ static void ge_list_texture(const PspGeList *h) {
 
 static void call_ge_list(PspGeList *h) {
     int state, lighting_changed;
-    PSP_PROF_PUSH("gx: GE list call");
+    PSP_PROF_PUSH_FINE("gx: GE list call");
     psp_gx_flush_batch();
     psp_gx_use_projection(1);
     if (!h->flushed) {
@@ -1321,7 +1321,7 @@ static void call_ge_list(PspGeList *h) {
     if (lighting_changed) {
         sent.lit = sent.light_mask = -1;
     }
-    PSP_PROF_POP();
+    PSP_PROF_POP_FINE();
 }
 
 /* A skinned block (psp_chunk_skin.h): bones[i] is the 3x4 matrix of the

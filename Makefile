@@ -14,6 +14,8 @@
 #   PSP_PROFILE=on  time the frame's phases, render passes and object classes
 #                   and report them to the log (psp/src/profile.c); off by
 #                   default. Use it without PSP_TRACE, which slows everything.
+#                   PSP_PROFILE=fine adds the zones of every model and draw
+#                   list (some 2000 a frame: their own cost shows in the times).
 #   PSP_LTO=on      link-time optimisation (about 370 KB smaller); off by default
 #                   (unsafe for now: the decomp's cross-file mismatches break it)
 
@@ -31,20 +33,21 @@ GENERATOR := $(if $(shell command -v ninja 2>/dev/null),-G Ninja,)
 PSP_TRACE ?= off
 TRACE := $(if $(filter on ON On 1 yes YES true TRUE,$(PSP_TRACE)),ON,OFF)
 PSP_PROFILE ?= off
-PROFILE := $(if $(filter on ON On 1 yes YES true TRUE,$(PSP_PROFILE)),ON,OFF)
+PROFILE := $(if $(filter on ON On 1 yes YES true TRUE fine FINE,$(PSP_PROFILE)),ON,OFF)
+PROFILE_FINE := $(if $(filter fine FINE,$(PSP_PROFILE)),ON,OFF)
 PSP_LTO ?= off
 LTO := $(if $(filter on ON On 1 yes YES true TRUE,$(PSP_LTO)),ON,OFF)
 
 # Which options the build directory was configured with: a different
 # PSP_TRACE or PSP_PROFILE configures it again (and rebuilds what it changes).
-CONFIG_STAMP := $(BUILD_DIR)/.configured-trace-$(TRACE)-profile-$(PROFILE)-lto-$(LTO)
+CONFIG_STAMP := $(BUILD_DIR)/.configured-trace-$(TRACE)-profile-$(PROFILE)-fine-$(PROFILE_FINE)-lto-$(LTO)
 
 .PHONY: all configure eboot pack iso stubs clean
 
 all: iso
 
 $(CONFIG_STAMP):
-	$(PSP_CMAKE) -S . -B $(BUILD_DIR) $(GENERATOR) -DPSO_PSP_TRACE=$(TRACE) -DPSO_PSP_PROFILE=$(PROFILE) -DPSO_PSP_LTO=$(LTO)
+	$(PSP_CMAKE) -S . -B $(BUILD_DIR) $(GENERATOR) -DPSO_PSP_TRACE=$(TRACE) -DPSO_PSP_PROFILE=$(PROFILE) -DPSO_PSP_PROFILE_FINE=$(PROFILE_FINE) -DPSO_PSP_LTO=$(LTO)
 	rm -f $(BUILD_DIR)/.configured-*
 	touch $@
 

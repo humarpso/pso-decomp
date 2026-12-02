@@ -60,6 +60,21 @@ struct PspProfScope {
 #define PSP_PROF_CAT2(a, b) a##b
 #define PSP_PROF_CAT(a, b) PSP_PROF_CAT2(a, b)
 #define PSP_PROF_SCOPE(name) PspProfScope PSP_PROF_CAT(psp_prof_scope_, __LINE__)(name)
+#if defined(PSO_PSP_PROFILE_FINE)
+#define PSP_PROF_SCOPE_FINE(name) PSP_PROF_SCOPE(name)
+#else
+#define PSP_PROF_SCOPE_FINE(name) ((void)0)
+#endif
+#endif
+
+/* Zones run hundreds of times a frame (each model, each draw list): only in
+ * PSP_PROFILE=fine builds, their timing being a cost of its own. */
+#if defined(PSO_PSP_PROFILE_FINE)
+#define PSP_PROF_PUSH_FINE(name) PSP_PROF_PUSH(name)
+#define PSP_PROF_POP_FINE() PSP_PROF_POP()
+#else
+#define PSP_PROF_PUSH_FINE(name) ((void)0)
+#define PSP_PROF_POP_FINE() ((void)0)
 #endif
 
 #endif

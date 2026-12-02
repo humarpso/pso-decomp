@@ -98,9 +98,9 @@ s32 psp_chunk_draw_skinned(const void *map_data, const s16 *chunk, const void *c
         for (b = 0; b < n && b < 8; b++) {
             bones[b] = (const f32 (*)[4])((const u8 *)cache + 2 * block[33 + b] * CACHE_ENTRY);
         }
-        PSP_PROF_PUSH("chunk: skinned block");
+        PSP_PROF_PUSH_FINE("chunk: skinned block");
         psp_gx_call_ge_list_skinned((void *)block, bones);
-        PSP_PROF_POP();
+        PSP_PROF_POP_FINE();
     }
     return found;
 }

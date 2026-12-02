@@ -217,8 +217,12 @@ endif()
 # and render, and the GX waits, reported every 120 frames. Without function
 # tracing, so the times are the game's own.
 option(PSO_PSP_PROFILE "Time the frame's phases and report them to the log" OFF)
+option(PSO_PSP_PROFILE_FINE "Also time every model and draw list (thousands of zones a frame)" OFF)
 if(PSO_PSP_PROFILE)
     target_compile_definitions(pso_code_settings INTERFACE PSO_PSP_PROFILE)
+    if(PSO_PSP_PROFILE_FINE)
+        target_compile_definitions(pso_code_settings INTERFACE PSO_PSP_PROFILE_FINE)
+    endif()
 endif()
 
 # Link-time optimisation: the whole game optimised as one program (inlining
