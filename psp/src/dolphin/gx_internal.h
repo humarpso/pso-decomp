@@ -58,6 +58,10 @@ void psp_gx_texture_signature(int map, u32 sig[8]);
 void psp_gx_flush_batch(void);
 /* sceGuAmbient, sent only when it changes (gx_draw.c). */
 void psp_gx_send_ambient(u32 color);
+/* gx.c: the projection for the draw about to be sent: the game's own for
+ * screen-space draws, its near plane pushed out for the 3D world's (the
+ * GE's 16-bit depth buffer). Ends the batch when it changes. */
+void psp_gx_use_projection(int world);
 /* The 640x480 layout on the 16:9 screen (gx_draw.c). */
 int psp_ui_anchor_active(void);
 f32 psp_ui_anchor_offset(void);

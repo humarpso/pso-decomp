@@ -982,6 +982,7 @@ static void draw_collected(void) {
     if (pos_screen_space[current_mtx] && !prim.matrix_per_vertex) {
         anchor_screen_primitive();
     }
+    psp_gx_use_projection(!pos_screen_space[current_mtx]);
     frame_prims++;
     ge_prim = ge_primitive(prim.prim);
     if (prim.matrix_per_vertex || !(ge_prim == GU_TRIANGLES || ge_prim == GU_LINES || ge_prim == GU_POINTS)) {
@@ -1277,6 +1278,7 @@ static void call_ge_list(PspGeList *h) {
     int state, lighting_changed;
     PSP_PROF_PUSH("gx: GE list call");
     psp_gx_flush_batch();
+    psp_gx_use_projection(1);
     if (!h->flushed) {
         h->flushed = 1;
         sceKernelDcacheWritebackRange(h, h->size);

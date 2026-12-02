@@ -539,30 +539,66 @@ void GXGetViewportv(f32 *vp) {
 /* GX's clip-space depth runs from -w (near) to 0 (far), the GE's from -w to w:
  * the depth row becomes twice itself plus the w row. The GE multiplies row
  * vectors, so its matrix is GX's transposed. */
-static void load_projection(f32 m[4][4]) {
-    static f32 last[4][4];
-    static u32 last_epoch;
-    static int last_valid;
-    ScePspFMatrix4 ge;
+/* The 3D world's near plane at least this far: the GE's depth buffer has
+ * 16 bits to the GameCube's 24, and the game's projections start at 1 (to
+ * 21000). A surface d away resolves depth steps of about d * d / (near *
+ * 65536): with 1, decals and shadows a fraction of a unit over the ground
+ * fought with it a few metres away. */
+#define WORLD_NEAR_MIN 5.0f
+
+/* GX's projection as the GE's: GX clips z to [-w, 0], the GE to [-w, w]. */
+static void ge_projection(f32 m[4][4], ScePspFMatrix4 *ge) {
     f32 z[4];
     int i;
+    for (i = 0; i < 4; i++) {
+        z[i] = 2.0f * m[2][i] + m[3][i];
+    }
+    ge->x.x = m[0][0], ge->x.y = m[1][0], ge->x.z = z[0], ge->x.w = m[3][0];
+    ge->y.x = m[0][1], ge->y.y = m[1][1], ge->y.z = z[1], ge->y.w = m[3][1];
+    ge->z.x = m[0][2], ge->z.y = m[1][2], ge->z.z = z[2], ge->z.w = m[3][2];
+    ge->w.x = m[0][3], ge->w.y = m[1][3], ge->w.z = z[3], ge->w.w = m[3][3];
+}
+
+static ScePspFMatrix4 projection_screen = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}};
+static ScePspFMatrix4 projection_world = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}};
+static int projection_sent = -1; /* 0 screen, 1 world, -1 unknown */
+static u32 projection_epoch;
+
+static void load_projection(f32 m[4][4]) {
+    static f32 last[4][4];
+    static int last_valid;
+    f32 w[4][4];
     /* The game sets the projection before most draws; only a change goes
      * to the GE (and ends the batch). */
-    if (last_valid && last_epoch == psp_gx_state_epoch && memcmp(last, m, sizeof(last)) == 0) {
+    if (last_valid && memcmp(last, m, sizeof(last)) == 0) {
         return;
     }
     memcpy(last, m, sizeof(last));
     last_valid = 1;
-    last_epoch = psp_gx_state_epoch;
-    psp_gx_flush_batch();
-    for (i = 0; i < 4; i++) {
-        z[i] = 2.0f * m[2][i] + m[3][i];
+    ge_projection(m, &projection_screen);
+    memcpy(w, m, sizeof(w));
+    if (m[3][2] == -1.0f && m[3][3] == 0.0f && m[2][2] != 0.0f && m[2][2] != 1.0f) {
+        /* GX's perspective: m22 = -n / (f - n), m23 = -f n / (f - n) */
+        f32 a = m[2][2], b = m[2][3];
+        f32 f = b / a, n = -a * f / (1.0f - a);
+        if (n > 0.0f && n < WORLD_NEAR_MIN && f > WORLD_NEAR_MIN * 4.0f) {
+            n = WORLD_NEAR_MIN;
+            w[2][2] = -n / (f - n);
+            w[2][3] = -f * n / (f - n);
+        }
     }
-    ge.x.x = m[0][0], ge.x.y = m[1][0], ge.x.z = z[0], ge.x.w = m[3][0];
-    ge.y.x = m[0][1], ge.y.y = m[1][1], ge.y.z = z[1], ge.y.w = m[3][1];
-    ge.z.x = m[0][2], ge.z.y = m[1][2], ge.z.z = z[2], ge.z.w = m[3][2];
-    ge.w.x = m[0][3], ge.w.y = m[1][3], ge.w.z = z[3], ge.w.w = m[3][3];
-    sceGuSetMatrix(GU_PROJECTION, &ge);
+    ge_projection(w, &projection_world);
+    projection_sent = -1;
+}
+
+void psp_gx_use_projection(int world) {
+    if (projection_sent == world && projection_epoch == psp_gx_state_epoch) {
+        return;
+    }
+    psp_gx_flush_batch();
+    sceGuSetMatrix(GU_PROJECTION, world ? &projection_world : &projection_screen);
+    projection_sent = world;
+    projection_epoch = psp_gx_state_epoch;
 }
 
 void GXSetProjection(f32 mtx[4][4], GXProjectionType type) {
