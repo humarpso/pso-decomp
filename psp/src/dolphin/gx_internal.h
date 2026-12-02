@@ -72,6 +72,13 @@ void psp_gx_map_get(int map, u32 out[8]);
 void psp_gx_map_set(int map, const u32 in[8]);
 /* gx_state.c: the cull mode last set (the deferred draws keep it). */
 extern int psp_gx_cull_mode;
+/* gx_state.c: the fog last set (the deferred draws keep it). */
+typedef struct {
+    int type;
+    f32 startz, endz, nearz, farz;
+    GXColor color;
+} PspGxFog;
+extern PspGxFog psp_gx_fog;
 /* sceGuAmbient, sent only when it changes (gx_draw.c). */
 void psp_gx_send_ambient(u32 color);
 /* gx.c: the projection for the draw about to be sent: the game's own for

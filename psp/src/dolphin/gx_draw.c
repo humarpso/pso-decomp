@@ -1809,6 +1809,7 @@ typedef struct {
     f32 texmtx[3][4];
     u32 blend[4], alpha[5], z[3];
     int cull;
+    PspGxFog fog;
 } Deferred;
 
 static Deferred deferred[DEFERRED_MAX];
@@ -1887,6 +1888,7 @@ static int defer_record(PspGeList *h) {
     memcpy(d->alpha, cur_alpha, sizeof(d->alpha));
     memcpy(d->z, cur_z, sizeof(d->z));
     d->cull = psp_gx_cull_mode;
+    d->fog = psp_gx_fog;
     return 1;
 }
 
@@ -1912,6 +1914,7 @@ static void defer_apply(const Deferred *d) {
                       (u8)d->alpha[4]);
     GXSetZMode((GXBool)d->z[0], (GXCompare)d->z[1], (GXBool)d->z[2]);
     GXSetCullMode((GXCullMode)d->cull);
+    GXSetFog((GXFogType)d->fog.type, d->fog.startz, d->fog.endz, d->fog.nearz, d->fog.farz, d->fog.color);
     load_model((f32(*)[4])d->mtx);
 }
 
@@ -1944,6 +1947,7 @@ static void defer_flush(void) {
     memcpy(saved.alpha, cur_alpha, sizeof(saved.alpha));
     memcpy(saved.z, cur_z, sizeof(saved.z));
     saved.cull = psp_gx_cull_mode;
+    saved.fog = psp_gx_fog;
     for (i = 0; i < 8; i++) {
         psp_gx_map_get(i, saved_maps[i]);
     }
@@ -1973,6 +1977,8 @@ static void defer_flush(void) {
                       (GXCompare)saved.alpha[3], (u8)saved.alpha[4]);
     GXSetZMode((GXBool)saved.z[0], (GXCompare)saved.z[1], (GXBool)saved.z[2]);
     GXSetCullMode((GXCullMode)saved.cull);
+    GXSetFog((GXFogType)saved.fog.type, saved.fog.startz, saved.fog.endz, saved.fog.nearz, saved.fog.farz,
+             saved.fog.color);
     load_model(pos_mtx[current_mtx]);
     defer_replaying = 0;
 }

@@ -213,6 +213,8 @@ void GXSetCullMode(GXCullMode mode) {
 /* The GE's fog is linear in view-space distance, as GX's perspective linear
  * fog is (startz and endz are view-space distances); the exponential kinds
  * become linear over the same range. */
+PspGxFog psp_gx_fog = {GX_FOG_NONE, 0.0f, 0.0f, 0.0f, 0.0f, {0, 0, 0, 0}};
+
 void GXSetFog(GXFogType type, f32 startz, f32 endz, f32 nearz, f32 farz, GXColor color) {
     static struct {
         u32 epoch;
@@ -220,8 +222,10 @@ void GXSetFog(GXFogType type, f32 startz, f32 endz, f32 nearz, f32 farz, GXColor
         f32 startz, endz;
         GXColor color;
     } last = {0, -1, 0, 0, {0, 0, 0, 0}};
-    (void)nearz;
-    (void)farz;
+    psp_gx_fog.type = (int)type;
+    psp_gx_fog.startz = startz, psp_gx_fog.endz = endz;
+    psp_gx_fog.nearz = nearz, psp_gx_fog.farz = farz;
+    psp_gx_fog.color = color;
     if (last.epoch == psp_gx_state_epoch && last.type == (int)type && last.startz == startz && last.endz == endz &&
         memcmp(&last.color, &color, sizeof(color)) == 0) {
         return;
@@ -231,7 +235,7 @@ void GXSetFog(GXFogType type, f32 startz, f32 endz, f32 nearz, f32 farz, GXColor
     last.startz = startz;
     last.endz = endz;
     last.color = color;
-    psp_gx_flush_batch();
+    psp_gx_flush_batch_only(); /* the deferred draws keep their fog (gx_draw.c) */
     if (type == GX_FOG_NONE || endz <= startz) {
         sceGuDisable(GU_FOG);
         return;
