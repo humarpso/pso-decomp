@@ -1,4 +1,5 @@
 #define PSO_SDK_COMPACT_MATH
+#include "pso/system/PspProfileZones.h"
 #include <dolphin/gx.h>
 #include <dolphin/mtx.h>
 #undef PSO_SDK_COMPACT_MATH
@@ -455,6 +456,7 @@ GinjaMaterialCache *invalidate_ginja_inherited_state() {
 
 
 s32 draw_ginja_model_lists(void *model_data) {
+    PSP_PROF_SCOPE("ginja: model lists");
   const GinjaModel *model = static_cast<const GinjaModel *>(model_data);
   s32 secondaryCount;
   const GinjaDrawRecord *secondary;

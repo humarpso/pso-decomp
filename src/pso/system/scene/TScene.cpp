@@ -1,3 +1,4 @@
+#include "pso/system/PspProfileZones.h"
 #include "pso/system/memory.h"
 #include "pso/player/PrsTextureLoad.h"
 #include "pso/render/GinjaMaterial.h"
@@ -1155,9 +1156,13 @@ void TScene::render() {
             for (i = 0; i < scene_material_root->count; i++) {
                 scene_material_root->sections[i].flags &= ~0x10000;
             }
+            PSP_PROF_PUSH("scene: cull");
             (this->*tbl[get_cull_mode()])();
+            PSP_PROF_POP();
         }
+        PSP_PROF_PUSH("scene: draw sections");
         render_map_sections();
+        PSP_PROF_POP();
         set_material_alpha_compare_reference(0xBF);
     }
 }

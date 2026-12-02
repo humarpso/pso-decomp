@@ -1,3 +1,4 @@
+#include "pso/system/PspProfileZones.h"
 #include "types.h"
 #include <string.h>
 #include "pso/render/ChunkVertexJob.h"
@@ -580,6 +581,7 @@ void set_chunk_blend_depth_mode(s32 header, s32 textured) {
 #pragma bool off
 #pragma opt_propagation off
 void dispatch_chunk_polygon_list(s16 *list, ChunkCachedVertex *vertex_buffer) {
+    PSP_PROF_SCOPE("chunk: polygon list");
     struct CommandState {
         s16 wire;
         int header;
@@ -679,6 +681,7 @@ void dispatch_chunk_polygon_list(s16 *list, ChunkCachedVertex *vertex_buffer) {
 #pragma pop
 
 s32 dispatch_chunk_vertex_list(u32 *list, ChunkCachedVertex *buffer) {
+    PSP_PROF_SCOPE("chunk: vertex list");
     u32 info;
     u32 length;
     s32 total;

@@ -1,4 +1,5 @@
 #define PSO_SDK_COMPACT_MATH
+#include "pso/system/PspProfileZones.h"
 #include <dolphin/gx.h>
 #undef PSO_SDK_COMPACT_MATH
 #include "pso/system/ModelDrawCallback.h"
@@ -49,6 +50,7 @@ void queue_model_draw_matrix(void* model, GinjaMatrix matrix) {
 #pragma scheduling off
 #pragma peephole off
 void flush_model_draw_queue() {
+    PSP_PROF_SCOPE("ginja: flush draw queue");
     if (model_draw_queue_state.count) {
         draw_queued_models(model_draw_queue_state.count);
     }

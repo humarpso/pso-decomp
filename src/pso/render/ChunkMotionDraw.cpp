@@ -1,3 +1,4 @@
+#include "pso/system/PspProfileZones.h"
 #include "pso/enemy/berura/ChunkModelNodeCallback.h"
 #include "pso/system/ModelDrawCallback.h"
 #include "pso/animation/MotionContext.h"
@@ -20,6 +21,7 @@ void set_chunk_draw_end_callback(void (*callback)()) {
 s32 motion_packed_rotation_mode;
 
 void draw_blend_motion_tree(NJS_OBJECT *model, NJS_MOTION_LINK *motion, f32 blend_factor, ModelDrawCallback draw_model) {
+    PSP_PROF_SCOPE("motion: draw blended tree");
     bind_motion_blend_channels(motion, blend_factor);
     if (motion_packed_rotation_mode != 0) {
         select_motion_context(1);
@@ -77,6 +79,7 @@ void clear_motion_packed_rotation() {
     motion_packed_rotation_mode = 0;
 }
 void draw_motion_tree(NJS_OBJECT *model, NJS_MOTION *motion, f32 frame, ModelDrawCallback draw_model) {
+    PSP_PROF_SCOPE("motion: draw tree");
     bind_motion_context(motion, frame);
     model_draw_context->draw = draw_model;
     if (motion_packed_rotation_mode != 0) {

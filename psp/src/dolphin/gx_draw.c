@@ -29,6 +29,7 @@
  * material colour, and the texture coordinate generation, which the GE does
  * itself here (texture matrix, scale, the model's texture scroll offset). */
 
+#include "psp_profile.h"
 #include <math.h>
 #include <string.h>
 
@@ -1189,6 +1190,7 @@ static void ge_list_texture(const PspGeList *h) {
 
 static void call_ge_list(PspGeList *h) {
     int state;
+    PSP_PROF_PUSH("gx: GE list call");
     psp_gx_flush_batch();
     if (!h->flushed) {
         h->flushed = 1;
@@ -1203,6 +1205,7 @@ static void call_ge_list(PspGeList *h) {
     }
     sceGuCallList((const u8 *)h + h->list_offset);
     forget_sent_state(); /* ge_list_material changes lighting and lights */
+    PSP_PROF_POP();
 }
 
 /* A skinned block (psp_chunk_skin.h): bones[i] is the 3x4 matrix of the
