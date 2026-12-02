@@ -34,6 +34,14 @@
 #include "pso/ui/TitleTextures.h"
 #include "pso/math/AngleUnits.h"
 
+#ifdef __PSP__
+// No WEBSITE entry (the last one): it starts the GameCube's browser disc
+// program, and the site is gone.
+#define TITLE_MENU_ENTRIES 3
+#else
+#define TITLE_MENU_ENTRIES 4
+#endif
+
 void TTitleMenu::draw_record_with_camera(s32 record, s32 camera) {
     draw_with_camera(get_record(record), camera, 0x20, -10.0f);
 }
@@ -63,13 +71,13 @@ void TTitleMenu::handle_cursor_input() {
     if (test_buttons_press_or_repeat_color(input, 0x10, 6, 1) || test_buttons_press_or_repeat(&controller_input_state.keyboard, 0x10, 6, 1)) {
         cursor = cursor - 1;
         if (cursor < 0) {
-            cursor = 3;
+            cursor = TITLE_MENU_ENTRIES - 1;
         }
         play_sound_effect(0x54100, 0, 0, 0);
     }
     if (test_buttons_press_or_repeat_color(input, 0x20, 6, 1) || test_buttons_press_or_repeat(&controller_input_state.keyboard, 0x20, 6, 1)) {
         cursor = cursor + 1;
-        if (cursor >= 4) {
+        if (cursor >= TITLE_MENU_ENTRIES) {
             cursor = 0;
         }
         play_sound_effect(0x54100, 0, 0, 0);
@@ -101,7 +109,7 @@ void TTitleMenu::render() {
             do {
                 draw_record_with_camera(i, i);
                 i += 1;
-            } while (i != 15);
+            } while (i != 11 + TITLE_MENU_ENTRIES);
             bind_title_texture_list();
             set_additive_blend();
             cursor = get_cursor();
