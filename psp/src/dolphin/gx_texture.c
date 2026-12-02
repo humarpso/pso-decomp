@@ -160,9 +160,6 @@ static u16 tlut_memory[MAX_TLUTS][TLUT_SLOT_ENTRIES] __attribute__((aligned(16))
 static u16 *tlut_big[MAX_TLUTS];
 static u32 tlut_version[MAX_TLUTS];
 static u32 tlut_big_entries[MAX_TLUTS];
-static u32 tlut_hash[MAX_TLUTS], tlut_loaded_idx[MAX_TLUTS];
-static u32 hash_tlut(u32 slot);
-static void watch_image(const PspTexObj *t);
 
 void GXLoadTlut(GXTlutObj *obj, u32 idx) {
     const PspTlutObj *src = (const PspTlutObj *)obj;
@@ -192,85 +189,6 @@ void GXLoadTlut(GXTlutObj *obj, u32 idx) {
     tluts[slot].entries = dst;
     tluts[slot].count = (u16)count;
     bound_valid = 0;
-    tlut_hash[slot] = hash_tlut(slot);
-    tlut_loaded_idx[slot] = idx;
-}
-
-/* ---------------------------------------------------------------------------
- * Memory watch (diagnostic): palettes and indexed textures that change
- * without the game loading them again.
- * ------------------------------------------------------------------------- */
-
-static u32 hash_bytes(const void *p, u32 bytes, u32 h) {
-    const u32 *w = (const u32 *)p;
-    u32 i;
-    for (i = 0; i < bytes / 4; i++) {
-        h = (h ^ w[i]) * 16777619u;
-    }
-    return h;
-}
-
-static u32 hash_tlut(u32 slot) {
-    const PspTlutObj *t = &tluts[slot];
-    u32 h = hash_bytes(t, sizeof(*t), 2166136261u);
-    if (t->entries != NULL) {
-        h = hash_bytes(t->entries, (u32)t->count * 2, h);
-    }
-    return h;
-}
-
-#define WATCHED_IMAGES 48
-#define WATCH_BYTES 4096
-static struct {
-    const void *image;
-    u32 bytes, hash;
-    u16 tlut;
-} watched[WATCHED_IMAGES];
-
-static void watch_image(const PspTexObj *t) {
-    int i, free_slot = -1;
-    for (i = 0; i < WATCHED_IMAGES; i++) {
-        if (watched[i].image == t->image) {
-            return;
-        }
-        if (watched[i].image == NULL && free_slot < 0) {
-            free_slot = i;
-        }
-    }
-    if (free_slot >= 0) {
-        watched[free_slot].image = t->image;
-        u32 bytes = (u32)t->width * t->height / (t->format == GX_TF_C4 ? 2 : 1);
-        bytes = bytes < WATCH_BYTES ? bytes & ~3u : WATCH_BYTES;
-        watched[free_slot].bytes = bytes;
-        watched[free_slot].hash = hash_bytes(t->image, bytes, 2166136261u);
-        watched[free_slot].tlut = (u16)t->tlut_name;
-    }
-}
-
-void psp_gx_watch_memory(void) {
-    static int reports;
-    u32 slot;
-    int i;
-    for (slot = 0; slot < MAX_TLUTS && reports < 16; slot++) {
-        if (tlut_hash[slot] != 0 && hash_tlut(slot) != tlut_hash[slot]) {
-            const u16 *e = (const u16 *)tluts[slot].entries;
-            OSReport("watch: TLUT %u (slot %u, %u entries at %p) changed without GXLoadTlut; first entries %04x %04x "
-                     "%04x %04x\n",
-                     (unsigned)tlut_loaded_idx[slot], (unsigned)slot, (unsigned)tluts[slot].count, e,
-                     e ? e[0] : 0, e ? e[1] : 0, e ? e[2] : 0, e ? e[3] : 0);
-            tlut_hash[slot] = hash_tlut(slot);
-            reports++;
-        }
-    }
-    for (i = 0; i < WATCHED_IMAGES && reports < 16; i++) {
-        if (watched[i].image != NULL &&
-            hash_bytes(watched[i].image, watched[i].bytes, 2166136261u) != watched[i].hash) {
-            OSReport("watch: indexed texture %p (TLUT %u) changed\n", watched[i].image,
-                     (unsigned)watched[i].tlut);
-            watched[i].hash = hash_bytes(watched[i].image, watched[i].bytes, 2166136261u);
-            reports++;
-        }
-    }
 }
 
 /* Texels and palettes come through DCFlushRange, as on the GameCube; the GE
@@ -322,18 +240,14 @@ static u32 clut_ring_used, clut_ring_epoch;
 static const void *clut_copy[MAX_TLUTS];
 static u32 clut_copy_version[MAX_TLUTS], clut_copy_epoch[MAX_TLUTS];
 
-static void ring_check_list(void) {
+static const void *frame_copy(u32 slot, const void *entries, u32 bytes) {
+    static int reported;
+    u8 *dst;
     if (clut_ring_epoch != psp_gx_state_epoch) {
         /* A new list: the GE has finished the old one (GXCopyDisp, flush_list). */
         clut_ring_epoch = psp_gx_state_epoch;
         clut_ring_used = 0;
     }
-}
-
-static const void *frame_copy(u32 slot, const void *entries, u32 bytes) {
-    static int reported;
-    u8 *dst;
-    ring_check_list();
     if (clut_copy_epoch[slot] == clut_ring_epoch && clut_copy_version[slot] == tlut_version[slot] &&
         clut_copy[slot] != NULL) {
         return clut_copy[slot];
@@ -375,55 +289,8 @@ static void load_palette(const PspTexObj *t, int psm) {
         if (count > 512) {
             count = 512; /* the GE's palette memory: 1 KB */
         }
-        static u32 *wide_copy[MAX_TLUTS];
-        static u32 wide_version[MAX_TLUTS], wide_epoch[MAX_TLUTS];
-        ring_check_list();
-        if (psp_gx_debug_mode == 2 && count <= 256 && wide_copy[slot] != NULL && wide_epoch[slot] == clut_ring_epoch &&
-            wide_version[slot] == tlut_version[slot]) {
-            sceGuClutMode(GU_PSM_8888, 0, 0xFF, 0);
-            sceGuClutLoad(clut_blocks(count * 4), wide_copy[slot]);
-            return;
-        }
-        if (psp_gx_debug_mode == 2 && count <= 256 && clut_ring_used + 1024 <= CLUT_RING_BYTES) {
-            /* Diagnostic: the palette as 8888. */
-            u32 *dst = (u32 *)(clut_ring + clut_ring_used);
-            const u16 *src = (const u16 *)p->entries;
-            u32 i;
-            clut_ring_used += 1024;
-            wide_copy[slot] = dst;
-            wide_version[slot] = tlut_version[slot];
-            wide_epoch[slot] = clut_ring_epoch;
-            for (i = 0; i < count; i++) {
-                u32 c = src[i], r, g, b, a;
-                if (clut_psm == GU_PSM_5650) {
-                    r = (c & 31) * 255 / 31, g = ((c >> 5) & 63) * 255 / 63, b = (c >> 11) * 255 / 31, a = 255;
-                } else {
-                    r = (c & 15) * 17, g = ((c >> 4) & 15) * 17, b = ((c >> 8) & 15) * 17, a = (c >> 12) * 17;
-                }
-                dst[i] = r | g << 8 | b << 16 | a << 24;
-            }
-            sceKernelDcacheWritebackRange(dst, 1024);
-            sceGuClutMode(GU_PSM_8888, 0, 0xFF, 0);
-            sceGuClutLoad(clut_blocks(count * 4), dst);
-            return;
-        }
         sceGuClutMode(clut_psm, 0, 0xFF, 0);
-        {
-            const void *clut = frame_copy(slot, p->entries, count * 2);
-            if (psp_gx_dump_pending) {
-                const u16 *e = (const u16 *)clut;
-                OSReport("GE dump: palette slot %u (%u entries, format %u) from %p, copy %p: %04x %04x %04x %04x %04x "
-                         "%04x %04x %04x\n",
-                         (unsigned)slot, (unsigned)count, (unsigned)p->format, p->entries, clut, e[0], e[1], e[2], e[3],
-                         e[4], e[5], e[6], e[7]);
-            }
-            if (psp_gx_debug_mode == 4) {
-                /* diagnostic: palette loads after an emptied texture cache */
-                sceGuTexFlush();
-                sceGuTexSync();
-            }
-            sceGuClutLoad(clut_blocks(count * 2), clut);
-        }
+        sceGuClutLoad(clut_blocks(count * 2), frame_copy(slot, p->entries, count * 2));
     } else if (t->format == GXL_I4) {
         sceGuClutMode(GU_PSM_8888, 0, 0xFF, 0);
         sceGuClutLoad(clut_blocks(sizeof(grey16)), grey16);
@@ -443,15 +310,6 @@ static void bind(const PspTexObj *t) {
         return;
     }
     gxl_layout(t->format, t->width, t->height, t->levels, &layout);
-    if (t->indexed) {
-        watch_image(t);
-    }
-    if ((layout.psm == PSPL_T4 || layout.psm == PSPL_T8 || layout.psm == PSPL_T16) && psp_gx_debug_mode != 6) {
-        if (psp_gx_debug_mode == 5) {
-            psp_gx_drain(); /* diagnostic: the GE idle before the palette load */
-        }
-        load_palette(t, layout.psm);
-    }
     sceGuTexMode(layout.psm == PSPL_DXT1 ? GU_PSM_DXT1 : layout.psm, layout.levels - 1, 0, layout.swizzled);
     for (i = 0; i < layout.levels; i++) {
         const GxlLevel *l = &layout.level[i];
@@ -462,8 +320,13 @@ static void bind(const PspTexObj *t) {
     if (layout.levels > 1) {
         sceGuTexLevelMode(GU_TEXTURE_AUTO, t->lod_bias);
     }
-    if ((layout.psm == PSPL_T4 || layout.psm == PSPL_T8 || layout.psm == PSPL_T16) && psp_gx_debug_mode == 6) {
-        load_palette(t, layout.psm); /* diagnostic: the palette load last, just before the draw */
+    /* The palette last, after the texture's setup (its cache flush among
+     * it): loaded before it, the palette a real PSP ends up with is garbled
+     * whenever the GE is still busy with earlier draws, the HUD's status
+     * window drawing cyan where its background is dark and the damage
+     * numbers with a white box. PPSSPP draws it either way. */
+    if (layout.psm == PSPL_T4 || layout.psm == PSPL_T8 || layout.psm == PSPL_T16) {
+        load_palette(t, layout.psm);
     }
 }
 
@@ -481,44 +344,14 @@ int psp_gx_bind_texture(int map) {
         return 0;
     }
     t = &maps[map];
-    if (psp_gx_dump_armed && t->indexed && t->tlut_name == PSP_GX_DUMP_TLUT) {
-        psp_gx_dump_armed = 0;
-        psp_gx_dump_pending = 1;
-        OSReport("GE dump: texture %p %ux%u format %u TLUT %u (bound already: %d); clut_ring %p, tlut_memory %p, "
-                 "clut_copy %p\n",
-                 t->image, (unsigned)t->width, (unsigned)t->height, (unsigned)t->format, (unsigned)t->tlut_name,
-                 bound_valid && memcmp(&bound, t, sizeof(bound)) == 0, clut_ring, tlut_memory, clut_copy);
-        OSReport("GE dump: texels %08x %08x %08x %08x\n", ((const u32 *)t->image)[0], ((const u32 *)t->image)[1],
-                 ((const u32 *)t->image)[2], ((const u32 *)t->image)[3]);
-    }
     /* GXLoadTlut and GXInvalidateTexAll clear bound_valid, so a palette that
      * changes is loaded again; an unchanged one is not (indexed textures,
      * the menu font among them, used to reload theirs on every draw). */
-    if (psp_gx_debug_mode == 3) {
-        bound_valid = 0; /* diagnostics: bind (and load the palette) every draw */
-    }
     if (!bound_valid || memcmp(&bound, t, sizeof(bound)) != 0) {
         bind(t);
         bound = *t;
         bound_valid = 1;
     }
-    return 1;
-}
-
-int psp_gx_bound_t8(const u8 **image, int *width, int *height, const u16 **clut, int *entries) {
-    const PspTlutObj *p;
-    if (!bound_valid || !bound.indexed || bound.format != GX_TF_C8) {
-        return 0;
-    }
-    p = &tluts[bound.tlut_name % MAX_TLUTS];
-    if (p->entries == NULL || p->format == GX_TL_RGB565) {
-        return 0;
-    }
-    *image = (const u8 *)bound.image;
-    *width = bound.width;
-    *height = bound.height;
-    *clut = (const u16 *)p->entries;
-    *entries = p->count ? p->count : 256;
     return 1;
 }
 

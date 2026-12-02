@@ -68,33 +68,4 @@ void psp_gx_draw_stats(u32 *draws, u32 *prims);
  * the state setters that skip unchanged values send them again. */
 extern u32 psp_gx_state_epoch;
 
-/* Hardware diagnostics, cycled with L+R+SELECT (gx.c): 0 off, 1 write the
- * data cache back before every draw, 2 palettes as 8888, 3 texture cache
- * flush and texture rebind before every draw, 4 texture cache flush before
- * every palette load. */
-extern int psp_gx_debug_mode;
-/* gx.c: draws the list so far and waits for the GE, keeping the vertices
- * (diagnostic mode 5). */
-void psp_gx_drain(void);
-/* gx_texture.c: logs palettes and indexed textures that change in memory
- * without being loaded again (a diagnostic, every few frames). */
-void psp_gx_watch_memory(void);
-/* Diagnostic: L+R arms a dump of every GE register right after the
- * next draw with TLUT psp_gx_dump_tlut (the status panel's, 68). */
-extern int psp_gx_dump_armed, psp_gx_dump_pending;
-/* Diagnostic: L+R logs every 2D/immediate draw of the next frame. */
-extern int psp_gx_trace_frame;
-#define PSP_GX_DUMP_TLUT 68
-void psp_gx_dump_ge_state(void);
-/* gx_texture.c: the bound texture, if an indexed 8-bit one with a 16-bit
- * palette (the self-test's subject). */
-int psp_gx_bound_t8(const u8 **image, int *width, int *height, const u16 **clut, int *entries);
-/* gx.c: draws that texture one texel a pixel into spare VRAM, reads it back
- * and logs which palette entry each sampled texel came out as. */
-void psp_gx_selftest_bound(void);
-/* gx.c: draws `count` vertices again into spare VRAM (cleared to black)
- * with the GE state as it is, then with nearest filtering, blending off and
- * REPLACE in turn, and logs the colours each produced. */
-void psp_gx_replay_test(const void *vertices, int count, int prim, int vtype);
-
 #endif

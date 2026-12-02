@@ -22,8 +22,6 @@
 
 #include <dolphin/os.h>
 
-extern int psp_gx_reports_quiet; /* gx.c: no periodic report while diagnosing */
-
 #define MAX_HEAPS 8
 #define LARGE_ALLOC (32u << 10)
 #define MAX_FAILURE_LINES 48
@@ -223,7 +221,7 @@ void psp_memory_report(const char *why) {
 void psp_memory_frame(void) {
     static u32 frames;
     frames++;
-    if (report_due || (frames % REPORT_FRAMES == 60 && !psp_gx_reports_quiet)) {
+    if (report_due || frames % REPORT_FRAMES == 60) {
         report_due = 0;
         psp_memory_report(frames % REPORT_FRAMES == 60 ? "periodic" : "after a failure");
     }

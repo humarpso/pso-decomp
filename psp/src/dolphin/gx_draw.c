@@ -769,64 +769,14 @@ static struct {
 
 static u32 frame_draws, frame_prims; /* the memory report's draw counts (psp_gx_draw_stats) */
 
-/* One line per draw while psp_gx_trace_frame is set (the L+R diagnostic). */
-static void trace_draw(const char *kind, int ge_prim, const GeVertex *v, int count, const DrawKey *k) {
-    f32 x0 = 1e30f, x1 = -1e30f, y0 = 1e30f, y1 = -1e30f, u0 = 1e30f, u1 = -1e30f, v0 = 1e30f, v1 = -1e30f;
-    int i;
-    for (i = 0; i < count; i++) {
-        f32 w = v[i].z != 0.0f ? v[i].z : 1.0f;
-        f32 x = v[i].x / w, y = v[i].y / w;
-        x0 = x < x0 ? x : x0, x1 = x > x1 ? x : x1;
-        y0 = y < y0 ? y : y0, y1 = y > y1 ? y : y1;
-        u0 = v[i].u < u0 ? v[i].u : u0, u1 = v[i].u > u1 ? v[i].u : u1;
-        v0 = v[i].v < v0 ? v[i].v : v0, v1 = v[i].v > v1 ? v[i].v : v1;
-    }
-    OSReport("trace: %s prim %d n %d tex %d img %08x fmt %02x tlut %u tfx %d lit %d col %08x xy %.0f..%.0f %.0f..%.0f "
-             "uv %.3f..%.3f %.3f..%.3f z %.3f\n",
-             kind, ge_prim, count, k->textured, (unsigned)k->texture[0], (unsigned)(k->texture[2] & 0xFF),
-             (unsigned)k->texture[4], k->tfx, k->lit, count > 0 ? (unsigned)v[0].color : 0u, (double)x0, (double)x1,
-             (double)y0, (double)y1, (double)u0, (double)u1, (double)v0, (double)v1, count > 0 ? (double)v[0].z : 0.0);
-}
-
-static void debug_before_draw(void) {
-    if (psp_gx_debug_mode == 1) {
-        sceKernelDcacheWritebackAll();
-    } else if (psp_gx_debug_mode == 3) {
-        sceGuTexFlush();
-        sceGuTexSync();
-    }
-}
-
 void psp_gx_flush_batch(void) {
     if (!batch.valid) {
         return;
     }
     batch.valid = 0;
     sceKernelDcacheWritebackRange(batch.start, (u32)batch.count * sizeof(GeVertex));
-    debug_before_draw();
     sceGuDrawArray(batch.ge_prim, GE_VERTEX_TYPE, batch.count, NULL, batch.start);
     frame_draws++;
-    if (psp_gx_trace_frame) {
-        trace_draw("batch", batch.ge_prim, batch.start, batch.count, &batch.key);
-    }
-    if (psp_gx_dump_pending && batch.count == 12 && batch.key.texture[4] == PSP_GX_DUMP_TLUT) { /* the status panel */
-        int i;
-        OSReport("GE dump: draw of %d vertices\n", batch.count);
-        for (i = 0; i < batch.count && i < 8; i++) {
-            const GeVertex *v = batch.start + i;
-            OSReport("GE dump:   colour %08x uv %f %f pos %f %f %f\n", (unsigned)v->color, (double)v->u, (double)v->v,
-                     (double)v->x, (double)v->y, (double)v->z);
-        }
-        {
-            static GeVertex copy[64] __attribute__((aligned(64)));
-            int n = batch.count < 64 ? batch.count : 64, prim = batch.ge_prim;
-            memcpy(copy, batch.start, (size_t)n * sizeof(GeVertex));
-            sceKernelDcacheWritebackRange(copy, sizeof(copy));
-            psp_gx_dump_ge_state();
-            psp_gx_replay_test(copy, n, prim, GE_VERTEX_TYPE);
-        }
-        psp_gx_selftest_bound();
-    }
 }
 
 void psp_gx_draw_stats(u32 *draws, u32 *prims) {
@@ -1047,11 +997,6 @@ static void draw_collected(void) {
         }
         sceGuDrawArray(ge_prim, GE_VERTEX_TYPE, prim.out_count, NULL, prim.out);
         frame_draws++;
-        if (psp_gx_trace_frame) {
-            DrawKey k;
-            draw_key(&k, has_normals);
-            trace_draw("strip", ge_prim, prim.out, prim.out_count, &k);
-        }
         if (prim.matrix_per_vertex) {
             GXSetCurrentMtx((u32)current_mtx * 3);
         }
@@ -1343,9 +1288,7 @@ static void call_ge_list(PspGeList *h) {
     if ((state & 1) && (h->flags & GE_LIST_TEXTURE)) {
         ge_list_texture(h);
     }
-    debug_before_draw();
     sceGuCallList((const u8 *)h + h->list_offset);
-
     /* The blocks hold no state of their own: only ge_list_material's
      * lighting change makes apply_state's record stale. */
     if (lighting_changed) {

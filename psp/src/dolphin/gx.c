@@ -17,7 +17,6 @@
 #include <malloc.h>
 #include <string.h>
 
-#include <pspctrl.h>
 #include <pspdisplay.h>
 #include <pspge.h>
 #include <pspgu.h>
@@ -61,58 +60,6 @@ static u8 *vertex_ring;
 static u32 vertex_used;
 
 u32 psp_gx_state_epoch;
-int psp_gx_debug_mode;
-/* No periodic perf/prof/mem reports while diagnosing: set by a debug mode
- * other than 0 and, for the rest of the session, by the first L+R. */
-int psp_gx_reports_quiet;
-int psp_gx_dump_armed, psp_gx_dump_pending;
-int psp_gx_trace_frame;
-static int trace_next;
-static void flush_list(const char *why);
-
-/* Draws the list so far, then logs every GE register as the GE left it. */
-void psp_gx_dump_ge_state(void) {
-    int i;
-    psp_gx_dump_pending = 0;
-    flush_list("GE state dump");
-    OSReport("GE dump (debug mode %d):\n", psp_gx_debug_mode);
-    for (i = 0; i < 256; i += 8) {
-        OSReport("GE %02x: %06x %06x %06x %06x %06x %06x %06x %06x\n", i, sceGeGetCmd(i) & 0xFFFFFF,
-                 sceGeGetCmd(i + 1) & 0xFFFFFF, sceGeGetCmd(i + 2) & 0xFFFFFF, sceGeGetCmd(i + 3) & 0xFFFFFF,
-                 sceGeGetCmd(i + 4) & 0xFFFFFF, sceGeGetCmd(i + 5) & 0xFFFFFF, sceGeGetCmd(i + 6) & 0xFFFFFF,
-                 sceGeGetCmd(i + 7) & 0xFFFFFF);
-    }
-}
-
-static void debug_mode_input(void) {
-    static const char *const names[7] = {"off", "cache writeback before draws", "palettes as 8888",
-                                         "texture flush and rebind before draws", "texture flush before palette loads",
-                                         "GE idle before palette loads", "palette load last in the texture setup"};
-    static int held, dump_held;
-    SceCtrlData ctrl;
-    const unsigned combo = PSP_CTRL_LTRIGGER | PSP_CTRL_RTRIGGER | PSP_CTRL_SELECT;
-    const unsigned dump_combo = PSP_CTRL_LTRIGGER | PSP_CTRL_RTRIGGER;
-    int down;
-    if (sceCtrlPeekBufferPositive(&ctrl, 1) < 0) {
-        return;
-    }
-    /* L+R alone (with SELECT it cycles the modes instead) */
-    down = (ctrl.Buttons & (dump_combo | PSP_CTRL_SELECT | PSP_CTRL_START)) == dump_combo;
-    if (down && !dump_held) {
-        trace_next = 1;
-        psp_gx_dump_armed = 1;
-        psp_gx_reports_quiet = 1;
-        OSReport("GX: tracing the draws of the next frame, GE dump at the next TLUT %d draw\n", PSP_GX_DUMP_TLUT);
-    }
-    dump_held = down;
-    down = (ctrl.Buttons & combo) == combo;
-    if (down && !held) {
-        psp_gx_debug_mode = (psp_gx_debug_mode + 1) % 7;
-        psp_gx_reports_quiet = 1;
-        OSReport("GX debug mode %d: %s\n", psp_gx_debug_mode, names[psp_gx_debug_mode]);
-    }
-    held = down;
-}
 /* The vblank count when the last frame was swapped: it shows from the next
  * vblank (swap_buffers). */
 static u32 psp_gx_swap_vcount;
@@ -171,11 +118,6 @@ static void swap_buffers(void) {
     queued_index = draw_index;
     draw_index = next;
     draw_buffer = (void *)frame_buffers[draw_index];
-}
-
-void psp_gx_drain(void) {
-    finish_list();
-    begin_list(); /* the vertex ring keeps its contents: queued draws still read them */
 }
 
 /* Draws what the list holds so far and starts it again, within the frame. */
@@ -307,9 +249,7 @@ static void frame_report(void) {
         worst = dt > worst ? dt : worst;
         draws_total += draws;
         prims_total += prims;
-        if (++count == REPORT_FRAMES && psp_gx_reports_quiet) {
-            total = worst = count = draws_total = prims_total = 0;
-        } else if (count == REPORT_FRAMES) {
+        if (++count == REPORT_FRAMES) {
             u32 avg = total / count;
             OSReport("perf: %u.%u fps (avg %u.%u ms, worst %u.%u ms), %u draws / %u primitives a frame\n",
                      avg ? 1000000u / avg : 0, avg ? (10000000u / avg) % 10 : 0, avg / 1000, avg / 100 % 10,
@@ -342,19 +282,6 @@ void GXCopyDisp(void *dest, GXBool clear) {
     list_index ^= 1;
     vertex_used = 0;
     begin_list();
-    if (psp_gx_trace_frame) {
-        OSReport("trace: frame end\n");
-        psp_gx_trace_frame = 0;
-    }
-    if (trace_next) {
-        trace_next = 0;
-        psp_gx_trace_frame = 1;
-        OSReport("trace: frame start (debug mode %d)\n", psp_gx_debug_mode);
-    }
-    debug_mode_input();
-    if (frames % 8 == 0) {
-        psp_gx_watch_memory();
-    }
     psp_card_frame();
     psp_memory_frame();
     psp_loading_frame();
@@ -407,179 +334,6 @@ void psp_gx_run_dialog(int (*step)(void *), void *context) {
     }
     vertex_used = 0;
     begin_list();
-}
-
-/* ---------------------------------------------------------------------------
- * Self-test (diagnostic): how the GE samples the bound 8-bit texture
- * ------------------------------------------------------------------------- */
-
-typedef struct {
-    u16 u, v;
-    s16 x, y, z;
-} TestVertex;
-
-static u16 rgb565_of_4444(u16 c) {
-    u32 r = (c & 15) * 17, g = ((c >> 4) & 15) * 17, b = ((c >> 8) & 15) * 17;
-    return (u16)((r >> 3) | (g >> 2) << 5 | (b >> 3) << 11);
-}
-
-/* The 8-bit index of texel (x, y) of a swizzled T8 texture (16-byte by
- * 8-row blocks). */
-static u8 swizzled_t8(const u8 *image, int width, int x, int y) {
-    return image[((y / 8) * (width / 16) + x / 16) * 128 + (y % 8) * 16 + x % 16];
-}
-
-void psp_gx_selftest_bound(void) {
-    static u16 clut_copy[256] __attribute__((aligned(64)));
-    static int counts[16][17]; /* expected index (0-15) x drawn index (0-15, 16 = other) */
-    const u8 *image;
-    const u16 *clut;
-    int width, height, entries, x, y, i, j, w, h;
-    TestVertex *v;
-    const u16 *fb;
-    if (!psp_gx_bound_t8(&image, &width, &height, &clut, &entries) || width > 512 || height > 512) {
-        OSReport("selftest: no 8-bit indexed texture bound\n");
-        return;
-    }
-    entries = entries > 256 ? 256 : entries;
-    memcpy(clut_copy, clut, (size_t)entries * 2);
-    sceKernelDcacheWritebackRange(clut_copy, sizeof(clut_copy));
-    w = width < 480 ? width : 480;
-    h = height < 272 ? height : 272;
-    flush_list("self-test");
-    sceGuDrawBufferList(GU_PSM_5650, (void *)DIALOG_BACKDROP_OFFSET, FRAME_STRIDE);
-    sceGuScissor(0, 0, PSP_SCREEN_WIDTH, PSP_SCREEN_HEIGHT);
-    sceGuDisable(GU_BLEND);
-    sceGuDisable(GU_ALPHA_TEST);
-    sceGuDisable(GU_DEPTH_TEST);
-    sceGuDisable(GU_FOG);
-    sceGuDisable(GU_LIGHTING);
-    sceGuDisable(GU_COLOR_TEST);
-    sceGuDisable(GU_DITHER);
-    sceGuEnable(GU_TEXTURE_2D);
-    sceGuTexFunc(GU_TFX_REPLACE, GU_TCC_RGBA);
-    sceGuTexFilter(GU_NEAREST, GU_NEAREST);
-    sceGuTexWrap(GU_CLAMP, GU_CLAMP);
-    sceGuClutMode(GU_PSM_4444, 0, 0xFF, 0);
-    sceGuClutLoad((entries * 2 + 31) / 32, clut_copy);
-    sceGuTexMode(GU_PSM_T8, 0, 0, 1);
-    sceGuTexImage(0, width, height, width, image);
-    sceGuTexFlush();
-    v = (TestVertex *)sceGuGetMemory(2 * sizeof(TestVertex));
-    v[0].u = 0, v[0].v = 0, v[0].x = 0, v[0].y = 0, v[0].z = 0;
-    v[1].u = (u16)w, v[1].v = (u16)h, v[1].x = (s16)w, v[1].y = (s16)h, v[1].z = 0;
-    sceGuDrawArray(GU_SPRITES, GU_TEXTURE_16BIT | GU_VERTEX_16BIT | GU_TRANSFORM_2D, 2, NULL, v);
-    finish_list();
-    fb = (const u16 *)((uaddr)vram(DIALOG_BACKDROP_OFFSET) | 0x40000000u);
-    memset(counts, 0, sizeof(counts));
-    for (y = 0; y < h; y += 3) {
-        for (x = 0; x < w; x += 3) {
-            u8 want = swizzled_t8(image, width, x, y);
-            u16 got = fb[y * FRAME_STRIDE + x];
-            int match = 16;
-            if (rgb565_of_4444(clut_copy[want]) == got) {
-                match = want < 16 ? want : 16;
-            } else {
-                for (j = 0; j < 16 && j < entries; j++) {
-                    if (rgb565_of_4444(clut_copy[j]) == got) {
-                        match = j;
-                        break;
-                    }
-                }
-            }
-            if (want < 16) {
-                counts[want][match]++;
-            }
-        }
-    }
-    OSReport("selftest: texture %p %dx%d, palette %p (%d entries)\n", image, width, height, clut, entries);
-    for (i = 0; i < 16; i++) {
-        int total = 0;
-        for (j = 0; j < 17; j++) {
-            total += counts[i][j];
-        }
-        if (total == 0) {
-            continue;
-        }
-        OSReport("selftest: index %2d (%4d texels) drawn as: 0:%d 1:%d 2:%d 3:%d 4:%d 5:%d 6:%d 7:%d 8+:%d other:%d\n", i,
-                 total, counts[i][0], counts[i][1], counts[i][2], counts[i][3], counts[i][4], counts[i][5], counts[i][6],
-                 counts[i][7],
-                 counts[i][8] + counts[i][9] + counts[i][10] + counts[i][11] + counts[i][12] + counts[i][13] +
-                     counts[i][14] + counts[i][15],
-                 counts[i][16]);
-    }
-    vertex_used = 0;
-    begin_list();
-    GXInvalidateTexAll(); /* the test bound its own texture and palette */
-}
-
-void psp_gx_replay_test(const void *vertices, int count, int prim, int vtype) {
-    static const char *const names[5] = {"as drawn", "+ texture cache flush", "+ palette reloaded from the game's address",
-                                         "+ palette reloaded from a fresh copy", "+ nearest, blending off, REPLACE"};
-    static u16 fresh[256] __attribute__((aligned(64)));
-    const void *game_clut = (const void *)((sceGeGetCmd(0xB0) & 0xFFFFFF) | ((sceGeGetCmd(0xB1) & 0x0F0000) << 8));
-    int game_blocks = (int)(sceGeGetCmd(0xC4) & 0x3F);
-    int variant;
-    memcpy(fresh, (const void *)((uaddr)game_clut | 0x40000000u), sizeof(fresh)); /* RAM as the GE sees it */
-    OSReport("replay: game palette %p, %d blocks; in RAM: %04x %04x %04x %04x %04x %04x\n", game_clut, game_blocks,
-             fresh[0], fresh[1], fresh[2], fresh[3], fresh[4], fresh[5]);
-    memcpy(fresh, game_clut, sizeof(fresh)); /* as the CPU sees it */
-    sceKernelDcacheWritebackRange(fresh, sizeof(fresh));
-    for (variant = 0; variant < 5; variant++) {
-        const u16 *fb = (const u16 *)((uaddr)vram(DIALOG_BACKDROP_OFFSET) | 0x40000000u);
-        u16 colour[12];
-        int hits[12], kinds = 0, other = 0, x0 = 999, x1 = -1, y0 = 999, y1 = -1, x, y, i;
-        sceGuDrawBufferList(GU_PSM_5650, (void *)DIALOG_BACKDROP_OFFSET, FRAME_STRIDE);
-        sceGuClearColor(0);
-        sceGuClear(GU_COLOR_BUFFER_BIT);
-        if (variant == 1) {
-            sceGuTexFlush();
-        } else if (variant == 2) {
-            sceGuClutLoad(game_blocks, game_clut);
-        } else if (variant == 3) {
-            sceGuClutLoad(game_blocks, fresh);
-        } else if (variant == 4) {
-            sceGuTexFilter(GU_NEAREST, GU_NEAREST);
-            sceGuDisable(GU_BLEND);
-            sceGuTexFunc(GU_TFX_REPLACE, GU_TCC_RGBA);
-        }
-        sceGuDrawArray(prim, vtype, count, NULL, vertices);
-        finish_list();
-        for (y = 0; y < PSP_SCREEN_HEIGHT; y++) {
-            for (x = 0; x < PSP_SCREEN_WIDTH; x++) {
-                u16 c = fb[y * FRAME_STRIDE + x];
-                if (c == 0) {
-                    continue;
-                }
-                x0 = x < x0 ? x : x0, x1 = x > x1 ? x : x1;
-                y0 = y < y0 ? y : y0, y1 = y > y1 ? y : y1;
-                for (i = 0; i < kinds && colour[i] != c; i++) {
-                }
-                if (i < kinds) {
-                    hits[i]++;
-                } else if (kinds < 12) {
-                    colour[kinds] = c;
-                    hits[kinds++] = 1;
-                } else {
-                    other++;
-                }
-            }
-        }
-        OSReport("replay %d (%s): pixels in %d..%d x %d..%d, %d colours\n", variant, names[variant], x0, x1, y0, y1, kinds);
-        for (i = 0; i < kinds; i++) {
-            u16 c = colour[i];
-            if (hits[i] >= 4) {
-                OSReport("replay %d:   rgb %02x%02x%02x x %d\n", variant, (c & 31) << 3, ((c >> 5) & 63) << 2,
-                         ((c >> 11) & 31) << 3, hits[i]);
-            }
-        }
-        if (other) {
-            OSReport("replay %d:   other colours x %d\n", variant, other);
-        }
-        vertex_used = 0;
-        begin_list();
-    }
-    GXInvalidateTexAll();
 }
 
 /* Lists are drawn at GXCopyDisp, where the CPU waits for them. */

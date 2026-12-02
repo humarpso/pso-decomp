@@ -99,14 +99,9 @@ void psp_prof_add(const char *name, unsigned int us) {
     }
 }
 
-extern int psp_gx_reports_quiet; /* gx.c: no reports while diagnosing */
-
 static void report(void) {
     static Zone *order[MAX_ZONES];
     int i, n = 0, shown;
-    if (psp_gx_reports_quiet) {
-        return;
-    }
     printf("prof: %u frames, %u.%u ms a frame\n", frames, (unsigned)(frame_us / frames / 1000),
            (unsigned)(frame_us / frames / 100 % 10));
     printf("prof:    self   total   calls  zone (ms and calls a frame)\n");
