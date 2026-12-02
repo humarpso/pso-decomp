@@ -124,6 +124,12 @@ void report(const char *fmt, const char *arg) {
     }
 }
 
+void report_code(const char *fmt, const char *arg, int code) {
+    char message[256];
+    snprintf(message, sizeof(message), fmt, arg, (unsigned)code);
+    printf("mp3_stream: %s\n", message);
+}
+
 // Interrupts off only around a few loads and stores between the game's thread
 // and the player's; nothing blocks inside.
 struct Lock {
@@ -318,6 +324,7 @@ bool play_source(Player *p, const Source *src, u32 generation, int *fill) {
     s32 end = info.skip + (loops ? info.loop_end : info.samples);
     SceInt32 h = open_decoder(p, fd, &info, 0);
     bool ok = h >= 0;
+    int restarts = 0; // loop restarts since the last decoded frame
     if (!ok) {
         report("no MP3 decoder for %s", src->path);
     }
@@ -332,9 +339,24 @@ bool play_source(Player *p, const Source *src, u32 generation, int *fill) {
         psp_prof_add("music thread: MP3 read and decode", psp_prof_now() - decode_start);
 #endif
         if (bytes <= 0) {
-            break; // the end of the frames
-        }
+            if (!loops) {
+                if (bytes < 0) {
+                    report_code("decoding %s failed (%08x)", src->path, bytes);
+                }
+                break; // the end of the frames
+            }
+            // A looping stream never ends: an error (a slow read leaves the
+            // decoder without data) or frames that run out before the loop
+            // end go back to the loop start, as the end of the loop would.
+            report_code("%s stopped decoding (%08x); back to the loop start", src->path, bytes);
+            if (++restarts > 5) {
+                ok = false; // nothing decodes at all
+                break;
+            }
+            position = end;
+        } else {
         int count = bytes / 4;
+        restarts = 0;
         int from = begin > position ? begin - position : 0;
         int to = end - position < count ? end - position : count;
         if (to > from && !put_samples(p, generation, pcm + from * 2, to - from, fill)) {
@@ -342,14 +364,24 @@ bool play_source(Player *p, const Source *src, u32 generation, int *fill) {
             break;
         }
         position += count;
+        }
         if (position >= end) {
             if (!loops) {
                 break;
             }
             // Back to the loop start: decoding restarts a few frames earlier.
+            // The handle can be briefly unavailable (the PSP has two, and a
+            // crossfade holds both): try again for a while before giving up.
             sceMp3ReleaseMp3Handle(h);
-            h = open_decoder(p, fd, &info, (u32)info.loop_offset);
+            h = -1;
+            for (int attempt = 0; attempt < 20 && h < 0 && p->generation == generation && !p->quit; attempt++) {
+                h = open_decoder(p, fd, &info, (u32)info.loop_offset);
+                if (h < 0) {
+                    sceKernelDelayThread(50000);
+                }
+            }
             if (h < 0) {
+                report_code("cannot restart %s at its loop start (%08x)", src->path, h);
                 ok = false;
                 break;
             }
