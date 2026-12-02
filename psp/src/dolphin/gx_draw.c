@@ -682,7 +682,7 @@ static int apply_state(int has_normals) {
         sent.epoch = psp_gx_state_epoch;
         sent.textured = sent.tfx = sent.lit = sent.light_mask = -1;
     }
-    if (psp_gx_experiment != 3 && tev_uses_texture(st, &tfx) && psp_gx_bind_texture(st->map)) {
+    if (psp_gx_experiment != 5 && tev_uses_texture(st, &tfx) && psp_gx_bind_texture(st->map)) {
         textured = 1;
         if (sent.textured != 1) {
             sceGuEnable(GU_TEXTURE_2D);
@@ -695,9 +695,12 @@ static int apply_state(int has_normals) {
         sceGuDisable(GU_TEXTURE_2D);
     }
     sent.textured = textured;
-    if (psp_gx_experiment != 4 && psp_gx_channel.num_chans > 0 && psp_gx_channel.lighting && has_normals) {
+    if (psp_gx_channel.num_chans > 0 && psp_gx_channel.lighting && has_normals) {
         lit = 1;
         mask = psp_gx_channel.light_mask & 15;
+        if (psp_gx_experiment == 4) {
+            mask &= mask & -mask; /* the lowest one only */
+        }
         if (sent.lit != 1) {
             sceGuEnable(GU_LIGHTING);
         }
@@ -1671,7 +1674,7 @@ void GXSetBlendMode(GXBlendMode type, GXBlendFactor src_factor, GXBlendFactor ds
     last = key;
     last_epoch = psp_gx_state_epoch;
     psp_gx_flush_batch();
-    if (type == GX_BM_NONE || type == GX_BM_LOGIC || psp_gx_experiment == 5) {
+    if (type == GX_BM_NONE || type == GX_BM_LOGIC) {
         sceGuDisable(GU_BLEND);
         return;
     }

@@ -315,10 +315,20 @@ static void bind(const PspTexObj *t) {
         const GxlLevel *l = &layout.level[i];
         sceGuTexImage(i, (int)l->width, (int)l->height, (int)l->bufw, (u8 *)t->image + l->offset);
     }
-    sceGuTexFilter(psp_filter(t->min_filter), psp_filter(t->mag_filter));
+    {
+        int min = psp_filter(t->min_filter), mag = psp_filter(t->mag_filter);
+        if (psp_gx_experiment == 1) {
+            min = min == GU_LINEAR_MIPMAP_LINEAR ? GU_LINEAR_MIPMAP_NEAREST
+                  : min == GU_NEAREST_MIPMAP_LINEAR ? GU_NEAREST_MIPMAP_NEAREST : min;
+        } else if (psp_gx_experiment == 3) {
+            min = layout.levels > 1 ? GU_NEAREST_MIPMAP_NEAREST : GU_NEAREST;
+            mag = GU_NEAREST;
+        }
+        sceGuTexFilter(min, mag);
+    }
     sceGuTexWrap(psp_wrap(t->wrap_s), psp_wrap(t->wrap_t));
     if (layout.levels > 1) {
-        sceGuTexLevelMode(GU_TEXTURE_AUTO, t->lod_bias);
+        sceGuTexLevelMode(GU_TEXTURE_AUTO, t->lod_bias + (psp_gx_experiment == 2 ? 1.0f : 0.0f));
     }
     /* The palette last, after the texture's setup (its cache flush among
      * it): loaded before it, the palette a real PSP ends up with is garbled

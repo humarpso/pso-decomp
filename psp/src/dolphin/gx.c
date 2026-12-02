@@ -64,8 +64,8 @@ u32 psp_gx_state_epoch;
 int psp_gx_experiment;
 
 static void experiment_input(void) {
-    static const char *const names[7] = {"none", "GE kicked after every draw", "GE kicked every 8 KB", "no texturing",
-                                         "no lighting", "no blending", "no converted-model draws on the GE"};
+    static const char *const names[7] = {"none", "nearest mip instead of trilinear", "LOD bias +1", "nearest filtering",
+                                         "at most one light", "no texturing", "no converted-model draws on the GE"};
     static int held;
     SceCtrlData ctrl;
     int down;
@@ -76,6 +76,7 @@ static void experiment_input(void) {
     if (down && !held) {
         psp_gx_experiment = (psp_gx_experiment + 1) % 7;
         OSReport("GX experiment %d: %s\n", psp_gx_experiment, names[psp_gx_experiment]);
+        GXInvalidateTexAll(); /* the texture settings again with the new mode */
     }
     held = down;
 }
@@ -102,8 +103,7 @@ static const u8 *kicked;
 int __real_sceGeListUpdateStallAddr(int qid, void *stall);
 int __wrap_sceGeListUpdateStallAddr(int qid, void *stall) {
     const u8 *p = (const u8 *)stall;
-    u32 kick_bytes = psp_gx_experiment == 1 ? 0 : psp_gx_experiment == 2 ? (8u << 10) : KICK_BYTES;
-    if (!kick_force && kicked != NULL && p >= kicked && (u32)(p - kicked) < kick_bytes) {
+    if (!kick_force && kicked != NULL && p >= kicked && (u32)(p - kicked) < KICK_BYTES) {
         return 0;
     }
     kicked = p;
