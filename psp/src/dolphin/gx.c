@@ -502,6 +502,64 @@ void psp_gx_selftest_bound(void) {
     GXInvalidateTexAll(); /* the test bound its own texture and palette */
 }
 
+void psp_gx_replay_test(const void *vertices, int count, int prim, int vtype) {
+    static const char *const names[4] = {"as drawn", "nearest filter", "+ blending off", "+ REPLACE"};
+    int variant;
+    for (variant = 0; variant < 4; variant++) {
+        const u16 *fb = (const u16 *)((uaddr)vram(DIALOG_BACKDROP_OFFSET) | 0x40000000u);
+        u16 colour[12];
+        int hits[12], kinds = 0, other = 0, x0 = 999, x1 = -1, y0 = 999, y1 = -1, x, y, i;
+        sceGuDrawBufferList(GU_PSM_5650, (void *)DIALOG_BACKDROP_OFFSET, FRAME_STRIDE);
+        sceGuClearColor(0);
+        sceGuClear(GU_COLOR_BUFFER_BIT);
+        if (variant >= 1) {
+            sceGuTexFilter(GU_NEAREST, GU_NEAREST);
+        }
+        if (variant >= 2) {
+            sceGuDisable(GU_BLEND);
+        }
+        if (variant >= 3) {
+            sceGuTexFunc(GU_TFX_REPLACE, GU_TCC_RGBA);
+        }
+        sceGuDrawArray(prim, vtype, count, NULL, vertices);
+        finish_list();
+        for (y = 0; y < PSP_SCREEN_HEIGHT; y++) {
+            for (x = 0; x < PSP_SCREEN_WIDTH; x++) {
+                u16 c = fb[y * FRAME_STRIDE + x];
+                if (c == 0) {
+                    continue;
+                }
+                x0 = x < x0 ? x : x0, x1 = x > x1 ? x : x1;
+                y0 = y < y0 ? y : y0, y1 = y > y1 ? y : y1;
+                for (i = 0; i < kinds && colour[i] != c; i++) {
+                }
+                if (i < kinds) {
+                    hits[i]++;
+                } else if (kinds < 12) {
+                    colour[kinds] = c;
+                    hits[kinds++] = 1;
+                } else {
+                    other++;
+                }
+            }
+        }
+        OSReport("replay %d (%s): pixels in %d..%d x %d..%d, %d colours\n", variant, names[variant], x0, x1, y0, y1, kinds);
+        for (i = 0; i < kinds; i++) {
+            u16 c = colour[i];
+            if (hits[i] >= 4) {
+                OSReport("replay %d:   rgb %02x%02x%02x x %d\n", variant, (c & 31) << 3, ((c >> 5) & 63) << 2,
+                         ((c >> 11) & 31) << 3, hits[i]);
+            }
+        }
+        if (other) {
+            OSReport("replay %d:   other colours x %d\n", variant, other);
+        }
+        vertex_used = 0;
+        begin_list();
+    }
+    GXInvalidateTexAll();
+}
+
 /* Lists are drawn at GXCopyDisp, where the CPU waits for them. */
 void GXDrawDone(void) {
 }

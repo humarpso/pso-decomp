@@ -89,5 +89,9 @@ int psp_gx_bound_t8(const u8 **image, int *width, int *height, const u16 **clut,
 /* gx.c: draws that texture one texel a pixel into spare VRAM, reads it back
  * and logs which palette entry each sampled texel came out as. */
 void psp_gx_selftest_bound(void);
+/* gx.c: draws `count` vertices again into spare VRAM (cleared to black)
+ * with the GE state as it is, then with nearest filtering, blending off and
+ * REPLACE in turn, and logs the colours each produced. */
+void psp_gx_replay_test(const void *vertices, int count, int prim, int vtype);
 
 #endif

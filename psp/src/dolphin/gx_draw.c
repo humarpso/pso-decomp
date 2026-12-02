@@ -817,7 +817,14 @@ void psp_gx_flush_batch(void) {
             OSReport("GE dump:   colour %08x uv %f %f pos %f %f %f\n", (unsigned)v->color, (double)v->u, (double)v->v,
                      (double)v->x, (double)v->y, (double)v->z);
         }
-        psp_gx_dump_ge_state();
+        {
+            static GeVertex copy[64] __attribute__((aligned(64)));
+            int n = batch.count < 64 ? batch.count : 64, prim = batch.ge_prim;
+            memcpy(copy, batch.start, (size_t)n * sizeof(GeVertex));
+            sceKernelDcacheWritebackRange(copy, sizeof(copy));
+            psp_gx_dump_ge_state();
+            psp_gx_replay_test(copy, n, prim, GE_VERTEX_TYPE);
+        }
         psp_gx_selftest_bound();
     }
 }
