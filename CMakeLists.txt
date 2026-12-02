@@ -347,6 +347,9 @@ add_custom_target(pack DEPENDS pack_exe pack_data)
 add_custom_target(iso
     COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/psp/tools/mkiso.py"
             "${PSO_PACK_DIR}" "${PSO_ISO_PATH}" --volume-id "${PSO_DISC_ID}"
+            # PSPLink's copy of the game: an extra (lowercase) name next to
+            # the boot files kept firmware from starting the image (80010002).
+            --exclude PSP_GAME/SYSDIR/pso.prx
     DEPENDS pack "${CMAKE_CURRENT_SOURCE_DIR}/psp/tools/mkiso.py"
     COMMENT "Writing ${PSO_ISO_PATH}"
     VERBATIM)

@@ -79,10 +79,10 @@ class Node:
         return b
 
 
-def scan(root: Path) -> Node:
+def scan(root: Path, exclude: set[str]) -> Node:
     def walk(node: Node) -> None:
         for p in sorted(node.path.iterdir(), key=lambda p: p.name.encode("ascii")):
-            if p.name.startswith("."):
+            if p.name.startswith(".") or p.relative_to(root).as_posix() in exclude:
                 continue
             try:
                 p.name.encode("ascii")
@@ -168,8 +168,8 @@ def sectors(n: int) -> int:
     return (n + SECTOR - 1) // SECTOR
 
 
-def build(root_dir: Path, out: Path, volume_id: str) -> None:
-    root = scan(root_dir)
+def build(root_dir: Path, out: Path, volume_id: str, exclude: set[str] = frozenset()) -> None:
+    root = scan(root_dir, set(exclude))
     dirs = directories(root)
     files = files_in_disc_order(root)
     for required in ("UMD_DATA.BIN", "PSP_GAME/PARAM.SFO", "PSP_GAME/SYSDIR/EBOOT.BIN"):
@@ -252,8 +252,10 @@ def main() -> None:
     ap.add_argument("root", type=Path, help="the UMD contents (pack/psp)")
     ap.add_argument("output", type=Path, help="the ISO to write")
     ap.add_argument("--volume-id", default="PSP GAME", help="volume identifier, e.g. the disc ID")
+    ap.add_argument("--exclude", action="append", default=[],
+                    help="a path under root to leave out of the image (repeatable)")
     args = ap.parse_args()
-    build(args.root, args.output, args.volume_id.upper())
+    build(args.root, args.output, args.volume_id.upper(), set(args.exclude))
 
 
 if __name__ == "__main__":
