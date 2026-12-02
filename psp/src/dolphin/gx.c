@@ -349,10 +349,35 @@ void GXSetViewport(f32 left, f32 top, f32 wd, f32 ht, f32 nearz, f32 farz) {
     sceGuDepthRange((int)(nearz * 65535.0f), (int)(farz * 65535.0f));
 }
 
+/* GX tests the scissor box against screen positions plus this offset: the
+ * radar map sets its box around the screen's centre and the offset moves it
+ * to the map's corner. */
+static s32 scissor_offset[2];
+static u32 scissor_box[4] = {0, 0, 640, 480};
+
+void GXSetScissor(u32 left, u32 top, u32 wd, u32 ht);
+
+void GXSetScissorBoxOffset(s32 x_off, s32 y_off) {
+    if (x_off == scissor_offset[0] && y_off == scissor_offset[1]) {
+        return;
+    }
+    scissor_offset[0] = x_off;
+    scissor_offset[1] = y_off;
+    GXSetScissor(scissor_box[0], scissor_box[1], scissor_box[2], scissor_box[3]);
+}
+
 void GXSetScissor(u32 left, u32 top, u32 wd, u32 ht) {
-    int x0 = (int)(left * PSP_SCALE_X), y0 = (int)(top * PSP_SCALE_Y);
-    int x1 = (int)((left + wd) * PSP_SCALE_X + 0.5f), y1 = (int)((top + ht) * PSP_SCALE_Y + 0.5f);
+    f32 sx = (f32)((s32)left - scissor_offset[0]), sy = (f32)((s32)top - scissor_offset[1]);
+    int x0 = (int)(sx * PSP_SCALE_X), y0 = (int)(sy * PSP_SCALE_Y);
+    int x1 = (int)((sx + wd) * PSP_SCALE_X + 0.5f), y1 = (int)((sy + ht) * PSP_SCALE_Y + 0.5f);
     static int last[4] = {-1, -1, -1, -1};
+    scissor_box[0] = left, scissor_box[1] = top, scissor_box[2] = wd, scissor_box[3] = ht;
+    if (x0 < 0) {
+        x0 = 0;
+    }
+    if (y0 < 0) {
+        y0 = 0;
+    }
     static u32 last_epoch;
     if (last_epoch == psp_gx_state_epoch && last[0] == x0 && last[1] == y0 && last[2] == x1 && last[3] == y1) {
         return;

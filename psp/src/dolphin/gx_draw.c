@@ -1407,10 +1407,6 @@ void GXSetLineWidth(u8 width, GXTexOffset texOffsets) {
     (void)texOffsets;
 }
 
-void GXSetScissorBoxOffset(s32 x_off, s32 y_off) {
-    (void)x_off;
-    (void)y_off;
-}
 
 void GXInitFogAdjTable(GXFogAdjTable *table, u16 width, f32 projmtx[4][4]) {
     (void)table;
