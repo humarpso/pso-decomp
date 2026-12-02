@@ -581,16 +581,82 @@ static int tev_uses_texture(const TevStage *st, int *tfx) {
     return 1;
 }
 
+/* The material and texture-mapping state last sent to the GE, so draws
+ * (hundreds of converted-model lists a frame) send only what changes. A new
+ * list (psp_gx_state_epoch) makes it unknown again. */
+static struct {
+    u32 epoch;
+    s8 valid, cm_known, mat_known, amb_known, map_known, map_coords;
+    int color_material;
+    u32 material, ambient;
+    f32 su, sv, ou, ov;
+} ge_sent;
+
+static void ge_sent_check(void) {
+    if (!ge_sent.valid || ge_sent.epoch != psp_gx_state_epoch) {
+        memset(&ge_sent, 0, sizeof(ge_sent));
+        ge_sent.valid = 1;
+        ge_sent.epoch = psp_gx_state_epoch;
+    }
+}
+
+static void send_color_material(int cm) {
+    ge_sent_check();
+    if (!ge_sent.cm_known || ge_sent.color_material != cm) {
+        sceGuColorMaterial(cm);
+        ge_sent.color_material = cm;
+        ge_sent.cm_known = 1;
+    }
+}
+
+static void send_material(u32 color) {
+    ge_sent_check();
+    if (!ge_sent.mat_known || ge_sent.material != color) {
+        sceGuMaterial(GU_AMBIENT | GU_DIFFUSE, color);
+        ge_sent.material = color;
+        ge_sent.mat_known = 1;
+    }
+}
+
+void psp_gx_send_ambient(u32 color) {
+    ge_sent_check();
+    if (!ge_sent.amb_known || ge_sent.ambient != color) {
+        sceGuAmbient(color);
+        ge_sent.ambient = color;
+        ge_sent.amb_known = 1;
+    }
+}
+
+/* Texture coordinates as given, scaled and offset. */
+static void send_tex_coords(f32 su, f32 sv, f32 ou, f32 ov) {
+    int force;
+    ge_sent_check();
+    force = !ge_sent.map_known;
+    if (force || !ge_sent.map_coords) {
+        sceGuTexMapMode(GU_TEXTURE_COORDS, 0, 0);
+        ge_sent.map_known = 1;
+        ge_sent.map_coords = 1;
+    }
+    if (force || ge_sent.su != su || ge_sent.sv != sv) {
+        sceGuTexScale(su, sv);
+        ge_sent.su = su;
+        ge_sent.sv = sv;
+    }
+    if (force || ge_sent.ou != ou || ge_sent.ov != ov) {
+        sceGuTexOffset(ou, ov);
+        ge_sent.ou = ou;
+        ge_sent.ov = ov;
+    }
+}
+
 static void restore_cpu_state(void) {
     if (ge_texture_state_dirty) {
-        sceGuTexMapMode(GU_TEXTURE_COORDS, 0, 0);
-        sceGuTexScale(1.0f, 1.0f);
-        sceGuTexOffset(0.0f, 0.0f);
+        send_tex_coords(1.0f, 1.0f, 0.0f, 0.0f);
         ge_texture_state_dirty = 0;
     }
     if (ge_material_state_dirty) {
-        sceGuColorMaterial(GU_AMBIENT | GU_DIFFUSE);
-        sceGuAmbient(psp_gx_color(psp_gx_channel.amb_color));
+        send_color_material(GU_AMBIENT | GU_DIFFUSE);
+        psp_gx_send_ambient(psp_gx_color(psp_gx_channel.amb_color));
         ge_material_state_dirty = 0;
     }
 }
@@ -1123,8 +1189,8 @@ static int ge_list_material(int has_color, int lit) {
         return 0;
     }
     color = psp_gx_channel.num_chans > 0 ? psp_gx_color(psp_gx_channel.mat_color) : 0xFFFFFFFFu;
-    sceGuColorMaterial(0);
-    sceGuMaterial(GU_AMBIENT | GU_DIFFUSE, color);
+    send_color_material(0);
+    send_material(color);
     ge_material_state_dirty = 1;
     if (has_color && !lit) {
         int i;
@@ -1132,7 +1198,7 @@ static int ge_list_material(int has_color, int lit) {
         for (i = 0; i < 4; i++) {
             sceGuDisable(GU_LIGHT0 + i);
         }
-        sceGuAmbient(0xFFFFFFFFu);
+        psp_gx_send_ambient(0xFFFFFFFFu);
         return 1;
     }
     return 0;
@@ -1162,9 +1228,7 @@ static void ge_list_texture(const PspGeList *h) {
     ge_texture_state_dirty = 1;
     if (num_texgens == 0 || (g->src == GX_TG_TEX0 && !has_matrix) ||
         (g->src != GX_TG_TEX0 && g->src != GX_TG_NRM && g->src != GX_TG_POS) || (!has_matrix && g->src != GX_TG_TEX0)) {
-        sceGuTexMapMode(GU_TEXTURE_COORDS, 0, 0);
-        sceGuTexScale(scale, scale);
-        sceGuTexOffset(off_u, off_v);
+        send_tex_coords(scale, scale, off_u, off_v);
         return;
     }
     m = tex_mtx[(g->mtx - GX_TEXMTX0) / 3];
@@ -1189,6 +1253,9 @@ static void ge_list_texture(const PspGeList *h) {
     t.w.w = 1.0f;
     sceGuSetMatrix(GU_TEXTURE, &t);
     sceGuTexMapMode(GU_TEXTURE_MATRIX, 0, 0);
+    ge_sent_check();
+    ge_sent.map_known = 1;
+    ge_sent.map_coords = 0;
     sceGuTexProjMapMode(g->src == GX_TG_TEX0 ? GU_UV : g->src == GX_TG_NRM ? GU_NORMAL : GU_POSITION);
 }
 

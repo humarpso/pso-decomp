@@ -94,7 +94,7 @@ void GXSetChanAmbColor(GXChannelID chan, GXColor amb_color) {
         psp_gx_channel.amb_color = amb_color;
     }
     psp_gx_flush_batch();
-    sceGuAmbient(psp_gx_color(psp_gx_channel.amb_color));
+    psp_gx_send_ambient(psp_gx_color(psp_gx_channel.amb_color));
 }
 
 void GXSetChanMatColor(GXChannelID chan, GXColor mat_color) {
