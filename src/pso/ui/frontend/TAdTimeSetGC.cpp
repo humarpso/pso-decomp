@@ -245,9 +245,9 @@ void TAdTimeSetGC::report_card_status() {
         }
 #ifdef __PSP__
         // No "is this date right?" check on the PSP (its clock is the
-        // system's): straight on, as when the date is confirmed.
-        skip_apply_options = 1;
-        change_state(24);
+        // system's): straight on, as when the date is confirmed (run_state_16's
+        // answer 1; answer 0 resets into the GameCube's menu to set the clock).
+        change_state(12);
         return;
 #endif
         change_state(16);
