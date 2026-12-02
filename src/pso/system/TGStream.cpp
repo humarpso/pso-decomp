@@ -1,4 +1,7 @@
 #include <string.h>
+#ifdef __PSP__
+#include <dolphin/os.h>
+#endif
 #include "pso/audio/Adxf.h"
 #include "pso/system/ResourceFile.h"
 #include "pso/system/TGStream.h"
@@ -94,7 +97,23 @@ const char *ep2_multi_area_gsl_filename_table[13] = {
     jungle01_multi_gsl_path, jungle02_multi_gsl_path, jungle03_multi_gsl_path, jungle04_multi_gsl_path, jungle05_multi_gsl_path, seabed01_multi_gsl_path, seabed02_multi_gsl_path, empty_gsl_path, empty_gsl_path, empty_gsl_path, empty_gsl_path, jungle06_gsl_path, jungle07_gsl_path
 };
 
+#ifdef __PSP__
+// A file name the caller got wrong (seen: a float where the name should be)
+// is reported with the caller's address and read as no file at all.
+const char *psp_checked_file_name(const char *name, void *caller) {
+    u32 p = (u32)name;
+    if (p >= 0x08800000 && p < 0x0A000000) {
+        return name;
+    }
+    OSReport("TGStream: bad file name pointer %p from %p; no file\n", name, caller);
+    return empty_gsl_path;
+}
+#endif
+
 s32 TGStream::get_resource_file_size(const char *filename) {
+#ifdef __PSP__
+    filename = psp_checked_file_name(filename, __builtin_return_address(0));
+#endif
     GslArchiveEntry *e = find_gsl_entry(filename, 0);
     if (e != NULL) {
         return e->file_size;
@@ -352,6 +371,9 @@ TGStream::TGStream(const char *file, s32 direct_read_mode) {
     adxf_handle = 0;
     archive_entry = NULL;
     TGStream::reset();
+#ifdef __PSP__
+    file = psp_checked_file_name(file, __builtin_return_address(0));
+#endif
     archive_entry = find_gsl_entry(file, 1);
     if (archive_entry != NULL) {
         adxf_handle = gsl_adxf_handle;

@@ -1371,7 +1371,13 @@ s32 read_disc_file_sectors(const char *filename, void *destination) {
     return TGStream::gsSctLoadFile(filename, (u8 *)destination);
 }
 
+#ifdef __PSP__
+const char *psp_checked_file_name(const char *name, void *caller); // TGStream.cpp
+#endif
 s32 get_resource_file_size(const char *filename) {
+#ifdef __PSP__
+    filename = psp_checked_file_name(filename, __builtin_return_address(0));
+#endif
     return TGStream::get_resource_file_size(filename);
 }
 
