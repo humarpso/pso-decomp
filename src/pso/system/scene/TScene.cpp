@@ -1048,6 +1048,15 @@ s32 load_texture_sequence_frame(void *task, SceneMaterialCycle *c) {
 
 void TScene::create_texture_wave_tasks(TObject *parent) {
     TextureWaveEntry *e = *texture_wave_resource;
+#ifdef __PSP__
+    // No texture waves on the PSP: each redraws a whole texture texel by
+    // texel on the CPU every frame (TTextureWave::distort_image) and loads
+    // it again. Their surfaces keep their texture as it is; scrolling
+    // texture coordinates are a different effect and stay.
+    (void)e;
+    (void)parent;
+    return;
+#endif
     do {
         new TEF_PvrWave(parent, e->image, e->displacement_map, e->texture_index);
         e++;
