@@ -2001,7 +2001,7 @@ static void defer_flush(void) {
 
 void psp_gx_defer_begin(void) {
     defer_flush();
-    defer_active = 1;
+    defer_active = psp_gx_experiment != 4;
 }
 
 void psp_gx_defer_end(void) {

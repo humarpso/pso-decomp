@@ -66,7 +66,7 @@ int psp_gx_experiment;
 
 static void experiment_input(void) {
     static const char *const names[4] = {"none", "no texturing", "no converted-model draws on the GE",
-                                         "textures drawn from RAM"};
+                                         "textures drawn from RAM", "scene draws not deferred"};
     static int held;
     SceCtrlData ctrl;
     int down;
@@ -75,7 +75,7 @@ static void experiment_input(void) {
     }
     down = (ctrl.Buttons & (PSP_CTRL_SELECT | PSP_CTRL_START | PSP_CTRL_LTRIGGER | PSP_CTRL_RTRIGGER)) == PSP_CTRL_SELECT;
     if (down && !held) {
-        psp_gx_experiment = (psp_gx_experiment + 1) % 4;
+        psp_gx_experiment = (psp_gx_experiment + 1) % 5;
         OSReport("GX experiment %d: %s\n", psp_gx_experiment, names[psp_gx_experiment]);
         GXInvalidateTexAll(); /* the texture settings again with the new mode */
     }

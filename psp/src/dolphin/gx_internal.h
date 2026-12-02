@@ -101,7 +101,8 @@ extern u32 psp_gx_state_gen;
 
 /* Performance experiments, cycled with SELECT (gx.c): 0 none, 1 no
  * texturing, 2 no converted-model draws on the GE (their CPU work stays),
- * 3 textures drawn from RAM (no VRAM copies). */
+ * 3 textures drawn from RAM (no VRAM copies), 4 the scene's draws not
+ * deferred and sorted. */
 extern int psp_gx_experiment;
 /* VRAM past the frame buffers and the depth buffer (gx.c: 4 x 272 KB),
  * for textures (gx_texture.c), and the GE frame count they age by. */
