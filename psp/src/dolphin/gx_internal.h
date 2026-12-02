@@ -79,6 +79,8 @@ void psp_gx_watch_memory(void);
 /* Diagnostic: L+R arms a dump of every GE register right after the
  * next draw with TLUT psp_gx_dump_tlut (the status panel's, 68). */
 extern int psp_gx_dump_armed, psp_gx_dump_pending;
+/* Diagnostic: L+R logs every 2D/immediate draw of the next frame. */
+extern int psp_gx_trace_frame;
 #define PSP_GX_DUMP_TLUT 68
 void psp_gx_dump_ge_state(void);
 

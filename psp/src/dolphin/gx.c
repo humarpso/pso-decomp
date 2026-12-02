@@ -63,6 +63,8 @@ static u32 vertex_used;
 u32 psp_gx_state_epoch;
 int psp_gx_debug_mode;
 int psp_gx_dump_armed, psp_gx_dump_pending;
+int psp_gx_trace_frame;
+static int trace_next;
 static void flush_list(const char *why);
 
 /* Draws the list so far, then logs every GE register as the GE left it. */
@@ -93,8 +95,8 @@ static void debug_mode_input(void) {
     /* L+R alone (with SELECT it cycles the modes instead) */
     down = (ctrl.Buttons & (dump_combo | PSP_CTRL_SELECT | PSP_CTRL_START)) == dump_combo;
     if (down && !dump_held) {
-        psp_gx_dump_armed = 1;
-        OSReport("GX: GE state dump armed (next draw with TLUT %d)\n", PSP_GX_DUMP_TLUT);
+        trace_next = 1;
+        OSReport("GX: tracing the draws of the next frame\n");
     }
     dump_held = down;
     down = (ctrl.Buttons & combo) == combo;
@@ -326,6 +328,15 @@ void GXCopyDisp(void *dest, GXBool clear) {
     list_index ^= 1;
     vertex_used = 0;
     begin_list();
+    if (psp_gx_trace_frame) {
+        OSReport("trace: frame end\n");
+        psp_gx_trace_frame = 0;
+    }
+    if (trace_next) {
+        trace_next = 0;
+        psp_gx_trace_frame = 1;
+        OSReport("trace: frame start (debug mode %d)\n", psp_gx_debug_mode);
+    }
     debug_mode_input();
     if (frames % 8 == 0) {
         psp_gx_watch_memory();
