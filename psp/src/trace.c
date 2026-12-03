@@ -25,6 +25,9 @@ extern char _ftext[]; /* the module's base: the start of its code */
 static unsigned int seen[SEEN_SLOTS];
 static unsigned int seen_count;
 static volatile unsigned int last_fn, last_site, calls;
+/* The same for the main thread alone (the screen overlay: the audio threads
+ * enter functions all the time and would hide where the game is). */
+static volatile unsigned int main_fn, main_site, main_calls;
 static volatile SceUID last_thread;
 static int watchdog_started;
 
@@ -99,6 +102,9 @@ NO_TRACE void __cyg_profile_func_enter(void *fn, void *site) {
     {
         unsigned int sp = (unsigned int)__builtin_frame_address(0);
         if (sp - main_stack_lo < main_stack_hi - main_stack_lo) {
+            main_fn = f;
+            main_site = (unsigned int)site;
+            main_calls++;
             if (shadow_depth < SHADOW_DEPTH) {
                 shadow_site[shadow_depth] = (unsigned int)site;
             }
@@ -121,12 +127,12 @@ NO_TRACE void __cyg_profile_func_exit(void *fn, void *site) {
 
 /* Up to n call sites (module offsets) of the main thread's innermost game
  * functions, innermost first; 0 when called from another thread. */
-/* The latest function entered (any thread), its call site and the entry
- * count: the loading spinner shows them on screen when the log goes quiet. */
+/* The latest function the main thread entered, its call site and the
+ * main thread's entry count: the loading spinner shows them on screen. */
 NO_TRACE void psp_trace_state(unsigned int *fn, unsigned int *site, unsigned int *count) {
-    *fn = offset(last_fn);
-    *site = offset(last_site);
-    *count = calls;
+    *fn = offset(main_fn);
+    *site = offset(main_site);
+    *count = main_calls;
 }
 
 NO_TRACE int psp_trace_callers(unsigned int *out, int n) {
