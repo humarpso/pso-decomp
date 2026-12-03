@@ -199,21 +199,21 @@ def _color(data: bytes, off: int, typ: str) -> int:
 
 # The GE culls a whole triangle when one of its corners lands far outside the
 # screen (more than 2048 pixels from the centre, after near clipping): a big
-# triangle near the camera (a stretch of ground under it) drops out and
-# leaves a hole as the camera moves. Floor triangles (facing up or down:
-# what lies under the camera) are cut until no edge is longer than this
-# (world units; the player is about 18 tall: 56, after 80 left holes), so what drops out is small and
-# off the screen's edge. Walls stay whole: cutting everything doubles
-# Pioneer 2's scene in memory.
+# triangle near the camera (a stretch of ground under it, a long wall beside
+# it) drops out and leaves a hole as the camera moves. Every triangle of an
+# area scene is cut until no edge is longer than this (world units; the
+# player is about 18 tall: 56, after 80 left holes), so what drops out is
+# small and off the screen's edge. Walls are cut too: their long side
+# triangles left holes as well.
 MAX_EDGE = 56.0
 MAX_CUTS = 4  # halvings of one triangle at most (sixteen pieces): some floors are huge
 _cutting = False
 
 
 @contextlib.contextmanager
-def cutting_floors(on: bool):
-    """Cuts big floor triangles in the blocks built inside the block (the
-    area scenes' models: map_*n.rel)."""
+def cutting_big_triangles(on: bool):
+    """Cuts big triangles in the blocks built inside the block (the area
+    scenes' models: map_*n.rel)."""
     global _cutting
     previous = _cutting
     _cutting = on
@@ -265,19 +265,8 @@ def _midpoint(a, b, frac: int):
     return m
 
 
-def _floor(tri) -> bool:
-    """Whether the triangle faces up or down more than sideways (ground: what
-    lies under the camera, where the holes show)."""
-    a, b, c = (t[ATTR_POS] for t in tri)
-    u = [b[i] - a[i] for i in range(3)]
-    v = [c[i] - a[i] for i in range(3)]
-    n = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
-    length = math.sqrt(sum(x * x for x in n))
-    return length > 0.0 and abs(n[1]) > 0.7 * length
-
-
 def _too_big(tri) -> bool:
-    return max(_edge(tri[0], tri[1]), _edge(tri[1], tri[2]), _edge(tri[2], tri[0])) > MAX_EDGE and _floor(tri)
+    return max(_edge(tri[0], tri[1]), _edge(tri[1], tri[2]), _edge(tri[2], tri[0])) > MAX_EDGE
 
 
 def _cut(tri, frac: int, out: list, depth: int = 0) -> None:

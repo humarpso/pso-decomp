@@ -633,7 +633,7 @@ def convert_rel(name: str, data: bytes, stats: dict | None = None) -> bytes | No
     image, pointers, root, extra = parse(data)
     b = Body(image, pointers)
     base = name.replace("\\", "/").split("/")[-1].lower()
-    with ginja.cutting_floors(base.startswith("map_") and base.endswith("n.rel")):
+    with ginja.cutting_big_triangles(base.startswith("map_") and base.endswith("n.rel")):
         result = walker(b, root)
     if stats is not None:
         stats["uncovered"] = [(o, n) for o, n in b.uncovered() if o not in b.pointers]
@@ -652,7 +652,7 @@ def convert_rel(name: str, data: bytes, stats: dict | None = None) -> bytes | No
 from ..core import Converted, Pending, converter  # noqa: E402
 
 
-@converter("rel", ["*.rel"], version=8)
+@converter("rel", ["*.rel"], version=9)
 def rel_file(rel: str, data: bytes):
     """REL data files: structures converted by family; a file whose walker
     leaves bytes unexplained stays pending (listing them) rather than half
