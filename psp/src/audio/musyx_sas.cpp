@@ -575,6 +575,8 @@ static u32 read_afs_table(SceUID fd, u32 *table, u32 max_entries) {
     return n;
 }
 
+void psp_umd_log(const char *format, ...);
+
 #define AFS_TABLE_MAX 256
 
 void psp_afs_file_sizes(const char *name, u32 *sizes, u32 count) {
@@ -584,6 +586,7 @@ void psp_afs_file_sizes(const char *name, u32 *sizes, u32 count) {
     SceUID fd;
     psp_dvd_path(name, path, sizeof(path));
     fd = sceIoOpen(path, PSP_O_RDONLY, 0);
+    psp_umd_log("psp_afs_file_sizes %s: 0x%08x", path, (unsigned)fd);
     if (fd < 0) {
         OSReport("psp_afs_file_sizes: cannot open %s\n", path);
         return;
@@ -607,6 +610,7 @@ s32 psp_afs_read_entry(const char *name, u32 index, void *buf, u32 size) {
     psp_loading_begin();
     psp_dvd_path(name, path, sizeof(path));
     fd = sceIoOpen(path, PSP_O_RDONLY, 0);
+    psp_umd_log("psp_afs_read_entry %s %u: 0x%08x", path, (unsigned)index, (unsigned)fd);
     if (fd < 0) {
         psp_loading_end();
         OSReport("psp_afs_read_entry: cannot open %s\n", path);

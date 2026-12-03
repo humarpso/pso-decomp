@@ -52,6 +52,7 @@ typedef struct {
 
 static PictureHeader picture;
 static unsigned int *picture_pixels; /* 0x00BBGGRR over black */
+void psp_umd_log(const char *format, ...);
 static unsigned int *compass_pixels; /* 0xAABBGGRR, colour times alpha */
 static int picture_tried;
 
@@ -63,6 +64,7 @@ static void load_picture(void) {
     picture_tried = 1;
     psp_dvd_path("PSP_LOADING.BIN", path, sizeof(path));
     fd = sceIoOpen(path, PSP_O_RDONLY, 0);
+    psp_umd_log("loading picture %s: 0x%08x", path, (unsigned)fd);
     if (fd < 0) {
         return;
     }
@@ -70,6 +72,7 @@ static void load_picture(void) {
         picture.version != 1 || picture.width <= 0 || picture.height <= 0 || picture.x < 0 || picture.y < 0 ||
         picture.x + picture.width > 480 || picture.y + picture.height > 272 || picture.compass_size == 0 ||
         picture.compass_size > 128) {
+        psp_umd_log("loading picture: bad header");
         sceIoClose(fd);
         return;
     }

@@ -14,6 +14,7 @@
 
 #include <pspiofilemgr.h>
 #include <pspumd.h>
+#include <stdarg.h>
 #include <pspkernel.h>
 #include <pspthreadman.h>
 
@@ -41,10 +42,95 @@ static char current_dir[MAX_PATH] = "/";
 /* Called from main() with the executable's path: the data is in the USRDIR
  * next to the SYSDIR the executable boots from (or next to the EBOOT.PBP). */
 static void load_buckets(void);
+static int bucketed_count = -1;
+
+/* Diagnostics of the UMD's files for hardware, where there is no PSPLink:
+ * lines appended to ms0:/PSO_UMD.TXT (when the data is on disc0:), each
+ * with the calling thread's name. */
+static int umd_log_on;
+
+void psp_umd_log(const char *format, ...) {
+    char line[512];
+    SceKernelThreadInfo info;
+    va_list args;
+    int n;
+    SceUID fd;
+    if (!umd_log_on) {
+        return;
+    }
+    memset(&info, 0, sizeof(info));
+    info.size = sizeof(info);
+    if (sceKernelReferThreadStatus(sceKernelGetThreadId(), &info) < 0) {
+        info.name[0] = '\0';
+    }
+    n = snprintf(line, sizeof(line), "[%s] ", info.name);
+    va_start(args, format);
+    n += vsnprintf(line + n, sizeof(line) - (size_t)n, format, args);
+    va_end(args);
+    if (n > (int)sizeof(line) - 2) {
+        n = (int)sizeof(line) - 2;
+    }
+    line[n++] = '\n';
+    fd = sceIoOpen("ms0:/PSO_UMD.TXT", PSP_O_WRONLY | PSP_O_CREAT | PSP_O_APPEND, 0777);
+    if (fd >= 0) {
+        sceIoWrite(fd, line, (SceSize)n);
+        sceIoClose(fd);
+    }
+}
+
+static void umd_probe_open(const char *path) {
+    SceIoStat st;
+    int s, fd;
+    memset(&st, 0, sizeof(st));
+    s = sceIoGetstat(path, &st);
+    fd = sceIoOpen(path, PSP_O_RDONLY, 0);
+    psp_umd_log("probe %s: stat 0x%08x size %u, open 0x%08x", path, (unsigned)s, (unsigned)st.st_size, (unsigned)fd);
+    if (fd >= 0) {
+        sceIoClose(fd);
+    }
+}
+
+static void umd_probe_list(const char *path) {
+    SceIoDirent entry;
+    SceUID dir = sceIoDopen(path);
+    int n = 0;
+    psp_umd_log("list %s: 0x%08x", path, (unsigned)dir);
+    if (dir < 0) {
+        return;
+    }
+    memset(&entry, 0, sizeof(entry));
+    while (sceIoDread(dir, &entry) > 0) {
+        psp_umd_log("  %s %u%s", entry.d_name, (unsigned)entry.d_stat.st_size,
+                    FIO_S_ISDIR(entry.d_stat.st_mode) ? " dir" : "");
+        memset(&entry, 0, sizeof(entry));
+        n++;
+    }
+    sceIoDclose(dir);
+    psp_umd_log("list %s: %d entries", path, n);
+}
+
+static void umd_probe(const char *boot) {
+    sceIoRemove("ms0:/PSO_UMD.TXT");
+    umd_log_on = 1;
+    psp_umd_log("boot path %s, data from %s, %d split directories", boot ? boot : "(none)", root, bucketed_count);
+    umd_probe_list("disc0:/PSP_GAME/USRDIR/_27");
+    umd_probe_list("disc0:/PSP_GAME/USRDIR/_28");
+    umd_probe_open("disc0:/PSP_GAME/USRDIR/_BUCKETS.TXT");
+    umd_probe_open("disc0:/PSP_GAME/USRDIR/_27/SOUND.BIN");
+    umd_probe_open("disc0:/PSP_GAME/USRDIR/_27/sound.bin");
+    umd_probe_open("disc0:/PSP_GAME/USRDIR/_27/SOUND.BIN;1");
+    umd_probe_open("disc0:/PSP_GAME/USRDIR/_27/CITY.ADX");
+    umd_probe_open("disc0:/PSP_GAME/USRDIR/_27/TITLE_ENG.PRS");
+    umd_probe_open("disc0:/PSP_GAME/USRDIR/_28/NOWLOADING.PRS");
+    umd_probe_open("disc0:/PSP_GAME/USRDIR/_28/PSP_LOADING.BIN");
+    umd_probe_open("disc0:/PSP_GAME/SYSDIR/EBOOT.BIN");
+}
 
 /* A UMD (and the UMD a custom firmware's ISO driver makes of an image)
  * reads nothing until the game activates it: every disc0: open fails with
  * 80010002 until then. PSPLink's host0: needs none of it. */
+static int umd_activate_result, umd_ready_result;
+
 static void activate_umd(void) {
     int r;
     if (!sceUmdCheckMedium()) {
@@ -53,8 +139,10 @@ static void activate_umd(void) {
     }
     r = sceUmdActivate(1, "disc0:");
     printf("dvd: UMD activated: 0x%08x\n", (unsigned)r);
+    umd_activate_result = r;
     r = sceUmdWaitDriveStatWithTimer(PSP_UMD_READY, 5000000);
     printf("dvd: UMD ready: 0x%08x\n", (unsigned)r);
+    umd_ready_result = r;
 }
 
 void psp_dvd_set_boot_path(const char *path) {
@@ -89,6 +177,8 @@ void psp_dvd_set_boot_path(const char *path) {
     printf("dvd: data from %s\n", root);
     if (strncmp(root, "disc0:", 6) == 0) {
         load_buckets(); /* now, before other threads ask for paths */
+        umd_probe(path);
+        psp_umd_log("UMD activate 0x%08x, ready 0x%08x", (unsigned)umd_activate_result, (unsigned)umd_ready_result);
     }
 }
 
@@ -97,7 +187,6 @@ void psp_dvd_set_boot_path(const char *path) {
  * the FNV-1a hash of the upper-case name modulo 32, as mkiso.py has it. */
 #define MAX_BUCKETED 16
 static char bucketed[MAX_BUCKETED][64];
-static int bucketed_count = -1;
 
 static void load_buckets(void) {
     char text[MAX_BUCKETED * 64], path[MAX_PATH], *line, *next;
@@ -442,6 +531,7 @@ BOOL DVDOpen(char *filename, DVDFileInfo *fileInfo) {
         }
         snprintf(psp_dvd_last_path, sizeof(psp_dvd_last_path), "%s", path);
         psp_dvd_last_result = fd;
+        psp_umd_log("DVDOpen %s (dir %s) -> %s: 0x%08x", filename, current_dir, path, (unsigned)fd);
         {
             int i, n = 0;
             for (i = 0; i < OPEN_FILES; i++) {
