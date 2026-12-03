@@ -165,10 +165,16 @@ void OSResetSystem(int reset, u32 resetCode, BOOL forceMenu) {
  * Reporting
  * ------------------------------------------------------------------------- */
 
+void psp_umd_vlog(const char *format, va_list args);
+
+/* To stdout (PSPLink) and, running from a UMD, to ms0:/PSO_UMD.TXT. */
 void OSReport(const char *fmt, ...) {
     va_list args;
     va_start(args, fmt);
     vprintf(fmt, args);
+    va_end(args);
+    va_start(args, fmt);
+    psp_umd_vlog(fmt, args);
     va_end(args);
 }
 
@@ -178,6 +184,10 @@ void OSPanic(const char *file, int line, const char *message, ...) {
     printf("OSPanic in %s on line %d:\n", file, line);
     va_start(args, message);
     vprintf(message, args);
+    va_end(args);
+    OSReport("OSPanic in %s on line %d:\n", file, line);
+    va_start(args, message);
+    psp_umd_vlog(message, args);
     va_end(args);
     printf("\n");
     for (;;) {

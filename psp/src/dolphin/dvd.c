@@ -42,6 +42,7 @@ static char current_dir[MAX_PATH] = "/";
 /* Called from main() with the executable's path: the data is in the USRDIR
  * next to the SYSDIR the executable boots from (or next to the EBOOT.PBP). */
 static void load_buckets(void);
+void psp_dvd_path(const char *name, char *out, size_t size);
 static int bucketed_count = -1;
 
 /* Diagnostics of the UMD's files for hardware, where there is no PSPLink:
@@ -49,10 +50,11 @@ static int bucketed_count = -1;
  * with the calling thread's name. */
 static int umd_log_on;
 
-void psp_umd_log(const char *format, ...) {
+/* Appends the text, after the thread's name, and a line end unless it has
+ * one: the file is opened and closed each time, to survive a crash. */
+void psp_umd_vlog(const char *format, va_list args) {
     char line[512];
     SceKernelThreadInfo info;
-    va_list args;
     int n;
     SceUID fd;
     if (!umd_log_on) {
@@ -64,18 +66,25 @@ void psp_umd_log(const char *format, ...) {
         info.name[0] = '\0';
     }
     n = snprintf(line, sizeof(line), "[%s] ", info.name);
-    va_start(args, format);
     n += vsnprintf(line + n, sizeof(line) - (size_t)n, format, args);
-    va_end(args);
     if (n > (int)sizeof(line) - 2) {
         n = (int)sizeof(line) - 2;
     }
-    line[n++] = '\n';
+    if (n > 0 && line[n - 1] != '\n') {
+        line[n++] = '\n';
+    }
     fd = sceIoOpen("ms0:/PSO_UMD.TXT", PSP_O_WRONLY | PSP_O_CREAT | PSP_O_APPEND, 0777);
     if (fd >= 0) {
         sceIoWrite(fd, line, (SceSize)n);
         sceIoClose(fd);
     }
+}
+
+void psp_umd_log(const char *format, ...) {
+    va_list args;
+    va_start(args, format);
+    psp_umd_vlog(format, args);
+    va_end(args);
 }
 
 static void umd_probe_open(const char *path) {
@@ -113,16 +122,16 @@ static void umd_probe(const char *boot) {
     sceIoRemove("ms0:/PSO_UMD.TXT");
     umd_log_on = 1;
     psp_umd_log("boot path %s, data from %s, %d split directories", boot ? boot : "(none)", root, bucketed_count);
-    umd_probe_list("disc0:/PSP_GAME/USRDIR/_27");
-    umd_probe_list("disc0:/PSP_GAME/USRDIR/_28");
-    umd_probe_open("disc0:/PSP_GAME/USRDIR/_BUCKETS.TXT");
-    umd_probe_open("disc0:/PSP_GAME/USRDIR/_27/SOUND.BIN");
-    umd_probe_open("disc0:/PSP_GAME/USRDIR/_27/sound.bin");
-    umd_probe_open("disc0:/PSP_GAME/USRDIR/_27/SOUND.BIN;1");
-    umd_probe_open("disc0:/PSP_GAME/USRDIR/_27/CITY.ADX");
-    umd_probe_open("disc0:/PSP_GAME/USRDIR/_27/TITLE_ENG.PRS");
-    umd_probe_open("disc0:/PSP_GAME/USRDIR/_28/NOWLOADING.PRS");
-    umd_probe_open("disc0:/PSP_GAME/USRDIR/_28/PSP_LOADING.BIN");
+    {
+        static const char *const names[] = {"SOUND.BIN", "PSP_LOADING.BIN", "NowLoading.prs", "TITLE_ENG.PRS",
+                                            "Scene/map_city00_00n.rel", "Quest/battle_mlt_stg1_e.bin"};
+        char path[MAX_PATH];
+        unsigned int i;
+        for (i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+            psp_dvd_path(names[i], path, sizeof(path));
+            umd_probe_open(path);
+        }
+    }
     umd_probe_open("disc0:/PSP_GAME/SYSDIR/EBOOT.BIN");
 }
 
@@ -182,9 +191,11 @@ void psp_dvd_set_boot_path(const char *path) {
     }
 }
 
-/* The directories mkiso.py split in 32 (USRDIR/_BUCKETS.TXT: relative to
- * USRDIR, upper case, "" for USRDIR itself): their files are in "_NN", NN
- * the FNV-1a hash of the upper-case name modulo 32, as mkiso.py has it. */
+/* The directories mkiso.py split (USRDIR/_BUCKETS.TXT: relative to USRDIR,
+ * upper case, "" for USRDIR itself), as the PSP opens only files listed in
+ * a directory's first sector: their files are in "_X/_Y", X and Y hex
+ * digits of the FNV-1a hash h of the upper-case name (h % 16, h / 16 % 16),
+ * as mkiso.py has it. */
 #define MAX_BUCKETED 16
 static char bucketed[MAX_BUCKETED][64];
 
@@ -208,14 +219,15 @@ static void load_buckets(void) {
         }
         snprintf(bucketed[bucketed_count++], sizeof(bucketed[0]), "%s", line);
     }
-    printf("dvd: %d directories split in 32\n", bucketed_count);
+    printf("dvd: %d directories split\n", bucketed_count);
 }
 
-/* "<root>/<dir>/<NAME>" as "<root>/<dir>/_NN/<NAME>" when <dir> was split. */
+/* "<root>/<dir>/<NAME>" as "<root>/<dir>/_X/_Y/<NAME>" when <dir> was split. */
 static void bucket_path(char *path, size_t size) {
     size_t root_len = strlen(root);
     char dir[MAX_PATH], name[MAX_PATH];
-    unsigned int h = 2166136261u, key;
+    unsigned int h = 2166136261u;
+    static const char hex[] = "0123456789ABCDEF";
     const unsigned char *c;
     const char *rel, *slash;
     int i;
@@ -242,11 +254,10 @@ static void bucket_path(char *path, size_t size) {
     for (c = (const unsigned char *)name; *c != '\0'; c++) {
         h = (h ^ *c) * 16777619u;
     }
-    key = h % 32;
     if (dir[0] == '\0') {
-        snprintf(path, size, "%s/_%02u/%s", root, key, name);
+        snprintf(path, size, "%s/_%c/_%c/%s", root, hex[h % 16], hex[h / 16 % 16], name);
     } else {
-        snprintf(path, size, "%s/%s/_%02u/%s", root, dir, key, name);
+        snprintf(path, size, "%s/%s/_%c/_%c/%s", root, dir, hex[h % 16], hex[h / 16 % 16], name);
     }
 }
 
