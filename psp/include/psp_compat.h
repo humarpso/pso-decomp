@@ -101,7 +101,14 @@ static inline unsigned short __lhbrx(const void *base, int offset) {
 static inline unsigned int __lwbrx(const void *base, int offset) {
     return *(const unsigned int *)((const char *)base + offset);
 }
-static inline void *__memcpy(void *dst, const void *src, size_t n) { return memcpy(dst, src, n); }
+/* The GameCube's memcpy (Runtime/Src/__mem.c) copies backwards when the
+ * destination is above the source, so overlapping copies work as memmove's
+ * do, and the game relies on it: register_entity_by_id opens a gap in the
+ * entity table with memcpy(&table[lo + 1], &table[lo], ...). newlib's memcpy
+ * copies forwards and smears one entry over the rest (objects drop out of
+ * collision, freed ones stay in). Game code gets memmove. */
+#define memcpy(dst, src, n) memmove(dst, src, n)
+static inline void *__memcpy(void *dst, const void *src, size_t n) { return memmove(dst, src, n); }
 
 /* MSL internals the game uses directly (psp/src/runtime.cpp). */
 extern unsigned char __upper_map[256];
