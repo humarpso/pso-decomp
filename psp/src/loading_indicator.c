@@ -189,6 +189,7 @@ static void draw_text(void *top, int stride, int format, int x, int y, const cha
 
 extern char psp_dvd_last_path[]; /* dolphin/dvd.c */
 extern int psp_dvd_last_result;
+extern int psp_dvd_open_count;
 
 /* At the bottom left, under what the black-screen test looks at and left
  * of the loading picture: the latest function, its call site and the entry
@@ -201,6 +202,7 @@ static void draw_trace_overlay(void *top, int stride, int format) {
     draw_hex(top, stride, format, 148, 216, count);
     draw_text(top, stride, format, 4, 232, psp_dvd_last_path, 38);
     draw_hex(top, stride, format, 4, 248, (unsigned int)psp_dvd_last_result);
+    draw_hex(top, stride, format, 76, 248, (unsigned int)psp_dvd_open_count);
 }
 #endif
 

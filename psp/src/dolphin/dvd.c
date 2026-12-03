@@ -40,6 +40,8 @@ static char current_dir[MAX_PATH] = "/";
 
 /* Called from main() with the executable's path: the data is in the USRDIR
  * next to the SYSDIR the executable boots from (or next to the EBOOT.PBP). */
+static void load_buckets(void);
+
 /* A UMD (and the UMD a custom firmware's ISO driver makes of an image)
  * reads nothing until the game activates it: every disc0: open fails with
  * 80010002 until then. PSPLink's host0: needs none of it. */
@@ -85,6 +87,9 @@ void psp_dvd_set_boot_path(const char *path) {
         }
     }
     printf("dvd: data from %s\n", root);
+    if (strncmp(root, "disc0:", 6) == 0) {
+        load_buckets(); /* now, before other threads ask for paths */
+    }
 }
 
 /* The directories mkiso.py split in 32 (USRDIR/_BUCKETS.TXT: relative to
@@ -160,6 +165,7 @@ static void bucket_path(char *path, size_t size) {
  * loading_indicator.c). */
 char psp_dvd_last_path[MAX_PATH];
 int psp_dvd_last_result;
+int psp_dvd_open_count; /* files this file holds open at the last open */
 
 /* The GameCube disc's file names are case-insensitive (the game opens
  * "SOUND.BIN" for sound.bin); the UMD's, as PPSSPP reads an ISO, are not.
@@ -417,8 +423,32 @@ BOOL DVDOpen(char *filename, DVDFileInfo *fileInfo) {
     } else {
         unlock_files();
         fd = sceIoOpen(path, PSP_O_RDONLY, 0);
+        if (fd < 0) {
+            /* Perhaps too many files open (a UMD allows few): close the
+             * idle ones and try once more. */
+            int i, closed = 0;
+            lock_files();
+            for (i = 0; i < OPEN_FILES; i++) {
+                if (open_files[i].fd > 0 && open_files[i].idle) {
+                    sceIoClose(open_files[i].fd);
+                    open_files[i].fd = 0;
+                    closed++;
+                }
+            }
+            unlock_files();
+            if (closed) {
+                fd = sceIoOpen(path, PSP_O_RDONLY, 0);
+            }
+        }
         snprintf(psp_dvd_last_path, sizeof(psp_dvd_last_path), "%s", path);
         psp_dvd_last_result = fd;
+        {
+            int i, n = 0;
+            for (i = 0; i < OPEN_FILES; i++) {
+                n += open_files[i].fd > 0;
+            }
+            psp_dvd_open_count = n;
+        }
         if (fd < 0) {
             psp_loading_end();
             OSReport("DVDOpen: cannot open %s (0x%08x)\n", path, (unsigned)fd);
@@ -473,7 +503,8 @@ BOOL DVDClose(DVDFileInfo *fileInfo) {
             }
         }
     }
-    if (idle > IDLE_FILES) {
+    /* None kept on a UMD, which allows few files open at once. */
+    if (idle > (strncmp(root, "disc0:", 6) == 0 ? 0 : IDLE_FILES)) {
         sceIoClose(open_files[oldest].fd);
         open_files[oldest].fd = 0;
     }
