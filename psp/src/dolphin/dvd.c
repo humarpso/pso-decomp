@@ -226,6 +226,17 @@ void psp_dvd_path(const char *name, char *out, size_t size) {
     } else {
         snprintf(out, size, "%s%s/%s", root, current_dir, name);
     }
+    if (strncmp(root, "disc0:", 6) == 0) {
+        /* The UMD image (mkiso.py) names everything in upper case. */
+        char *c;
+        collapse_dots(out);
+        for (c = out + 6; *c != '\0'; c++) {
+            if (*c >= 'a' && *c <= 'z') {
+                *c = (char)(*c - 'a' + 'A');
+            }
+        }
+        return;
+    }
     snprintf(asked, sizeof(asked), "%s", out);
     lock_files();
     found = lookup_path(asked, out, size);

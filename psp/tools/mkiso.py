@@ -73,7 +73,10 @@ class Node:
         self.number = 0  # directory number in the path table (1 = root)
 
     def iso_name(self) -> bytes:
-        b = self.name.encode("ascii")
+        # Upper case, as ISO 9660 has it: the PSP's own UMD file system does
+        # not find "SOUND.BIN" under the name "sound.bin" (the game asks for
+        # names in either case; dvd.c asks disc0: for them in upper case).
+        b = self.name.upper().encode("ascii")
         if len(b) > 207:
             sys.exit(f"name too long for ISO 9660: {self.path}")
         return b
@@ -81,7 +84,7 @@ class Node:
 
 def scan(root: Path, exclude: set[str]) -> Node:
     def walk(node: Node) -> None:
-        for p in sorted(node.path.iterdir(), key=lambda p: p.name.encode("ascii")):
+        for p in sorted(node.path.iterdir(), key=lambda p: p.name.upper().encode("ascii")):
             if p.name.startswith(".") or p.relative_to(root).as_posix() in exclude:
                 continue
             try:
