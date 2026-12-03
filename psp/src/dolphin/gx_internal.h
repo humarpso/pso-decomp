@@ -76,7 +76,7 @@ extern u32 psp_gx_state_epoch;
  * channel 0): call_ge_list skips the setup while it stays put. */
 extern u32 psp_gx_state_gen;
 
-/* Performance experiments, cycled with SELECT (gx.c): 0 none, 1 no
+/* Performance experiments, cycled with L+R+SELECT in profiled builds (gx.c): 0 none, 1 no
  * texturing, 2 no converted-model draws on the GE (their CPU work stays),
  * 3 textures drawn from RAM (no VRAM copies). */
 extern int psp_gx_experiment;

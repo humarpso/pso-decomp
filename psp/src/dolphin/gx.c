@@ -64,22 +64,36 @@ u32 psp_gx_state_epoch;
 u32 psp_gx_frame_count; /* frames whose drawing the GE has finished, plus one */
 int psp_gx_experiment;
 
-static void experiment_input(void) {
+void psp_fps_toggle(void); /* loading_indicator.c */
+void psp_fps_draw(void *top, int stride, int format);
+
+/* SELECT alone toggles the frame rate counter (any build); in profiled
+ * builds, L+R+SELECT cycles the performance experiments. */
+static void debug_input(void) {
     static const char *const names[4] = {"none", "no texturing", "no converted-model draws on the GE",
                                          "textures drawn from RAM"};
-    static int held;
+    static u32 held;
     SceCtrlData ctrl;
-    int down;
+    u32 buttons;
+    const u32 watched = PSP_CTRL_SELECT | PSP_CTRL_START | PSP_CTRL_LTRIGGER | PSP_CTRL_RTRIGGER;
     if (sceCtrlPeekBufferPositive(&ctrl, 1) < 0) {
         return;
     }
-    down = (ctrl.Buttons & (PSP_CTRL_SELECT | PSP_CTRL_START | PSP_CTRL_LTRIGGER | PSP_CTRL_RTRIGGER)) == PSP_CTRL_SELECT;
-    if (down && !held) {
-        psp_gx_experiment = (psp_gx_experiment + 1) % 4;
-        OSReport("GX experiment %d: %s\n", psp_gx_experiment, names[psp_gx_experiment]);
-        GXInvalidateTexAll(); /* the texture settings again with the new mode */
+    buttons = ctrl.Buttons & watched;
+    if (buttons != held && (buttons & PSP_CTRL_SELECT) && !(held & PSP_CTRL_SELECT)) {
+        if (buttons == PSP_CTRL_SELECT) {
+            psp_fps_toggle();
+        }
+#ifdef PSO_PSP_PROFILE
+        else if (buttons == (PSP_CTRL_SELECT | PSP_CTRL_LTRIGGER | PSP_CTRL_RTRIGGER)) {
+            psp_gx_experiment = (psp_gx_experiment + 1) % 4;
+            OSReport("GX experiment %d: %s\n", psp_gx_experiment, names[psp_gx_experiment]);
+            GXInvalidateTexAll(); /* the texture settings again with the new mode */
+        }
+#endif
     }
-    held = down;
+    (void)names;
+    held = buttons;
 }
 /* The vblank count when the last frame was swapped: it shows from the next
  * vblank (swap_buffers). */
@@ -299,6 +313,8 @@ void GXCopyDisp(void *dest, GXBool clear) {
     finish_list();
     PSP_PROF_POP();
     psp_gx_frame_count++;
+    psp_fps_draw((void *)(((uaddr)sceGeEdramGetAddr() + frame_buffers[draw_index]) | 0x40000000u), FRAME_STRIDE,
+                 PSP_DISPLAY_PIXEL_FORMAT_565);
     psp_loading_present((void *)(((uaddr)sceGeEdramGetAddr() + frame_buffers[draw_index]) | 0x40000000u), FRAME_STRIDE,
                         PSP_DISPLAY_PIXEL_FORMAT_565);
     PSP_PROF_PUSH("gx: swap buffers");
@@ -307,7 +323,7 @@ void GXCopyDisp(void *dest, GXBool clear) {
     list_index ^= 1;
     vertex_used = 0;
     begin_list();
-    experiment_input();
+    debug_input();
     psp_card_frame();
     psp_memory_frame();
     psp_loading_frame();

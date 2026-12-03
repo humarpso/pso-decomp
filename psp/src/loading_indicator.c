@@ -117,12 +117,6 @@ static void fill(void *top, int stride, int format, int x, int y, unsigned int r
     fill_size(top, stride, format, x, y, DOT, rgb);
 }
 
-#ifdef PSO_PSP_TRACE
-/* Traced builds: the latest function, its call site and the entry count, in
- * hex at the top left, so a hang that silences the USB log still shows where
- * the game is (and, by the count moving or not, whether it runs at all). */
-void psp_trace_state(unsigned int *fn, unsigned int *site, unsigned int *count);
-
 /* 3x5 hex digits, rows top to bottom, 3 bits each (left = 4). */
 static const unsigned short hex_font[16] = {
     075557, 026227, 071747, 071717, 055711, 074717, 074757, 071111,
@@ -156,6 +150,8 @@ static unsigned int glyph_of(char c) {
         return 002020;
     case '-':
         return 000700;
+    case ' ':
+        return 0;
     default:
         return 0;
     }
@@ -189,6 +185,42 @@ static void draw_text(void *top, int stride, int format, int x, int y, const cha
         draw_glyph(top, stride, format, x + i * 8, y, glyph_of(s[i]));
     }
 }
+
+/* The frame rate at the top right, toggled with SELECT (psp_fps_toggle):
+ * the average over the last FPS_FRAMES frames, as "29.9 FPS". */
+#define FPS_FRAMES 30
+static int fps_shown;
+static unsigned int fps_tenths;
+
+void psp_fps_toggle(void) {
+    fps_shown = !fps_shown;
+}
+
+/* Called once a frame with the finished frame (uncached VRAM). */
+void psp_fps_draw(void *top, int stride, int format) {
+    static unsigned int last, total, count;
+    unsigned int now = sceKernelGetSystemTimeLow();
+    char text[12];
+    if (last != 0) {
+        total += now - last;
+        if (++count == FPS_FRAMES) {
+            fps_tenths = total ? (unsigned int)(10000000ull * FPS_FRAMES / total) : 0;
+            total = count = 0;
+        }
+    }
+    last = now;
+    if (!fps_shown || fps_tenths == 0) {
+        return;
+    }
+    snprintf(text, sizeof(text), "%u.%u FPS", fps_tenths / 10, fps_tenths % 10);
+    draw_text(top, stride, format, 480 - 4 - (int)strlen(text) * 8, 4, text, 11);
+}
+
+#ifdef PSO_PSP_TRACE
+/* Traced builds: the latest function, its call site and the entry count, in
+ * hex at the top left, so a hang that silences the USB log still shows where
+ * the game is (and, by the count moving or not, whether it runs at all). */
+void psp_trace_state(unsigned int *fn, unsigned int *site, unsigned int *count);
 
 extern char psp_dvd_last_path[]; /* dolphin/dvd.c */
 extern int psp_dvd_last_result;
