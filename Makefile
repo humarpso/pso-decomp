@@ -21,6 +21,9 @@
 #                   on too with PSP_TRACE or PSP_PROFILE, off otherwise
 #   PSP_LTO=on      link-time optimisation (about 370 KB smaller); off by default
 #                   (unsafe for now: the decomp's cross-file mismatches break it)
+#   GODMODE=on      testing: the local player takes no damage and every hit
+#                   kills an enemy (TObjChara.cpp, subtract_actor_hp); off by
+#                   default
 
 PSPDEV ?= /opt/pspdev
 export PSPDEV
@@ -42,17 +45,19 @@ PSP_LOG ?= off
 MS_LOG := $(if $(filter on ON On 1 yes YES true TRUE,$(PSP_LOG)),ON,$(if $(filter ON,$(TRACE) $(PROFILE)),ON,OFF))
 PSP_LTO ?= off
 LTO := $(if $(filter on ON On 1 yes YES true TRUE,$(PSP_LTO)),ON,OFF)
+GODMODE ?= off
+GOD := $(if $(filter on ON On 1 yes YES true TRUE,$(GODMODE)),ON,OFF)
 
 # Which options the build directory was configured with: a different
 # PSP_TRACE or PSP_PROFILE configures it again (and rebuilds what it changes).
-CONFIG_STAMP := $(BUILD_DIR)/.configured-trace-$(TRACE)-profile-$(PROFILE)-fine-$(PROFILE_FINE)-log-$(MS_LOG)-lto-$(LTO)
+CONFIG_STAMP := $(BUILD_DIR)/.configured-trace-$(TRACE)-profile-$(PROFILE)-fine-$(PROFILE_FINE)-log-$(MS_LOG)-lto-$(LTO)-god-$(GOD)
 
 .PHONY: all configure eboot pack iso stubs clean
 
 all: iso
 
 $(CONFIG_STAMP):
-	$(PSP_CMAKE) -S . -B $(BUILD_DIR) $(GENERATOR) -DPSO_PSP_TRACE=$(TRACE) -DPSO_PSP_PROFILE=$(PROFILE) -DPSO_PSP_PROFILE_FINE=$(PROFILE_FINE) -DPSO_PSP_MS_LOG=$(MS_LOG) -DPSO_PSP_LTO=$(LTO)
+	$(PSP_CMAKE) -S . -B $(BUILD_DIR) $(GENERATOR) -DPSO_PSP_TRACE=$(TRACE) -DPSO_PSP_PROFILE=$(PROFILE) -DPSO_PSP_PROFILE_FINE=$(PROFILE_FINE) -DPSO_PSP_MS_LOG=$(MS_LOG) -DPSO_PSP_LTO=$(LTO) -DPSO_PSP_GODMODE=$(GOD)
 	rm -f $(BUILD_DIR)/.configured-*
 	touch $@
 

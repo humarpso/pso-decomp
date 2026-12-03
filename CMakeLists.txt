@@ -233,6 +233,13 @@ if(PSO_PSP_MS_LOG)
     target_compile_definitions(pso_code_settings INTERFACE PSO_PSP_MS_LOG)
 endif()
 
+# Testing builds: the local player takes no damage and every hit kills an
+# enemy, to get through the game quickly.
+option(PSO_PSP_GODMODE "Local player takes no damage; hits kill enemies" OFF)
+if(PSO_PSP_GODMODE)
+    target_compile_definitions(pso_code_settings INTERFACE PSO_PSP_GODMODE)
+endif()
+
 # Link-time optimisation: the whole game optimised as one program (inlining
 # the decomp's many small functions across files). About 370 KB smaller.
 option(PSO_PSP_LTO "Optimise the whole program at link time" OFF)

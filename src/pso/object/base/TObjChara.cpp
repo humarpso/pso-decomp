@@ -2935,6 +2935,18 @@ s32 subtract_actor_hp(TObjChara *actor, s16 amount) {
     if (amount < 0) {
         return 0;
     }
+#ifdef PSO_PSP_GODMODE
+    // Testing builds (make GODMODE=on): every kind of damage (hits,
+    // techniques, traps, status effects) ends here. The local player loses
+    // nothing; an enemy loses all its HP (experience and drops as usual).
+    if (actor->entity_id < FIRST_ENEMY_ID) {
+        if (actor->is_locally_controlled()) {
+            return 1;
+        }
+    } else if (actor->entity_id < FIRST_OBJECT_ID && amount > 0) {
+        amount = actor->hp;
+    }
+#endif
     actor->hp = static_cast<s16>(actor->hp - amount);
     if (actor->hp < 0) {
         actor->hp = 0;
