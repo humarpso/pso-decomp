@@ -133,6 +133,28 @@ static void umd_probe(const char *boot) {
         }
     }
     umd_probe_open("disc0:/PSP_GAME/SYSDIR/EBOOT.BIN");
+    {
+        /* Decoys (mkiso.py's PROBE_FILES): what about SOUND.BIN and
+         * PSP_LOADING.BIN keeps them from opening. */
+        static const char *const probes[] = {"SOUND.BIN", "PSP_LOADING.BIN", "SOUNDA.BIN", "X.BIN",
+                                             "SOUND.DAT", "LOADING.BIN", "PSP_X.DAT", "PSPLOAD.DAT",
+                                             "ALIGNED.DAT", "BIG.DAT", "BIGODD.DAT"};
+        static const char *const others[] = {"dummy.bin", "map_labo_on_f.bin", "Title_eng.prs"};
+        char path[MAX_PATH];
+        unsigned int i;
+        for (i = 0; i < sizeof(probes) / sizeof(probes[0]); i++) {
+            snprintf(path, sizeof(path), "%s/_PROBE/%s", root, probes[i]);
+            umd_probe_open(path);
+        }
+        for (i = 0; i < sizeof(others) / sizeof(others[0]); i++) {
+            psp_dvd_path(others[i], path, sizeof(path));
+            umd_probe_open(path);
+        }
+        umd_probe_list("disc0:/PSP_GAME/USRDIR/_PROBE");
+        psp_dvd_path("SOUND.BIN", path, sizeof(path));
+        *strrchr(path, '/') = '\0';
+        umd_probe_list(path);
+    }
 }
 
 /* A UMD (and the UMD a custom firmware's ISO driver makes of an image)

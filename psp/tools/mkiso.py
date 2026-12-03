@@ -246,9 +246,30 @@ def sectors(n: int) -> int:
     return (n + SECTOR - 1) // SECTOR
 
 
+# Temporary: decoys that dvd.c's boot probe opens on hardware, to find why
+# SOUND.BIN and PSP_LOADING.BIN alone do not open from the UMD.
+PROBE_FILES = {
+    "SOUND.BIN": 16, "PSP_LOADING.BIN": 16, "SOUNDA.BIN": 16, "X.BIN": 16, "SOUND.DAT": 16,
+    "LOADING.BIN": 16, "PSP_X.DAT": 16, "PSPLOAD.DAT": 16, "ALIGNED.DAT": 4096,
+    "BIG.DAT": 23957504, "BIGODD.DAT": 23957505,
+}
+
+
+def add_probe_files(root: Node) -> None:
+    game = next(c for c in root.children if c.name == "PSP_GAME")
+    usrdir = next(c for c in game.children if c.name == "USRDIR")
+    probe = Node("_PROBE", usrdir.path / "_PROBE", usrdir, is_dir=True)
+    for name, size in sorted(PROBE_FILES.items()):
+        probe.children.append(Node(name, probe.path / name, probe, data=bytes(size)))
+    probe.children.sort(key=lambda c: c.iso_name())
+    usrdir.children.append(probe)
+    usrdir.children.sort(key=lambda c: c.iso_name())
+
+
 def build(root_dir: Path, out: Path, volume_id: str, exclude: set[str] = frozenset()) -> None:
     root = scan(root_dir, set(exclude))
     bucket_directories(root)
+    add_probe_files(root)
     dirs = directories(root)
     big = [d for d in dirs if directory_bytes(d) > SECTOR]
     if big:
