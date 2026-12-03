@@ -13,6 +13,7 @@
 #include <strings.h>
 
 #include <pspiofilemgr.h>
+#include <pspumd.h>
 #include <pspkernel.h>
 #include <pspthreadman.h>
 
@@ -39,8 +40,26 @@ static char current_dir[MAX_PATH] = "/";
 
 /* Called from main() with the executable's path: the data is in the USRDIR
  * next to the SYSDIR the executable boots from (or next to the EBOOT.PBP). */
+/* A UMD (and the UMD a custom firmware's ISO driver makes of an image)
+ * reads nothing until the game activates it: every disc0: open fails with
+ * 80010002 until then. PSPLink's host0: needs none of it. */
+static void activate_umd(void) {
+    int r;
+    if (!sceUmdCheckMedium()) {
+        r = sceUmdWaitDriveStatWithTimer(PSP_UMD_PRESENT, 5000000);
+        printf("dvd: waiting for a UMD: 0x%08x\n", (unsigned)r);
+    }
+    r = sceUmdActivate(1, "disc0:");
+    printf("dvd: UMD activated: 0x%08x\n", (unsigned)r);
+    r = sceUmdWaitDriveStatWithTimer(PSP_UMD_READY, 5000000);
+    printf("dvd: UMD ready: 0x%08x\n", (unsigned)r);
+}
+
 void psp_dvd_set_boot_path(const char *path) {
     char *slash;
+    if (path == NULL || strncmp(path, "host", 4) != 0) {
+        activate_umd();
+    }
     if (path == NULL || path[0] == '\0') {
         return;
     }
