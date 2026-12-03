@@ -87,6 +87,75 @@ void psp_dvd_set_boot_path(const char *path) {
     printf("dvd: data from %s\n", root);
 }
 
+/* The directories mkiso.py split in 32 (USRDIR/_BUCKETS.TXT: relative to
+ * USRDIR, upper case, "" for USRDIR itself): their files are in "_NN", NN
+ * the FNV-1a hash of the upper-case name modulo 32, as mkiso.py has it. */
+#define MAX_BUCKETED 16
+static char bucketed[MAX_BUCKETED][64];
+static int bucketed_count = -1;
+
+static void load_buckets(void) {
+    char text[MAX_BUCKETED * 64], path[MAX_PATH], *line, *next;
+    SceUID fd;
+    int n;
+    bucketed_count = 0;
+    snprintf(path, sizeof(path), "%s/_BUCKETS.TXT", root);
+    fd = sceIoOpen(path, PSP_O_RDONLY, 0);
+    if (fd < 0) {
+        return;
+    }
+    n = sceIoRead(fd, text, sizeof(text) - 1);
+    sceIoClose(fd);
+    text[n > 0 ? n : 0] = '\0';
+    for (line = text; line != NULL && *line != '\0' && bucketed_count < MAX_BUCKETED; line = next) {
+        next = strchr(line, '\n');
+        if (next != NULL) {
+            *next++ = '\0';
+        }
+        snprintf(bucketed[bucketed_count++], sizeof(bucketed[0]), "%s", line);
+    }
+    printf("dvd: %d directories split in 32\n", bucketed_count);
+}
+
+/* "<root>/<dir>/<NAME>" as "<root>/<dir>/_NN/<NAME>" when <dir> was split. */
+static void bucket_path(char *path, size_t size) {
+    size_t root_len = strlen(root);
+    char dir[MAX_PATH], name[MAX_PATH];
+    unsigned int h = 2166136261u, key;
+    const unsigned char *c;
+    const char *rel, *slash;
+    int i;
+    if (bucketed_count < 0) {
+        load_buckets();
+    }
+    if (bucketed_count == 0 || strncmp(path, root, root_len) != 0 || path[root_len] != '/') {
+        return;
+    }
+    rel = path + root_len + 1;
+    slash = strrchr(rel, '/');
+    if (slash == NULL) {
+        dir[0] = '\0';
+        snprintf(name, sizeof(name), "%s", rel);
+    } else {
+        snprintf(dir, sizeof(dir), "%.*s", (int)(slash - rel), rel);
+        snprintf(name, sizeof(name), "%s", slash + 1);
+    }
+    for (i = 0; i < bucketed_count && strcmp(bucketed[i], dir) != 0; i++) {
+    }
+    if (i == bucketed_count || name[0] == '\0') {
+        return;
+    }
+    for (c = (const unsigned char *)name; *c != '\0'; c++) {
+        h = (h ^ *c) * 16777619u;
+    }
+    key = h % 32;
+    if (dir[0] == '\0') {
+        snprintf(path, size, "%s/_%02u/%s", root, key, name);
+    } else {
+        snprintf(path, size, "%s/%s/_%02u/%s", root, dir, key, name);
+    }
+}
+
 /* The last file opened and how (the traced builds' screen overlay,
  * loading_indicator.c). */
 char psp_dvd_last_path[MAX_PATH];
@@ -254,6 +323,7 @@ void psp_dvd_path(const char *name, char *out, size_t size) {
                 *c = (char)(*c - 'a' + 'A');
             }
         }
+        bucket_path(out, size);
         return;
     }
     snprintf(asked, sizeof(asked), "%s", out);

@@ -63,13 +63,21 @@ def volume_date(t: float | None) -> bytes:
 
 
 class Node:
-    def __init__(self, name: str, path: Path, parent: "Node | None"):
+    def __init__(self, name: str, path: Path, parent: "Node | None", is_dir: bool | None = None,
+                 data: bytes | None = None):
+        """A file or directory on disk, or (is_dir or data given) one made up
+        for the image, at `path` as if it were there."""
         self.name, self.path, self.parent = name, path, parent
-        self.is_dir = path.is_dir()
+        self.data = data
+        virtual = is_dir is not None or data is not None
+        self.is_dir = is_dir if is_dir is not None else (False if data is not None else path.is_dir())
         self.children: list[Node] = []
         self.lba = 0
-        self.size = 0 if self.is_dir else path.stat().st_size
-        self.mtime = path.stat().st_mtime
+        if data is not None:
+            self.size = len(data)
+        else:
+            self.size = 0 if self.is_dir else path.stat().st_size
+        self.mtime = parent.mtime if virtual and parent is not None else path.stat().st_mtime
         self.number = 0  # directory number in the path table (1 = root)
 
     def iso_name(self) -> bytes:
@@ -98,6 +106,61 @@ def scan(root: Path, exclude: set[str]) -> Node:
     top = Node("", root, None)
     walk(top)
     return top
+
+
+# The PSP's UMD file system seems not to find entries far into a big
+# directory: in USRDIR (1500 files, 76 KB of records) ITEMPMT.PRS (31 KB in)
+# opened and SOUND.BIN (72 KB in) did not. A directory with more entries than this
+# keeps its subdirectories, and its files go to BUCKETS subdirectories by a
+# hash of their upper-case names ("_00".."_31": FNV-1a, which dvd.c computes
+# the same); USRDIR/_BUCKETS.TXT lists those directories (relative to
+# USRDIR, upper case, one a line) for dvd.c, which asks for the files there.
+BUCKET_ENTRIES = 200
+BUCKETS = 32
+BUCKET_LIST = "_BUCKETS.TXT"
+
+
+def bucket_key(name: str) -> str:
+    h = 2166136261
+    for b in name.upper().encode("ascii"):
+        h = ((h ^ b) * 16777619) & 0xFFFFFFFF
+    return f"{h % BUCKETS:02d}"
+
+
+def bucket_directories(root: Node) -> None:
+    usrdir = next((c for c in root.children if c.name == "PSP_GAME"), None)
+    usrdir = next((c for c in usrdir.children if c.name == "USRDIR"), None) if usrdir else None
+    if usrdir is None:
+        return
+    split: list[str] = []
+
+    def visit(d: Node, rel: str) -> None:
+        for c in list(d.children):
+            if c.is_dir:
+                visit(c, f"{rel}/{c.name}" if rel else c.name)
+        files = [c for c in d.children if not c.is_dir]
+        if len(d.children) <= BUCKET_ENTRIES:
+            return
+        buckets: dict[str, Node] = {}
+        for f in files:
+            key = bucket_key(f.name)
+            if key not in buckets:
+                buckets[key] = Node("_" + key, d.path / ("_" + key), d, is_dir=True)
+            b = buckets[key]
+            f.parent = b
+            b.children.append(f)
+        d.children = [c for c in d.children if c.is_dir] + list(buckets.values())
+        d.children.sort(key=lambda c: c.iso_name())
+        for b in buckets.values():
+            b.children.sort(key=lambda c: c.iso_name())
+        split.append(rel.upper())
+
+    visit(usrdir, "")
+    if split:
+        listing = "".join(s + "\n" for s in sorted(split)).encode("ascii")
+        usrdir.children.append(Node(BUCKET_LIST, usrdir.path / BUCKET_LIST, usrdir, data=listing))
+        usrdir.children.sort(key=lambda c: c.iso_name())
+        print(f"mkiso: split into {BUCKETS} subdirectories each: {', '.join(s or 'USRDIR' for s in sorted(split))}")
 
 
 def directories(root: Node) -> list[Node]:
@@ -173,6 +236,7 @@ def sectors(n: int) -> int:
 
 def build(root_dir: Path, out: Path, volume_id: str, exclude: set[str] = frozenset()) -> None:
     root = scan(root_dir, set(exclude))
+    bucket_directories(root)
     dirs = directories(root)
     files = files_in_disc_order(root)
     for required in ("UMD_DATA.BIN", "PSP_GAME/PARAM.SFO", "PSP_GAME/SYSDIR/EBOOT.BIN"):
@@ -242,6 +306,9 @@ def build(root_dir: Path, out: Path, volume_id: str, exclude: set[str] = frozens
             f.write(directory_extent(directory_records(d)))
         for node in files:
             f.seek(node.lba * SECTOR)
+            if node.data is not None:
+                f.write(node.data)
+                continue
             with open(node.path, "rb") as src:
                 while chunk := src.read(1 << 20):
                     f.write(chunk)
