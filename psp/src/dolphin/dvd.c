@@ -45,12 +45,17 @@ void psp_dvd_path(const char *name, char *out, size_t size);
 
 /* Diagnostics of the UMD's files for hardware, where there is no PSPLink:
  * lines appended to ms0:/PSO_UMD.TXT (when the data is on disc0:), each
- * with the calling thread's name. */
+ * with the calling thread's name. Only in builds with PSO_PSP_MS_LOG
+ * (make PSP_LOG=on, or PSP_TRACE / PSP_PROFILE): release builds write
+ * nothing to the memory stick. */
+#ifdef PSO_PSP_MS_LOG
 static int umd_log_on;
+#endif
 
 /* Appends the text, after the thread's name, and a line end unless it has
  * one: the file is opened and closed each time, to survive a crash. */
 void psp_umd_vlog(const char *format, va_list args) {
+#ifdef PSO_PSP_MS_LOG
     char line[512];
     SceKernelThreadInfo info;
     int n;
@@ -76,6 +81,10 @@ void psp_umd_vlog(const char *format, va_list args) {
         sceIoWrite(fd, line, (SceSize)n);
         sceIoClose(fd);
     }
+#else
+    (void)format;
+    (void)args;
+#endif
 }
 
 void psp_umd_log(const char *format, ...) {
@@ -85,6 +94,7 @@ void psp_umd_log(const char *format, ...) {
     va_end(args);
 }
 
+#ifdef PSO_PSP_MS_LOG
 static void umd_probe_open(const char *path) {
     SceIoStat st;
     int s, fd;
@@ -117,6 +127,7 @@ static void umd_probe(const char *boot) {
     }
     umd_probe_open("disc0:/PSP_GAME/SYSDIR/EBOOT.BIN");
 }
+#endif
 
 /* A UMD (and the UMD a custom firmware's ISO driver makes of an image)
  * reads nothing until the game activates it: every disc0: open fails with
@@ -168,7 +179,9 @@ void psp_dvd_set_boot_path(const char *path) {
     }
     printf("dvd: data from %s\n", root);
     if (strncmp(root, "disc0:", 6) == 0) {
+#ifdef PSO_PSP_MS_LOG
         umd_probe(path);
+#endif
         psp_umd_log("UMD activate 0x%08x, ready 0x%08x", (unsigned)umd_activate_result, (unsigned)umd_ready_result);
     }
 }

@@ -225,6 +225,14 @@ if(PSO_PSP_PROFILE)
     endif()
 endif()
 
+# The hardware debugging log (psp/src/dolphin/dvd.c): ms0:/PSO_UMD.TXT, for
+# running from a UMD or ISO without PSPLink. Debugging builds only: release
+# builds write nothing to the memory stick.
+option(PSO_PSP_MS_LOG "Write the debugging log to ms0:/PSO_UMD.TXT" OFF)
+if(PSO_PSP_MS_LOG)
+    target_compile_definitions(pso_code_settings INTERFACE PSO_PSP_MS_LOG)
+endif()
+
 # Link-time optimisation: the whole game optimised as one program (inlining
 # the decomp's many small functions across files). About 370 KB smaller.
 option(PSO_PSP_LTO "Optimise the whole program at link time" OFF)
