@@ -361,8 +361,10 @@ static int start_voice(DSPvoice *v, int i) {
     if (__sceSasSetVoice(&sas_core, i, data + skip * 16, (int)((frames - skip) * 16), s->loopLength != 0) < 0) {
         return 0;
     }
-    /* The envelope is MusyX's, in the volume: sceSas's stays at full. */
-    __sceSasSetADSRmode(&sas_core, i, PSP_SAS_ADSR_EVERYTHING, PSP_SAS_ADSR_CURVE_MODE_DIRECT,
+    /* The envelope is MusyX's, in the volume: sceSas's stays at full. The
+     * attack takes only increasing curves (sceSas refuses the whole call
+     * otherwise): a linear one at the top rate is full on the first sample. */
+    __sceSasSetADSRmode(&sas_core, i, PSP_SAS_ADSR_EVERYTHING, PSP_SAS_ADSR_CURVE_MODE_LINEAR_INCREASE,
                         PSP_SAS_ADSR_CURVE_MODE_LINEAR_DECREASE, PSP_SAS_ADSR_CURVE_MODE_LINEAR_DECREASE,
                         PSP_SAS_ADSR_CURVE_MODE_DIRECT);
     __sceSasSetADSR(&sas_core, i, PSP_SAS_ADSR_EVERYTHING, PSP_SAS_ENVELOPE_HEIGHT_MAX, 0, 0, 0);
