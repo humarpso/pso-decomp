@@ -108,74 +108,8 @@ def scan(root: Path, exclude: set[str]) -> Node:
     return top
 
 
-# The PSP's UMD file system opens only the files whose directory records are
-# in the first sector of their directory (it lists them all): on hardware,
-# _27/CITY.ADX (record at byte 506) opened and _27/SOUND.BIN (byte 2198) did
-# not. So every directory must fit in one sector. One that does not keeps its
-# subdirectories, and its files go to two levels of 16 subdirectories by a
-# hash of their upper-case names: FNV-1a h, "_<h % 16>/_<h / 16 % 16>" in
-# hexadecimal (dvd.c computes the same). USRDIR/_BUCKETS.TXT lists those
-# directories (relative to USRDIR, upper case, one a line) for dvd.c, which
-# asks for the files there.
-BUCKETS = 16
-BUCKET_LIST = "_BUCKETS.TXT"
-
 # The first sector files may use (room before them, as for other tools' tables).
 FIRST_FILE_LBA = 0
-
-
-def bucket_keys(name: str) -> tuple[str, str]:
-    h = 2166136261
-    for b in name.upper().encode("ascii"):
-        h = ((h ^ b) * 16777619) & 0xFFFFFFFF
-    return f"{h % BUCKETS:X}", f"{h // BUCKETS % BUCKETS:X}"
-
-
-def directory_bytes(d: Node) -> int:
-    return len(directory_extent(directory_records(d)))
-
-
-def bucket_directories(root: Node) -> None:
-    usrdir = next((c for c in root.children if c.name == "PSP_GAME"), None)
-    usrdir = next((c for c in usrdir.children if c.name == "USRDIR"), None) if usrdir else None
-    if usrdir is None:
-        return
-    split: list[str] = []
-
-    def subdirectory(parent: Node, key: str, table: dict[str, Node]) -> Node:
-        if key not in table:
-            table[key] = Node("_" + key, parent.path / ("_" + key), parent, is_dir=True)
-        return table[key]
-
-    def visit(d: Node, rel: str) -> None:
-        for c in list(d.children):
-            if c.is_dir:
-                visit(c, f"{rel}/{c.name}" if rel else c.name)
-        if directory_bytes(d) <= SECTOR:
-            return
-        files = [c for c in d.children if not c.is_dir]
-        first: dict[str, Node] = {}
-        second: dict[tuple[str, str], Node] = {}
-        for f in files:
-            k1, k2 = bucket_keys(f.name)
-            a = subdirectory(d, k1, first)
-            if (k1, k2) not in second:
-                second[(k1, k2)] = Node("_" + k2, a.path / ("_" + k2), a, is_dir=True)
-                a.children.append(second[(k1, k2)])
-            b = second[(k1, k2)]
-            f.parent = b
-            b.children.append(f)
-        d.children = [c for c in d.children if c.is_dir] + list(first.values())
-        for n in [d] + list(first.values()) + list(second.values()):
-            n.children.sort(key=lambda c: c.iso_name())
-        split.append(rel.upper())
-
-    visit(usrdir, "")
-    if split:
-        listing = "".join(s + "\n" for s in sorted(split)).encode("ascii")
-        usrdir.children.append(Node(BUCKET_LIST, usrdir.path / BUCKET_LIST, usrdir, data=listing))
-        usrdir.children.sort(key=lambda c: c.iso_name())
-        print(f"mkiso: split in two levels of {BUCKETS} subdirectories: {', '.join(s or 'USRDIR' for s in sorted(split))}")
 
 
 def directories(root: Node) -> list[Node]:
@@ -266,12 +200,7 @@ def sectors(n: int) -> int:
 
 def build(root_dir: Path, out: Path, volume_id: str, exclude: set[str] = frozenset()) -> None:
     root = scan(root_dir, set(exclude))
-    bucket_directories(root)
     dirs = directories(root)
-    big = [d for d in dirs if directory_bytes(d) > SECTOR]
-    if big:
-        sys.exit("mkiso: directories over one sector, which the PSP cannot open files past: "
-                 + ", ".join(f"{d.path} ({directory_bytes(d)} bytes)" for d in big))
     files = files_in_disc_order(root)
     for required in ("UMD_DATA.BIN", "PSP_GAME/PARAM.SFO", "PSP_GAME/SYSDIR/EBOOT.BIN"):
         if not (root_dir / required).is_file():

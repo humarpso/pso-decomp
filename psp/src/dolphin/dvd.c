@@ -41,9 +41,7 @@ static char current_dir[MAX_PATH] = "/";
 
 /* Called from main() with the executable's path: the data is in the USRDIR
  * next to the SYSDIR the executable boots from (or next to the EBOOT.PBP). */
-static void load_buckets(void);
 void psp_dvd_path(const char *name, char *out, size_t size);
-static int bucketed_count = -1;
 
 /* Diagnostics of the UMD's files for hardware, where there is no PSPLink:
  * lines appended to ms0:/PSO_UMD.TXT (when the data is on disc0:), each
@@ -99,32 +97,17 @@ static void umd_probe_open(const char *path) {
     }
 }
 
-static void umd_probe_list(const char *path) {
-    SceIoDirent entry;
-    SceUID dir = sceIoDopen(path);
-    int n = 0;
-    psp_umd_log("list %s: 0x%08x", path, (unsigned)dir);
-    if (dir < 0) {
-        return;
-    }
-    memset(&entry, 0, sizeof(entry));
-    while (sceIoDread(dir, &entry) > 0) {
-        psp_umd_log("  %s %u%s", entry.d_name, (unsigned)entry.d_stat.st_size,
-                    FIO_S_ISDIR(entry.d_stat.st_mode) ? " dir" : "");
-        memset(&entry, 0, sizeof(entry));
-        n++;
-    }
-    sceIoDclose(dir);
-    psp_umd_log("list %s: %d entries", path, n);
-}
-
 static void umd_probe(const char *boot) {
     sceIoRemove("ms0:/PSO_UMD.TXT");
     umd_log_on = 1;
-    psp_umd_log("boot path %s, data from %s, %d split directories", boot ? boot : "(none)", root, bucketed_count);
+    psp_umd_log("boot path %s, data from %s", boot ? boot : "(none)", root);
     {
-        static const char *const names[] = {"SOUND.BIN", "PSP_LOADING.BIN", "NowLoading.prs", "TITLE_ENG.PRS",
-                                            "Scene/map_city00_00n.rel", "Quest/battle_mlt_stg1_e.bin"};
+        /* SOUND.BIN, PSP_LOADING.BIN, dummy.bin, map_labo_on_f.bin: odd-length
+         * names, which did not open before mkiso.py gave every directory
+         * record its CD-XA field (its zero bytes end the name). */
+        static const char *const names[] = {"SOUND.BIN", "PSP_LOADING.BIN", "NowLoading.prs", "dummy.bin",
+                                            "map_labo_on_f.bin", "Scene/map_city00_00n.rel",
+                                            "Quest/battle_mlt_stg1_e.bin"};
         char path[MAX_PATH];
         unsigned int i;
         for (i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
@@ -133,17 +116,6 @@ static void umd_probe(const char *boot) {
         }
     }
     umd_probe_open("disc0:/PSP_GAME/SYSDIR/EBOOT.BIN");
-    {
-        /* Odd-length names not last in their directory: these failed before
-         * mkiso.py put a zero after every name. */
-        static const char *const others[] = {"dummy.bin", "map_labo_on_f.bin"};
-        char path[MAX_PATH];
-        unsigned int i;
-        for (i = 0; i < sizeof(others) / sizeof(others[0]); i++) {
-            psp_dvd_path(others[i], path, sizeof(path));
-            umd_probe_open(path);
-        }
-    }
 }
 
 /* A UMD (and the UMD a custom firmware's ISO driver makes of an image)
@@ -196,79 +168,8 @@ void psp_dvd_set_boot_path(const char *path) {
     }
     printf("dvd: data from %s\n", root);
     if (strncmp(root, "disc0:", 6) == 0) {
-        load_buckets(); /* now, before other threads ask for paths */
         umd_probe(path);
         psp_umd_log("UMD activate 0x%08x, ready 0x%08x", (unsigned)umd_activate_result, (unsigned)umd_ready_result);
-    }
-}
-
-/* The directories mkiso.py split (USRDIR/_BUCKETS.TXT: relative to USRDIR,
- * upper case, "" for USRDIR itself), as the PSP opens only files listed in
- * a directory's first sector: their files are in "_X/_Y", X and Y hex
- * digits of the FNV-1a hash h of the upper-case name (h % 16, h / 16 % 16),
- * as mkiso.py has it. */
-#define MAX_BUCKETED 16
-static char bucketed[MAX_BUCKETED][64];
-
-static void load_buckets(void) {
-    char text[MAX_BUCKETED * 64], path[MAX_PATH], *line, *next;
-    SceUID fd;
-    int n;
-    bucketed_count = 0;
-    snprintf(path, sizeof(path), "%s/_BUCKETS.TXT", root);
-    fd = sceIoOpen(path, PSP_O_RDONLY, 0);
-    if (fd < 0) {
-        return;
-    }
-    n = sceIoRead(fd, text, sizeof(text) - 1);
-    sceIoClose(fd);
-    text[n > 0 ? n : 0] = '\0';
-    for (line = text; line != NULL && *line != '\0' && bucketed_count < MAX_BUCKETED; line = next) {
-        next = strchr(line, '\n');
-        if (next != NULL) {
-            *next++ = '\0';
-        }
-        snprintf(bucketed[bucketed_count++], sizeof(bucketed[0]), "%s", line);
-    }
-    printf("dvd: %d directories split\n", bucketed_count);
-}
-
-/* "<root>/<dir>/<NAME>" as "<root>/<dir>/_X/_Y/<NAME>" when <dir> was split. */
-static void bucket_path(char *path, size_t size) {
-    size_t root_len = strlen(root);
-    char dir[MAX_PATH], name[MAX_PATH];
-    unsigned int h = 2166136261u;
-    static const char hex[] = "0123456789ABCDEF";
-    const unsigned char *c;
-    const char *rel, *slash;
-    int i;
-    if (bucketed_count < 0) {
-        load_buckets();
-    }
-    if (bucketed_count == 0 || strncmp(path, root, root_len) != 0 || path[root_len] != '/') {
-        return;
-    }
-    rel = path + root_len + 1;
-    slash = strrchr(rel, '/');
-    if (slash == NULL) {
-        dir[0] = '\0';
-        snprintf(name, sizeof(name), "%s", rel);
-    } else {
-        snprintf(dir, sizeof(dir), "%.*s", (int)(slash - rel), rel);
-        snprintf(name, sizeof(name), "%s", slash + 1);
-    }
-    for (i = 0; i < bucketed_count && strcmp(bucketed[i], dir) != 0; i++) {
-    }
-    if (i == bucketed_count || name[0] == '\0') {
-        return;
-    }
-    for (c = (const unsigned char *)name; *c != '\0'; c++) {
-        h = (h ^ *c) * 16777619u;
-    }
-    if (dir[0] == '\0') {
-        snprintf(path, size, "%s/_%c/_%c/%s", root, hex[h % 16], hex[h / 16 % 16], name);
-    } else {
-        snprintf(path, size, "%s/%s/_%c/_%c/%s", root, dir, hex[h % 16], hex[h / 16 % 16], name);
     }
 }
 
@@ -440,7 +341,6 @@ void psp_dvd_path(const char *name, char *out, size_t size) {
                 *c = (char)(*c - 'a' + 'A');
             }
         }
-        bucket_path(out, size);
         return;
     }
     snprintf(asked, sizeof(asked), "%s", out);
