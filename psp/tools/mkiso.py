@@ -120,6 +120,9 @@ def scan(root: Path, exclude: set[str]) -> Node:
 BUCKETS = 16
 BUCKET_LIST = "_BUCKETS.TXT"
 
+# The first sector files may use (room before them, as for other tools' tables).
+FIRST_FILE_LBA = 0
+
 
 def bucket_keys(name: str) -> tuple[str, str]:
     h = 2166136261
@@ -198,9 +201,23 @@ def files_in_disc_order(root: Node) -> list[Node]:
     return boot + [f for f in all_files if "USRDIR" in f.path.parts]
 
 
-def dir_record(node: Node, name: bytes) -> bytes:
+# The CD-XA system use field every directory record of a UMD has (as UMDGen
+# writes them): owner group and user 0, attributes (0x8D55 a directory,
+# 0x0D55 a file: mode 2 form 1, everyone may read and run), "XA", file
+# number 0, 5 bytes reserved. Besides being what the PSP expects, its zero
+# bytes end the name: the PSP's UMD file system reads a name up to a zero
+# byte, and without the field an odd-length name (SOUND.BIN: ISO 9660 pads
+# only even-length ones) ran into the next record and never opened.
+XA_DIRECTORY = bytes.fromhex("000000008d555841000000000000")
+XA_FILE = bytes.fromhex("000000000d555841000000000000")
+
+
+def dir_record(node: Node, name: bytes, xa: bool = True) -> bytes:
+    """A directory record; xa=False only for the volume descriptor's root
+    record, which is 34 bytes."""
     size = len(name)
-    length = 33 + size + (1 - size % 2)  # padded to an even length
+    system_use = (XA_DIRECTORY if node.is_dir else XA_FILE) if xa else b""
+    length = 33 + size + (1 - size % 2) + len(system_use)  # name padded to an even length
     rec = bytearray(length)
     rec[0] = length
     rec[2:10] = both32(node.lba)
@@ -210,6 +227,7 @@ def dir_record(node: Node, name: bytes) -> bytes:
     rec[28:32] = both16(1)
     rec[32] = size
     rec[33:33 + size] = name
+    rec[length - len(system_use):] = system_use
     return bytes(rec)
 
 
@@ -246,30 +264,9 @@ def sectors(n: int) -> int:
     return (n + SECTOR - 1) // SECTOR
 
 
-# Temporary: decoys that dvd.c's boot probe opens on hardware, to find why
-# SOUND.BIN and PSP_LOADING.BIN alone do not open from the UMD.
-PROBE_FILES = {
-    "SOUND.BIN": 16, "PSP_LOADING.BIN": 16, "SOUNDA.BIN": 16, "X.BIN": 16, "SOUND.DAT": 16,
-    "LOADING.BIN": 16, "PSP_X.DAT": 16, "PSPLOAD.DAT": 16, "ALIGNED.DAT": 4096,
-    "BIG.DAT": 23957504, "BIGODD.DAT": 23957505,
-}
-
-
-def add_probe_files(root: Node) -> None:
-    game = next(c for c in root.children if c.name == "PSP_GAME")
-    usrdir = next(c for c in game.children if c.name == "USRDIR")
-    probe = Node("_PROBE", usrdir.path / "_PROBE", usrdir, is_dir=True)
-    for name, size in sorted(PROBE_FILES.items()):
-        probe.children.append(Node(name, probe.path / name, probe, data=bytes(size)))
-    probe.children.sort(key=lambda c: c.iso_name())
-    usrdir.children.append(probe)
-    usrdir.children.sort(key=lambda c: c.iso_name())
-
-
 def build(root_dir: Path, out: Path, volume_id: str, exclude: set[str] = frozenset()) -> None:
     root = scan(root_dir, set(exclude))
     bucket_directories(root)
-    add_probe_files(root)
     dirs = directories(root)
     big = [d for d in dirs if directory_bytes(d) > SECTOR]
     if big:
@@ -293,6 +290,7 @@ def build(root_dir: Path, out: Path, volume_id: str, exclude: set[str] = frozens
     for d in dirs:
         d.lba = lba
         lba += sectors(d.size)
+    lba = max(lba, FIRST_FILE_LBA)
     for f in files:
         f.lba = lba
         lba += max(1, sectors(f.size))
@@ -312,7 +310,7 @@ def build(root_dir: Path, out: Path, volume_id: str, exclude: set[str] = frozens
     pvd[132:140] = both32(pt_size)
     pvd[140:144] = struct.pack("<I", l_table)
     pvd[148:152] = struct.pack(">I", m_table)
-    pvd[156:190] = dir_record(root, b"\0")
+    pvd[156:190] = dir_record(root, b"\0", xa=False)
     pvd[190:318] = text(volume_id, 128)          # volume set
     pvd[318:446] = text("", 128)                  # publisher
     pvd[446:574] = text("", 128)                  # data preparer
@@ -322,7 +320,13 @@ def build(root_dir: Path, out: Path, volume_id: str, exclude: set[str] = frozens
     pvd[830:847] = volume_date(newest)            # modification
     pvd[847:864] = volume_date(None)              # expiration
     pvd[864:881] = volume_date(newest)            # effective
-    pvd[881] = 1
+    pvd[881] = 2  # file structure version, as UMDGen and UMDs have it
+
+    # Application use: the disc's identity line, as UMDGen copies it from
+    # UMD_DATA.BIN ("ULUS-99999|0000000000000001|0001").
+    umd_data = (root_dir / "UMD_DATA.BIN").read_bytes().split(b"|")
+    pvd[883:1024] = b"|".join(umd_data[:3]).ljust(141, b" ")[:141]  # spaces to 1024, then zeros
+    assert len(pvd) == SECTOR
 
     terminator = bytearray(SECTOR)
     terminator[0] = 255
