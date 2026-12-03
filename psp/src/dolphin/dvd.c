@@ -56,7 +56,22 @@ void psp_dvd_set_boot_path(const char *path) {
     } else {
         strncat(root, "/USRDIR", sizeof(root) - strlen(root) - 1);
     }
+    {
+        /* Some custom firmware ISO drivers give the image's own path
+         * (ms0:/ISO/PSO.ISO) as the boot path: its data is on disc0. */
+        SceIoStat st;
+        if (sceIoGetstat(root, &st) < 0) {
+            printf("dvd: no %s (boot path %s): data from disc0\n", root, path);
+            snprintf(root, sizeof(root), "disc0:/PSP_GAME/USRDIR");
+        }
+    }
+    printf("dvd: data from %s\n", root);
 }
+
+/* The last file opened and how (the traced builds' screen overlay,
+ * loading_indicator.c). */
+char psp_dvd_last_path[MAX_PATH];
+int psp_dvd_last_result;
 
 /* The GameCube disc's file names are case-insensitive (the game opens
  * "SOUND.BIN" for sound.bin); the UMD's, as PPSSPP reads an ISO, are not.
@@ -302,6 +317,8 @@ BOOL DVDOpen(char *filename, DVDFileInfo *fileInfo) {
     } else {
         unlock_files();
         fd = sceIoOpen(path, PSP_O_RDONLY, 0);
+        snprintf(psp_dvd_last_path, sizeof(psp_dvd_last_path), "%s", path);
+        psp_dvd_last_result = fd;
         if (fd < 0) {
             psp_loading_end();
             OSReport("DVDOpen: cannot open %s (0x%08x)\n", path, (unsigned)fd);

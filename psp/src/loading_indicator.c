@@ -126,17 +126,81 @@ static const unsigned short hex_font[16] = {
     075757, 075717, 075755, 065656, 074447, 065556, 074647, 074644,
 };
 
-static void draw_hex(void *top, int stride, int format, int x, int y, unsigned int v) {
-    int d, row, col;
-    for (d = 0; d < 8; d++) {
-        unsigned int glyph = hex_font[(v >> (28 - 4 * d)) & 15];
-        for (row = 0; row < 7; row++) {
-            for (col = 0; col < 4; col++) {
-                int on = row > 0 && row < 6 && col < 3 && ((glyph >> ((5 - row) * 3 + (2 - col))) & 1);
-                fill_size(top, stride, format, x + d * 8 + col * 2, y + row * 2, 2, on ? 0xFFFFFF : 0x000000);
-            }
+/* Letters and the few marks a path has, in the same 3x5 form. */
+static const unsigned short letter_font[26] = {
+    025755, 065656, 074447, 065556, 074647, 074644, 074557, 055755, 072227, 011157, 055655, 044447, 057755,
+    075555, 075557, 075744, 075571, 075765, 074717, 072222, 055557, 055552, 055775, 055255, 055222, 071247,
+};
+
+static unsigned int glyph_of(char c) {
+    if (c >= '0' && c <= '9') {
+        return hex_font[c - '0'];
+    }
+    if (c >= 'a' && c <= 'z') {
+        c = (char)(c - 'a' + 'A');
+    }
+    if (c >= 'A' && c <= 'Z') {
+        return letter_font[c - 'A'];
+    }
+    switch (c) {
+    case '.':
+        return 000002;
+    case '/':
+        return 011244;
+    case '_':
+        return 000007;
+    case ':':
+        return 002020;
+    case '-':
+        return 000700;
+    default:
+        return 0;
+    }
+}
+
+/* One 3x5 glyph at twice its size on a black cell 8 by 14 pixels. */
+static void draw_glyph(void *top, int stride, int format, int x, int y, unsigned int glyph) {
+    int row, col;
+    for (row = 0; row < 7; row++) {
+        for (col = 0; col < 4; col++) {
+            int on = row > 0 && row < 6 && col < 3 && ((glyph >> ((5 - row) * 3 + (2 - col))) & 1);
+            fill_size(top, stride, format, x + col * 2, y + row * 2, 2, on ? 0xFFFFFF : 0x000000);
         }
     }
+}
+
+static void draw_hex(void *top, int stride, int format, int x, int y, unsigned int v) {
+    int d;
+    for (d = 0; d < 8; d++) {
+        draw_glyph(top, stride, format, x + d * 8, y, hex_font[(v >> (28 - 4 * d)) & 15]);
+    }
+}
+
+/* The last `max` characters of s. */
+static void draw_text(void *top, int stride, int format, int x, int y, const char *s, int max) {
+    int n = (int)strlen(s), i;
+    if (n > max) {
+        s += n - max;
+    }
+    for (i = 0; s[i] != '\0' && i < max; i++) {
+        draw_glyph(top, stride, format, x + i * 8, y, glyph_of(s[i]));
+    }
+}
+
+extern char psp_dvd_last_path[]; /* dolphin/dvd.c */
+extern int psp_dvd_last_result;
+
+/* At the bottom left, under what the black-screen test looks at and left
+ * of the loading picture: the latest function, its call site and the entry
+ * count (still moving or not); the last file opened; its open result. */
+static void draw_trace_overlay(void *top, int stride, int format) {
+    unsigned int fn, site, count;
+    psp_trace_state(&fn, &site, &count);
+    draw_hex(top, stride, format, 4, 216, fn);
+    draw_hex(top, stride, format, 76, 216, site);
+    draw_hex(top, stride, format, 148, 216, count);
+    draw_text(top, stride, format, 4, 232, psp_dvd_last_path, 38);
+    draw_hex(top, stride, format, 4, 248, (unsigned int)psp_dvd_last_result);
 }
 #endif
 
@@ -227,16 +291,7 @@ static void draw(void *top, int stride, int format, int frame) {
         fill(top, stride, format, CENTRE_X + dot_offset[k][0] - DOT / 2, CENTRE_Y + dot_offset[k][1] - DOT / 2,
              level | level << 8 | level << 16);
     }
-overlay:
-#ifdef PSO_PSP_TRACE
-    {
-        unsigned int fn, site, count;
-        psp_trace_state(&fn, &site, &count);
-        draw_hex(top, stride, format, 8, 8, fn);
-        draw_hex(top, stride, format, 80, 8, site);
-        draw_hex(top, stride, format, 152, 8, count);
-    }
-#endif
+overlay:;
 }
 
 static int run(SceSize args, void *argp) {
@@ -254,6 +309,11 @@ static int run(SceSize args, void *argp) {
         sceKernelDelayThread(drawing && picture_pixels != NULL ? PICTURE_STEP_US : STEP_US);
         drawing = 0;
         top = displayed(&stride, &format);
+#ifdef PSO_PSP_TRACE
+        if (top != NULL) {
+            draw_trace_overlay(top, stride, format); /* on every frame, black or not */
+        }
+#endif
         if (top == NULL || !is_black(top, stride, format)) {
             black_since = 0;
             showing = 0;
