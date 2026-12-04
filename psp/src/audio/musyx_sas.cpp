@@ -121,6 +121,15 @@ void hwIRQLeaveCritical(void) {
 
 static u8 *pool;
 static u32 pool_used, pool_peak;
+/* The samples in the pool by offset, so a bank freed out of order frees its
+ * own bytes (MusyX frees by address; a bump pointer took them off the top,
+ * under samples still playing, which later uploads then overwrote). */
+#define POOL_BLOCKS 2048
+static struct {
+    u32 offset;
+    u32 length;
+} pool_blocks[POOL_BLOCKS];
+static u32 pool_block_count;
 static struct {
     u8 *data;
     u32 length;
@@ -137,10 +146,23 @@ void aramInit(u32 length) {
     (void)length;
     psp_musyx_reserve_memory();
     pool_used = 0;
+    pool_block_count = 0;
 }
 
 void aramUploadData(u8 *src, u32 dst, u32 len, s32 dir, ARAMTransferCallback callback, u32 user) {
     if (dir == 0 || dir == 1) {
+        u32 i;
+        /* hwFlushStream rounds the offset down and the length up to 32 bytes:
+         * up to 31 of them would land past a stream buffer (a heap block). */
+        for (i = 0; i < STREAM_BUFFERS; i++) {
+            uaddr base = (uaddr)streams[i].data;
+            if (base != 0 && dst >= base && dst < base + streams[i].length) {
+                if (dst + len > base + streams[i].length) {
+                    len = (u32)(base + streams[i].length - dst);
+                }
+                break;
+            }
+        }
         memcpy((void *)dst, src, len);
     }
     if (callback != NULL) {
@@ -153,13 +175,25 @@ void aramSyncTransferQueue(void) {
 
 s32 aramStoreData(u8 *src, u32 size) {
     u32 len = (size + SAMPLE_ALIGN - 1) & ~(SAMPLE_ALIGN - 1);
+    u32 i, at = 0;
     u8 *dst;
-    if (pool == NULL || pool_used + len > SAMPLE_POOL_SIZE) {
+    /* The first gap it fits, between the blocks (kept in offset order). */
+    for (i = 0; i < pool_block_count; i++) {
+        if (pool_blocks[i].offset - at >= len) {
+            break;
+        }
+        at = pool_blocks[i].offset + pool_blocks[i].length;
+    }
+    if (pool == NULL || pool_block_count >= POOL_BLOCKS || at + len > SAMPLE_POOL_SIZE) {
         OSReport("MusyX: no sample memory for %u bytes (%u of %u KB used)\n", (unsigned)size,
                  (unsigned)(pool_used >> 10), (unsigned)(SAMPLE_POOL_SIZE >> 10));
         return 0;
     }
-    dst = pool + pool_used;
+    memmove(&pool_blocks[i + 1], &pool_blocks[i], (pool_block_count - i) * sizeof(pool_blocks[0]));
+    pool_blocks[i].offset = at;
+    pool_blocks[i].length = len;
+    pool_block_count++;
+    dst = pool + at;
     memcpy(dst, src, size);
     sceKernelDcacheWritebackRange(dst, len);
     pool_used += len;
@@ -173,9 +207,17 @@ s32 aramStoreData(u8 *src, u32 size) {
 }
 
 void aramRemoveData(s32 addr, s32 size) {
-    u32 len = ((u32)size + SAMPLE_ALIGN - 1) & ~(SAMPLE_ALIGN - 1);
-    (void)addr;
-    pool_used = len <= pool_used ? pool_used - len : 0;
+    u32 offset = (u32)((u8 *)(uaddr)addr - pool), i;
+    (void)size; /* the block knows its length */
+    for (i = 0; i < pool_block_count; i++) {
+        if (pool_blocks[i].offset == offset) {
+            pool_used -= pool_blocks[i].length;
+            pool_block_count--;
+            memmove(&pool_blocks[i], &pool_blocks[i + 1], (pool_block_count - i) * sizeof(pool_blocks[0]));
+            return;
+        }
+    }
+    OSReport("MusyX: removing samples at 0x%08x that are not in the pool\n", (unsigned)addr);
 }
 
 u8 aramAllocateStreamBuffer(u32 len) {
