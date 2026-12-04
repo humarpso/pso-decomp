@@ -5,6 +5,7 @@
 #   make eboot    build/psp/EBOOT.PBP only
 #   make pack     lay out pack/psp/ (the UMD contents)
 #   make iso      pack/pso.iso (same as make)
+#   make test     pack/pso.iso for testing: PSP_TRACE, GODMODE and PSP_LOG on
 #   make stubs    regenerate psp/stubs/ from what the game still lacks
 #   make clean    remove build/psp/ and pack/
 #
@@ -56,7 +57,7 @@ GOD := $(if $(filter on ON On 1 yes YES true TRUE,$(GODMODE)),ON,OFF)
 # PSP_TRACE or PSP_PROFILE configures it again (and rebuilds what it changes).
 CONFIG_STAMP := $(BUILD_DIR)/.configured-trace-$(TRACE)-profile-$(PROFILE)-fine-$(PROFILE_FINE)-log-$(MS_LOG)-lto-$(LTO)-god-$(GOD)-near-$(PSP_NEAR)
 
-.PHONY: all configure eboot pack iso stubs clean
+.PHONY: all configure eboot pack iso test stubs clean
 
 all: iso
 
@@ -75,6 +76,11 @@ pack: configure
 
 iso: configure
 	$(CMAKE) --build $(BUILD_DIR) --target iso
+
+# The testing image: traced, god mode, hardware log. Other options (PSP_NEAR,
+# PSP_PROFILE, ...) pass through as usual.
+test:
+	$(MAKE) iso PSP_TRACE=on GODMODE=on PSP_LOG=on
 
 stubs: eboot
 	$(PYTHON) psp/tools/gen_stubs.py $(BUILD_DIR)
