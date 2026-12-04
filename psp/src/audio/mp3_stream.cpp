@@ -17,8 +17,8 @@
 // (ADXT_StartFname) or AFS entries joined without gaps (ADXT_EntryAfs and
 // adxt_start_seamless, the music sequencer's blocks). The game's thread only
 // changes the player's state; the player's thread does the reading, decoding
-// and output. The PSP has two sceMp3 handles, so a source holds one only
-// while it plays.
+// and output. The PSP has two sceMp3 handles: they are reserved once and
+// lent to a player while it plays a source (see Decoder).
 
 #include <pspsdk.h>
 #include "psp_profile.h"
@@ -91,8 +91,6 @@ struct Player {
     bool used;
     SceUID thread;
     s32 audio_channel;
-    u8 *mp3_buf;
-    u8 *pcm_buf;
     s16 out[OUT_SAMPLES * 2] __attribute__((aligned(64)));
 
     // Set by the game's thread, read by the player's.
@@ -204,106 +202,138 @@ bool read_stream_info(SceUID fd, u32 offset, StreamInfo *info) {
     return info->samples > 0 && info->bytes > 0;
 }
 
-// Which player holds each sceMp3 handle. A release by a player that does not
-// hold the handle (a second release, after another player reserved the same
-// number) would pull the decoder from under the other player: it is
-// reported and skipped.
-const int MAX_HANDLES = 8;
-Player *volatile handle_owner[MAX_HANDLES];
+// The two sceMp3 decoders, reserved once and lent to the players. Handles
+// are never released: PPSSPP numbers a new handle by how many are reserved,
+// so after an out-of-order release (handle 0 while handle 1 plays) the next
+// reservation got handle 1 again and two streams fed one decoder (garbage
+// frames, then a crash in its MP3 decoder). Each decoder is reserved over a
+// stream from 0 to the end of time; positions in it are offsets into the
+// region the borrowing player points it at (`base`, `length`), and a new
+// region starts with sceMp3ResetPlayPosition (all streams are 44.1 kHz
+// stereo, which sceMp3Init read from the first).
+const int DECODERS = 2;
+
+struct Decoder {
+    SceInt32 handle; // -1 until reserved
+    bool initialized;
+    Player *volatile owner;
+    u8 *mp3_buf;
+    u8 *pcm_buf;
+    SceUID fd;
+    u32 base, length; // the borrowed region: file offset of position 0, bytes
+    int file_size;    // the file's size, to notice a descriptor another file took
+    const char *path;
+};
+
+Decoder decoders[DECODERS];
 
 int player_index(const Player *p) { return (int)(p - players); }
 
-void own_handle(Player *p, SceInt32 h) {
-    if (h >= 0 && h < MAX_HANDLES) {
-        if (handle_owner[h] != NULL && handle_owner[h] != p) {
-            printf("mp3_stream: player %d got handle %d, which player %d still holds\n", player_index(p), (int)h,
-                   player_index(handle_owner[h]));
+// A free decoder for the player, reserved if it is not yet, or NULL.
+Decoder *acquire_decoder(Player *p) {
+    for (int i = 0; i < DECODERS; i++) {
+        Decoder *d = &decoders[i];
+        {
+            Lock lock;
+            if (d->owner != NULL) {
+                continue;
+            }
+            d->owner = p;
         }
-        handle_owner[h] = p;
+        if (d->handle < 0) {
+            SceMp3InitArg arg;
+            memset(&arg, 0, sizeof(arg));
+            arg.mp3StreamStart = 0;
+            arg.mp3StreamEnd = 0x7FFFFFFF;
+            arg.mp3Buf = d->mp3_buf;
+            arg.mp3BufSize = MP3_BUF_SIZE;
+            arg.pcmBuf = d->pcm_buf;
+            arg.pcmBufSize = PCM_BUF_SIZE;
+            d->handle = d->mp3_buf != NULL && d->pcm_buf != NULL ? sceMp3ReserveMp3Handle(&arg) : -1;
+            if (d->handle < 0) {
+                printf("mp3_stream: no sceMp3 handle for decoder %d (%08x)\n", i, (unsigned)d->handle);
+                d->handle = -1;
+                d->owner = NULL;
+                continue;
+            }
+            for (int j = 0; j < DECODERS; j++) {
+                if (j != i && decoders[j].handle == d->handle) {
+                    printf("mp3_stream: decoders %d and %d got the same handle %d\n", j, i, (int)d->handle);
+                }
+            }
+        }
+        return d;
     }
+    return NULL;
 }
 
-void release_handle(Player *p, SceInt32 h) {
-    if (h < 0) {
-        return;
+void release_decoder(Decoder *d) {
+    if (d != NULL) {
+        d->fd = -1;
+        d->owner = NULL;
     }
-    if (h < MAX_HANDLES && handle_owner[h] != p) {
-        printf("mp3_stream: player %d releasing handle %d it does not hold (%d holds it); skipped\n",
-               player_index(p), (int)h, handle_owner[h] != NULL ? player_index(handle_owner[h]) : -1);
-        return;
-    }
-    if (h < MAX_HANDLES) {
-        handle_owner[h] = NULL;
-    }
-    sceMp3ReleaseMp3Handle(h);
-}
-
-// An sceMp3 handle over the stream's frames from `from` (a byte offset from
-// the first frame) to the end.
-SceInt32 open_decoder(Player *p, SceUID fd, const StreamInfo *info, u32 from) {
-    SceMp3InitArg arg;
-    memset(&arg, 0, sizeof(arg));
-    arg.mp3StreamStart = info->data_start + from;
-    arg.mp3StreamEnd = info->data_start + info->bytes;
-    arg.mp3Buf = p->mp3_buf;
-    arg.mp3BufSize = MP3_BUF_SIZE;
-    arg.pcmBuf = p->pcm_buf;
-    arg.pcmBufSize = PCM_BUF_SIZE;
-    SceInt32 h = sceMp3ReserveMp3Handle(&arg);
-    if (h < 0) {
-        return h;
-    }
-    own_handle(p, h);
-    // Feed it before sceMp3Init, which reads the first frames.
-    while (sceMp3CheckStreamDataNeeded(h) > 0) {
-        SceUChar8 *dst;
-        SceInt32 towrite, srcpos;
-        if (sceMp3GetInfoToAddStreamData(h, &dst, &towrite, &srcpos) < 0) {
-            break;
-        }
-        sceIoLseek32(fd, srcpos, PSP_SEEK_SET);
-        int n = sceIoRead(fd, dst, towrite);
-        sceMp3NotifyAddStreamData(h, n < 0 ? 0 : n);
-        if (n <= 0) {
-            break;
-        }
-    }
-    if (sceMp3Init(h) < 0) {
-        release_handle(p, h);
-        return -1;
-    }
-    sceMp3SetLoopNum(h, 0);
-    return h;
 }
 
 // Returns false when the descriptor no longer reads the stream's file (its
 // size changed: something closed it and another file got its number).
-bool feed(SceInt32 h, SceUID fd, int file_size, const char *path) {
+bool feed(Decoder *d) {
+    SceInt32 h = d->handle;
     if (sceMp3CheckStreamDataNeeded(h) > 0) {
         SceUChar8 *dst;
         SceInt32 towrite, srcpos;
         if (sceMp3GetInfoToAddStreamData(h, &dst, &towrite, &srcpos) >= 0) {
-            int size = sceIoLseek32(fd, 0, PSP_SEEK_END);
-            if (size != file_size) {
+            int size = sceIoLseek32(d->fd, 0, PSP_SEEK_END);
+            if (size != d->file_size) {
                 static int reported;
                 if (reported < 8) {
-                    printf("mp3_stream: descriptor %d of %s is %d bytes, not %d: another file took it\n", (int)fd,
-                           path, size, file_size);
+                    printf("mp3_stream: descriptor %d of %s is %d bytes, not %d: another file took it\n",
+                           (int)d->fd, d->path, size, d->file_size);
                     reported++;
                 }
                 return false;
             }
-            sceIoLseek32(fd, srcpos, PSP_SEEK_SET);
-            int n = sceIoRead(fd, dst, towrite);
-            if (n < 0 || (n == 0 && towrite > 0)) {
-                static int reported;
-                if (reported < 8) {
-                    printf("mp3_stream: read of %d bytes at %d failed (%08x)\n", (int)towrite, (int)srcpos, n);
-                    reported++;
+            int n = 0;
+            if ((u32)srcpos < d->length) {
+                u32 want = d->length - (u32)srcpos < (u32)towrite ? d->length - (u32)srcpos : (u32)towrite;
+                sceIoLseek32(d->fd, (int)(d->base + (u32)srcpos), PSP_SEEK_SET);
+                n = sceIoRead(d->fd, dst, (int)want);
+                if (n < 0 || (n == 0 && want > 0)) {
+                    static int reported;
+                    if (reported < 8) {
+                        printf("mp3_stream: read of %u bytes at %u failed (%08x)\n", (unsigned)want,
+                               (unsigned)(d->base + (u32)srcpos), n);
+                        reported++;
+                    }
                 }
             }
             sceMp3NotifyAddStreamData(h, n < 0 ? 0 : n);
         }
+    }
+    return true;
+}
+
+// Points the decoder at the `length` bytes of frames from file offset `base`
+// and fills it (the first time, sceMp3Init reads the first frames).
+bool start_stream(Decoder *d, SceUID fd, int file_size, const char *path, u32 base, u32 length) {
+    d->fd = fd;
+    d->file_size = file_size;
+    d->path = path;
+    d->base = base;
+    d->length = length;
+    if (d->initialized && sceMp3ResetPlayPosition(d->handle) < 0) {
+        return false;
+    }
+    for (int i = 0; i < 16 && sceMp3CheckStreamDataNeeded(d->handle) > 0; i++) {
+        if (!feed(d)) {
+            return false;
+        }
+    }
+    if (!d->initialized) {
+        if (sceMp3Init(d->handle) < 0) {
+            return false;
+        }
+        sceMp3SetLoopNum(d->handle, 0);
+        d->initialized = true;
     }
     return true;
 }
@@ -374,16 +404,30 @@ bool play_source(Player *p, const Source *src, u32 generation, int *fill) {
     p->current_samples = info.samples;
     bool loops = info.loop_end > info.loop_start && p->auto_repeat != 0;
 
+    // A decoder can be briefly unavailable (there are two, and a crossfade
+    // holds both): try again for a while before giving up.
+    Decoder *d = NULL;
+    for (int attempt = 0; attempt < 20 && d == NULL && p->generation == generation && !p->quit; attempt++) {
+        d = acquire_decoder(p);
+        if (d == NULL) {
+            sceKernelDelayThread(50000);
+        }
+    }
+    bool ok = d != NULL && start_stream(d, fd, file_size, src->path, info.data_start, (u32)info.bytes);
+    if (!ok) {
+        if (p->generation == generation && !p->quit) {
+            report("no MP3 decoder for %s", src->path);
+        }
+        release_decoder(d);
+        sceIoClose(fd);
+        return false;
+    }
+
     // `position` counts decoder output samples; audio is [skip, skip + samples).
     s32 position = 0;
     s32 begin = info.skip;
     s32 end = info.skip + (loops ? info.loop_end : info.samples);
-    SceInt32 h = open_decoder(p, fd, &info, 0);
-    bool ok = h >= 0;
     int restarts = 0; // loop restarts since the last decoded frame
-    if (!ok) {
-        report("no MP3 decoder for %s", src->path);
-    }
     while (ok) {
         SceShort16 *pcm;
 #ifdef PSO_PSP_PROFILE
@@ -391,7 +435,7 @@ bool play_source(Player *p, const Source *src, u32 generation, int *fill) {
 #endif
         // A descriptor another file took is handled as a decoder failure:
         // the file is opened again.
-        int bytes = feed(h, fd, file_size, src->path) ? sceMp3Decode(h, &pcm) : (int)0x80000000;
+        int bytes = feed(d) ? sceMp3Decode(d->handle, &pcm) : (int)0x80000000;
 #ifdef PSO_PSP_PROFILE
         psp_prof_add("music thread: MP3 read and decode", psp_prof_now() - decode_start);
 #endif
@@ -411,8 +455,6 @@ bool play_source(Player *p, const Source *src, u32 generation, int *fill) {
                 break;
             }
             // The file may be what failed (a USB read on host0): open it again.
-            release_handle(p, h);
-            h = -1;
             sceIoClose(fd);
             sceKernelDelayThread(100000 * restarts);
             fd = sceIoOpen(src->path, PSP_O_RDONLY, 0);
@@ -424,33 +466,24 @@ bool play_source(Player *p, const Source *src, u32 generation, int *fill) {
             file_size = sceIoLseek32(fd, 0, PSP_SEEK_END);
             position = end;
         } else {
-        int count = bytes / 4;
-        restarts = 0;
-        int from = begin > position ? begin - position : 0;
-        int to = end - position < count ? end - position : count;
-        if (to > from && !put_samples(p, generation, pcm + from * 2, to - from, fill)) {
-            ok = false;
-            break;
-        }
-        position += count;
+            int count = bytes / 4;
+            restarts = 0;
+            int from = begin > position ? begin - position : 0;
+            int to = end - position < count ? end - position : count;
+            if (to > from && !put_samples(p, generation, pcm + from * 2, to - from, fill)) {
+                ok = false;
+                break;
+            }
+            position += count;
         }
         if (position >= end) {
             if (!loops) {
                 break;
             }
             // Back to the loop start: decoding restarts a few frames earlier.
-            // The handle can be briefly unavailable (the PSP has two, and a
-            // crossfade holds both): try again for a while before giving up.
-            release_handle(p, h);
-            h = -1;
-            for (int attempt = 0; attempt < 20 && h < 0 && p->generation == generation && !p->quit; attempt++) {
-                h = open_decoder(p, fd, &info, (u32)info.loop_offset);
-                if (h < 0) {
-                    sceKernelDelayThread(50000);
-                }
-            }
-            if (h < 0) {
-                report_code("cannot restart %s at its loop start (%08x)", src->path, h);
+            if (!start_stream(d, fd, file_size, src->path, info.data_start + (u32)info.loop_offset,
+                              (u32)(info.bytes - info.loop_offset))) {
+                report("cannot restart %s at its loop start", src->path);
                 ok = false;
                 break;
             }
@@ -459,7 +492,7 @@ bool play_source(Player *p, const Source *src, u32 generation, int *fill) {
             end = info.loop_discard + (info.loop_end - info.loop_start);
         }
     }
-    release_handle(p, h);
+    release_decoder(d);
     if (fd >= 0) {
         sceIoClose(fd);
     }
@@ -567,6 +600,14 @@ void adxt_init(void) {
     if (sceMp3InitResource() < 0) {
         printf("mp3_stream: sceMp3InitResource failed\n");
     }
+    for (int i = 0; i < DECODERS; i++) {
+        decoders[i].handle = -1;
+        decoders[i].initialized = false;
+        decoders[i].owner = NULL;
+        decoders[i].fd = -1;
+        decoders[i].mp3_buf = (u8 *)memalign(64, MP3_BUF_SIZE);
+        decoders[i].pcm_buf = (u8 *)memalign(64, PCM_BUF_SIZE);
+    }
     initialized = true;
 }
 
@@ -575,6 +616,15 @@ void adxt_finish(void) {
         adx_destroy_stream_player(reinterpret_cast<AdxtPlayer *>(&players[i]));
     }
     if (initialized) {
+        for (int i = 0; i < DECODERS; i++) {
+            if (decoders[i].handle >= 0) {
+                sceMp3ReleaseMp3Handle(decoders[i].handle);
+            }
+            free(decoders[i].mp3_buf);
+            free(decoders[i].pcm_buf);
+            memset(&decoders[i], 0, sizeof(decoders[i]));
+            decoders[i].handle = -1;
+        }
         sceMp3TermResource();
         adxf_finish();
         adxstm_finish_fs();
@@ -626,16 +676,9 @@ AdxtPlayer *adx_create_stream_player(s32 n, void *work, s32 size) {
             continue;
         }
         memset(p, 0, sizeof(*p));
-        p->mp3_buf = (u8 *)memalign(64, MP3_BUF_SIZE);
-        p->pcm_buf = (u8 *)memalign(64, PCM_BUF_SIZE);
         p->audio_channel = sceAudioChReserve(PSP_AUDIO_NEXT_CHANNEL, OUT_SAMPLES, PSP_AUDIO_FORMAT_STEREO);
-        if (p->mp3_buf == NULL || p->pcm_buf == NULL || p->audio_channel < 0) {
-            printf("mp3_stream: no buffers or audio channel for a player\n");
-            free(p->mp3_buf);
-            free(p->pcm_buf);
-            if (p->audio_channel >= 0) {
-                sceAudioChRelease(p->audio_channel);
-            }
+        if (p->audio_channel < 0) {
+            printf("mp3_stream: no audio channel for a player\n");
             return NULL;
         }
         p->auto_repeat = 1;
@@ -644,8 +687,6 @@ AdxtPlayer *adx_create_stream_player(s32 n, void *work, s32 size) {
                                           PSP_THREAD_ATTR_USER, NULL);
         if (p->thread < 0) {
             sceAudioChRelease(p->audio_channel);
-            free(p->mp3_buf);
-            free(p->pcm_buf);
             return NULL;
         }
         p->used = true;
@@ -666,8 +707,6 @@ void adx_destroy_stream_player(AdxtPlayer *player) {
     sceKernelWaitThreadEnd(p->thread, NULL);
     sceKernelDeleteThread(p->thread);
     sceAudioChRelease(p->audio_channel);
-    free(p->mp3_buf);
-    free(p->pcm_buf);
     p->used = false;
 }
 
