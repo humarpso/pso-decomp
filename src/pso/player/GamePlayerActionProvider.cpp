@@ -2611,6 +2611,17 @@ const s32 ** player_motion_clip_roots_b[6] = {
     hucaseal_motion_file_tables, ramarl_motion_file_tables,
 };
 u8 *game_action_motion_buffer;
+#ifdef __PSP__
+// The game's player motions (the 114 sets of player_motion_clip_roots_b, from
+// PlyMotionData.rlc) are 7072 bytes at most, decrypted: 8 KB cells hold any
+// of them, and the buffer of 4 players x 16 motions is half the GameCube's
+// (the 16 KB cells are for the lobby's, up to 15712 bytes).
+#define GAME_MOTION_CELL_SIZE 0x2000
+#define GAME_MOTION_BUFFER_SIZE (4 * 16 * GAME_MOTION_CELL_SIZE)
+#else
+#define GAME_MOTION_CELL_SIZE PLAYER_MOTION_CELL_SIZE
+#define GAME_MOTION_BUFFER_SIZE 0x100000
+#endif
 
 int PlayerMotionKey::matches(s32 body_type, s32 motion_type) {
     bool match = false;
@@ -2648,7 +2659,7 @@ PlayerMotionKey::PlayerMotionKey() {
 }
 
 u8 *GamePlayerActionProvider::get_cell_address(s32 set, s32 slot) {
-    return game_action_motion_buffer + (slot + set * get_motion_count()) * PLAYER_MOTION_CELL_SIZE;
+    return game_action_motion_buffer + (slot + set * get_motion_count()) * GAME_MOTION_CELL_SIZE;
 }
 
 void GamePlayerActionProvider::mark_attack_motions() {
@@ -2712,7 +2723,7 @@ void free_game_action_motion_buffer() {
     }
 }
 void alloc_game_action_motion_buffer() {
-    game_action_motion_buffer = new u8[0x100000];
+    game_action_motion_buffer = new u8[GAME_MOTION_BUFFER_SIZE];
 }
 void release_game_player_actions() { free_game_action_motion_buffer(); set_player_action_provider_selector(0); }
 void init_game_player_actions() { set_player_action_provider_selector(1); alloc_game_action_motion_buffer(); }
