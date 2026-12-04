@@ -235,6 +235,10 @@ endif()
 
 # Testing builds: the local player takes no damage and every hit kills an
 # enemy, to get through the game quickly.
+# The 3D world's near plane at least this far (psp/src/dolphin/gx.c).
+set(PSO_PSP_WORLD_NEAR 10 CACHE STRING "Minimum near plane distance of the 3D world")
+target_compile_definitions(pso_code_settings INTERFACE PSO_PSP_WORLD_NEAR=${PSO_PSP_WORLD_NEAR})
+
 option(PSO_PSP_GODMODE "Local player takes no damage; hits kill enemies" OFF)
 if(PSO_PSP_GODMODE)
     target_compile_definitions(pso_code_settings INTERFACE PSO_PSP_GODMODE)

@@ -552,8 +552,18 @@ void GXGetViewportv(f32 *vp) {
  * 16 bits to the GameCube's 24, and the game's projections start at 1 (to
  * 21000). A surface d away resolves depth steps of about d * d / (near *
  * 65536): with 1, decals and shadows a fraction of a unit over the ground
- * fought with it a few metres away. */
-#define WORLD_NEAR_MIN 5.0f
+ * fought with it a few metres away.
+ *
+ * Further out helps big triangles too: the GE trims a triangle at the near
+ * plane, but drops it whole when a corner then lands more than about 2048
+ * pixels from the screen's centre, and the trimmed edge lands at about
+ * (sideways distance / near) times the focal length. Twice the near plane
+ * keeps triangles twice as wide. What is nearer than it is clipped (the
+ * camera stays well behind the player). make PSP_NEAR=n sets it. */
+#ifndef PSO_PSP_WORLD_NEAR
+#define PSO_PSP_WORLD_NEAR 10
+#endif
+#define WORLD_NEAR_MIN ((f32)(PSO_PSP_WORLD_NEAR))
 
 /* GX's projection as the GE's: GX clips z to [-w, 0], the GE to [-w, w]. */
 static void ge_projection(f32 m[4][4], ScePspFMatrix4 *ge) {
