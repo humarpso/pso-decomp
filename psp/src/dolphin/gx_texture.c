@@ -9,6 +9,7 @@
  * stage reads (psp_gx_bind_texture) when it draws. */
 
 #include <malloc.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -636,12 +637,48 @@ void GXLoadTexObj(GXTexObj *obj, GXTexMapID id) {
     }
 }
 
+#ifdef PSO_PSP_TRACE
+int psp_trace_callers(unsigned int *out, int n); /* trace.c */
+
+/* Tiny textures (64 texels or fewer) are placeholders: the frame-copy
+ * targets the PSP never fills (CameraCapture's 8x8 capture texture) and the
+ * like. The first draws with each one log who made them, so a garbage
+ * overlay names its caller. */
+static void report_tiny_texture(const PspTexObj *t) {
+    static void *seen[16];
+    static int reports;
+    unsigned int sites[10];
+    int i, n;
+    if ((u32)t->width * t->height > 64 || reports >= 64) {
+        return;
+    }
+    for (i = 0; i < 16 && seen[i] != NULL; i++) {
+        if (seen[i] == t->image) {
+            return;
+        }
+    }
+    if (i < 16) {
+        seen[i] = t->image;
+    }
+    reports++;
+    n = psp_trace_callers(sites, 10);
+    printf("tex: tiny %dx%d fmt %d at %p drawn from", t->width, t->height, t->format, t->image);
+    for (i = 0; i < n; i++) {
+        printf(" 0x%08x", sites[i]);
+    }
+    printf("\n");
+}
+#endif
+
 int psp_gx_bind_texture(int map) {
     const PspTexObj *t;
     if (map < 0 || map >= MAX_MAPS || maps[map].image == NULL) {
         return 0;
     }
     t = &maps[map];
+#ifdef PSO_PSP_TRACE
+    report_tiny_texture(t);
+#endif
     /* GXLoadTlut and GXInvalidateTexAll clear bound_valid, so a palette that
      * changes is loaded again; an unchanged one is not (indexed textures,
      * the menu font among them, used to reload theirs on every draw). */
