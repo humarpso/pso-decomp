@@ -1,5 +1,8 @@
 #define PSO_SDK_COMPACT_MATH
 #include <dolphin/gx.h>
+#ifdef __PSP__
+#include <stdio.h>
+#endif
 #undef PSO_SDK_COMPACT_MATH
 #include "types.h"
 #include <dolphin/os.h>
@@ -148,7 +151,54 @@ void load_current_tex_matrix(s32 index) {
 }
 #pragma pop
 
+#ifdef __PSP__
+#define PSP_USER_RAM(p) ((u32)(p) - 0x08800000u < 0x01800000u)
+#ifdef PSO_PSP_TRACE
+extern "C" int psp_trace_callers(unsigned int *out, int n);
+#endif
+// A material asking for a texture its list does not hold, or a list whose
+// entries are not textures (freed, never loaded): skip the bind and say so,
+// where the GC would read whatever lies there and draw on.
+static int psp_bad_list_texture(NJS_TEXLIST *list, s32 index) {
+    GinjaTextureState *texture;
+    const char *why = NULL;
+    if (list == NULL || !PSP_USER_RAM(list) || !PSP_USER_RAM(list->textures)) {
+        why = "no list";
+    } else if ((u32)index >= list->nbTexture) {
+        why = "index past the list";
+    } else if (!PSP_USER_RAM(texture = list->textures[index].texture) || !PSP_USER_RAM(texture->surface) ||
+               !PSP_USER_RAM(texture->surface->header.pixels)) {
+        why = "entry not a loaded texture";
+    }
+    if (why == NULL) {
+        return 0;
+    }
+#ifdef PSO_PSP_TRACE
+    {
+        static int reports;
+        if (reports < 16) {
+            unsigned int sites[10];
+            int i, n = psp_trace_callers(sites, 10);
+            reports++;
+            printf("tex: %s: index %d of list %p (%d entries) from", why, (int)index, list,
+                   (list != NULL && PSP_USER_RAM(list)) ? (int)list->nbTexture : -1);
+            for (i = 0; i < n; i++) {
+                printf(" 0x%08x", sites[i]);
+            }
+            printf("\n");
+        }
+    }
+#endif
+    return 1;
+}
+#endif
+
 void load_list_texture(s32 index, s32 wrap_s, s32 wrap_t, s32 map) {
+#ifdef __PSP__
+    if (psp_bad_list_texture(current_render_context->textures, index)) {
+        return;
+    }
+#endif
     GinjaTextureState *texture = current_render_context->textures->textures[index].texture;
     GinjaSurfaceState *surface = texture->surface;
     u32 flags = surface->header.flags;
