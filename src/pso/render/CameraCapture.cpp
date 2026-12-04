@@ -683,7 +683,13 @@ void TCameraCapturePass::render_shadows() {
 
 void TCameraCapturePass::render() {
     if (!(get_camera_capture_flags() & CAPTURE_LIVE_VIEW_RENDERING)) {
+#ifdef __PSP__
+        // No motion blur: the GC copies every frame and blends the last one
+        // back over the next; the PSP copies none, so neither pass draws.
+        if (0) {
+#else
         if (flags & 1) {
+#endif
             if (is_capture_overlay_ready() == 1) {
                 TCameraCtrl::restore_full_screen_view();
                 begin_effect_render();
@@ -693,8 +699,10 @@ void TCameraCapturePass::render() {
                 disable_camera_capture_overlay();
             }
         } else {
+#ifndef __PSP__
             set_viewport_captured();
             capture_viewport_texture();
+#endif
         }
         if (is_screen_bw_requested()) {
             clear_screen_bw_request();

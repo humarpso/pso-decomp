@@ -54,7 +54,9 @@ TBoss5GryphonDemo::TBoss5GryphonDemo(TObject *parent, s32 *done_flag, f32 frame_
 
 void set_camera_capture_overlay_alpha(int alpha) {
     camera_capture_overlay_alpha = alpha;
+#ifndef __PSP__  // motion blur: blends a copy of the last frame the PSP never makes
     camera_capture_flags |= CAPTURE_OVERLAY_REQUESTED;
+#endif
 }
 
 void Boss5GryphonMotionEntry::init() {
