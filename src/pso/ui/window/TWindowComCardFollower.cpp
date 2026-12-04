@@ -1,6 +1,9 @@
 // Emit the follower vtable before the status-icon jump table.
 #pragma defer_codegen on
 
+#ifdef __PSP__
+#include "psp_widescreen.h"
+#endif
 #include "pso/ui/window/WindowSpritePart.h"
 #include "types.h"
 #include "pso/system/NinjaTypes.h"
@@ -70,6 +73,12 @@ void TWindowComCardFollower::run_task() {
 }
 
 void TWindowComCardFollower::render() {
+#ifdef __PSP__
+    // Placed beside its status window (the status effect and chain icons),
+    // which is not its parent in the object tree: it moves to the side the
+    // window moved to on the 16:9 screen, not the one its own position is on.
+    psp_ui_anchor_fix(psp_ui_anchor_of(parent_window));
+#endif
     WindowDrawContext *context = draw_default_entry();
     draw_visible_window_entries(this, &entry_list, context);
 }
