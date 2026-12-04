@@ -17,7 +17,9 @@ field is swapped at its own width:
   NMDM  NJS_MOTION (mdata, frames, 16-bit type and inp_fn) -> rows of key
         pointers and counts -> keys by channel: float keys, angle keys (32-bit,
         or 16-bit NJS_MKEY_SA where the array only has room for those; the
-        game picks the sampler at run time), quaternion keys, shape keys
+        game picks the sampler at run time), quaternion keys, shape keys;
+        linear angle, position and scale keys that interpolation reproduces
+        within a small tolerance are dropped and the chunk compacted
 
         Trees with weighted vertices: skin.py (hardware skinning)
   GJCM  Ginja models: ginja.py (GX display lists become GE display lists)
@@ -27,6 +29,8 @@ Every word POF0 lists is a pointer and is swapped as one, reached or not.
 
 from __future__ import annotations
 
+import bisect
+import math
 import struct
 
 NJ_TAGS_TEXLIST = (b"NJTL", b"GJTL")
@@ -324,6 +328,146 @@ def convert_motion(b: Body, off: int = 0) -> None:
                         b.swap32(arr, (b.region_end(arr) - arr) // 4)
 
 
+# Keyframe reduction. The game finds a motion's keys by searching their frames
+# and blends linearly between two neighbours (angles the short way round), so
+# a key that the line through the keys around it passes within a tolerance of
+# can go. The kept keys move to the front of their array; reduce_motion_keys
+# returns the freed tails for compact_body to cut out of the chunk.
+KEY_TOLERANCE_ANGLE = 16      # 16-bit angle units: 0.09 degrees
+KEY_TOLERANCE_POSITION = 0.01
+KEY_TOLERANCE_SCALE = 0.001
+
+
+def _reducible_keys(frames: list[int], values: list[list[float]], tol: float, angle: bool) -> list[int]:
+    """The indices of the keys to keep: the first, the last, and each key the
+    line from the last kept key cannot reach within tol."""
+    n = len(frames)
+    if n <= 2:
+        return list(range(n))
+    kept, i = [0], 0
+    while i < n - 1:
+        j = i + 1
+        while j + 1 < n:
+            k = j + 1
+            f0, f1 = frames[i], frames[k]
+            if f1 <= f0:
+                break
+            a, c = values[i], values[k]
+            if angle and any(abs(c[x] - a[x]) >= 32768 for x in range(len(a))):
+                break  # the game would take the other way round
+            if any(abs(a[x] + (frames[m] - f0) / (f1 - f0) * (c[x] - a[x]) - values[m][x]) > tol
+                   for m in range(i + 1, k) for x in range(len(a))):
+                break
+            j = k
+        kept.append(j)
+        i = j
+    return kept
+
+
+def _unwrapped(raw: list[tuple]) -> list[list[int]]:
+    out = [list(raw[0])]
+    for k in range(1, len(raw)):
+        out.append([out[-1][x] + ((raw[k][x] - raw[k - 1][x] + 32768) % 65536 - 32768)
+                    for x in range(len(raw[k]))])
+    return out
+
+
+def reduce_motion_keys(b: Body, off: int = 0) -> list[tuple[int, int]]:
+    """Drops the keys interpolation reproduces from a converted NJS_MOTION in
+    b.out; returns the freed byte ranges. Run after convert_motion."""
+    if not b.valid(off, 12):
+        return []
+    mdata, frames = b.ptr(off), b.u32(off + 4)
+    mtype, inp_fn = b.u16(off + 8), b.u16(off + 10)
+    channels = inp_fn & ~0xC0 & 0xFF
+    spline = (inp_fn & 0xC0) >> 6 == 1
+    picked = [(bit, kind) for bit, kind in MOTION_CHANNELS if mtype & bit][:channels]
+    if mdata is None or not channels or not b.valid(mdata, channels * 8):
+        return []
+    rows = (b.region_end(mdata) - mdata) // (channels * 8)
+    refs: dict[int, list[tuple[int, int, int, str]]] = {}
+    for r in range(rows):
+        row = mdata + r * channels * 8
+        for c, (bit, kind) in enumerate(picked):
+            keys, count = b.ptr(row + 4 * c), b.u32(row + 4 * (channels + c))
+            if keys is not None and 2 < count <= 0x10000 and b.valid(keys):
+                refs.setdefault(keys, []).append((r, row + 4 * (channels + c), count, kind, bit))
+    cuts = []
+    for keys, users in refs.items():
+        if len(users) != 1:
+            continue  # shared by rows: leave it whole
+        r, count_at, count, kind, bit = users[0]
+        if kind == "f":
+            if spline or (r == 0 and bit == 0x1):
+                continue  # the root's position keys are patched and walked by index
+            size = 16
+            if not b.valid(keys, count * size):
+                continue
+            fr = [b.u32(keys + 16 * k) for k in range(count)]
+            values = [list(struct.unpack_from(">3f", b.orig, keys + 16 * k + 4)) for k in range(count)]
+            if not all(math.isfinite(v) for key in values for v in key):
+                continue
+            tol, angle = KEY_TOLERANCE_SCALE if bit == 0x4 else KEY_TOLERANCE_POSITION, False
+        elif kind == "a":
+            short = _angle_keys_are_short(b, keys, count, frames)
+            size = 8 if short else 16
+            if not b.valid(keys, count * size):
+                continue
+            if short:
+                fr = [b.u16(keys + 8 * k) for k in range(count)]
+                raw = [struct.unpack_from(">3h", b.orig, keys + 8 * k + 2) for k in range(count)]
+            else:
+                fr = [b.u32(keys + 16 * k) for k in range(count)]
+                raw = [struct.unpack_from(">3i", b.orig, keys + 16 * k + 4) for k in range(count)]
+            values, tol, angle = _unwrapped(raw), KEY_TOLERANCE_ANGLE, True
+        elif kind == "a1":
+            size = 8
+            if not b.valid(keys, count * size):
+                continue
+            fr = [b.u32(keys + 8 * k) for k in range(count)]
+            raw = [struct.unpack_from(">i", b.orig, keys + 8 * k + 4) for k in range(count)]
+            values, tol, angle = _unwrapped(raw), KEY_TOLERANCE_ANGLE, True
+        else:
+            continue
+        kept = _reducible_keys(fr, values, tol, angle)
+        if len(kept) == count:
+            continue
+        packed = b"".join(bytes(b.out[keys + size * k:keys + size * (k + 1)]) for k in kept)
+        b.out[keys:keys + len(packed)] = packed
+        b.out[count_at:count_at + 4] = struct.pack("<I", len(kept))
+        cuts.append((keys + len(packed), keys + count * size))
+    return cuts
+
+
+def compact_body(body: bytes, pointers: list[int], cuts: list[tuple[int, int]]) -> tuple[bytes, list[int]]:
+    """body (little-endian) without the cut ranges, its pointers moved to
+    match. A cut that a pointer word sits in or points into stays."""
+    targets = {struct.unpack_from("<I", body, p)[0] for p in pointers}
+    safe = sorted((s, e) for s, e in cuts
+                  if not any(s < t < e for t in targets) and not any(s - 4 < p < e for p in pointers))
+    if not safe:
+        return body, pointers
+    ends = [e for _, e in safe]
+    removed = [0]
+    for s, e in safe:
+        removed.append(removed[-1] + e - s)
+
+    def moved(x: int) -> int:  # less every cut that ends at or before x
+        return x - removed[bisect.bisect_right(ends, x)]
+
+    out, pos = bytearray(), 0
+    for s, e in safe:
+        out += body[pos:s]
+        pos = e
+    out += body[pos:]
+    new_pointers = []
+    for p in pointers:
+        q = moved(p)
+        struct.pack_into("<I", out, q, moved(struct.unpack_from("<I", body, p)[0]))
+        new_pointers.append(q)
+    return bytes(out), new_pointers
+
+
 # ---------------------------------------------------------------------------
 # Chunk files
 # ---------------------------------------------------------------------------
@@ -371,6 +515,12 @@ def convert_chunk_file(data: bytes, stats: dict | None = None) -> tuple[bytes, l
             convert_texlist(b)
         elif tag in NJ_TAGS_MOTION:
             convert_motion(b)
+            cuts = reduce_motion_keys(b)
+            if cuts and pof:
+                from .ginja import encode_pof0
+                chunks[i][1], new_pointers = compact_body(b.finish(), sorted(b.pointers), cuts)
+                chunks[i + 1][1] = encode_pof0(new_pointers)
+                continue
         else:
             skipped.append(tag.decode("latin-1"))
             continue
