@@ -237,6 +237,11 @@ void update_main_warp_visible_mask(s32 select_type) {
         for (i = 10; i < 17; i++) {
             city_main_warp_visible_destination_mask &= ~(1 << i);
         }
+#ifdef PSO_PSP_GODMODE
+        // Testing builds: the bosses too, Dragon, De Rol Le, Vol Opt and Dark
+        // Falz (bits 10-13: floors 11-14, with their own menu texts).
+        city_main_warp_visible_destination_mask |= 0x3C00;
+#endif
         return;
     }
 #ifdef PSO_PSP_GODMODE
@@ -265,6 +270,13 @@ void update_main_warp_visible_mask(s32 select_type) {
     for (i = 11; i < 15; i++) {
         city_main_warp_visible_destination_mask &= ~(1 << i);
     }
+#ifdef PSO_PSP_GODMODE
+    // Testing builds: the bosses too (bits 11-14: floors 12-15), each from
+    // the teleporter of its areas: Gal Gryphon and Olga Flow (bits 11, 12)
+    // with the Central Control Area and the Seabed, Barba Ray and Gol Dragon
+    // (bits 13, 14) with the VR.
+    city_main_warp_visible_destination_mask |= select_type == 1 ? 0x6000 : select_type == 2 ? 0x1800 : 0x7800;
+#endif
 }
 
 void TObjCityMainWarp::update_unlock_flags() {
