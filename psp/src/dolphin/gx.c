@@ -326,6 +326,17 @@ void GXCopyDisp(void *dest, GXBool clear) {
 #ifdef PSO_PSP_PROFILE
     psp_prof_frame();
 #endif
+    {
+        /* A list that grew past its end has written GE commands over the
+         * heap above the FIFO buffer: say so (once), whoever emitted them. */
+        static int overran;
+        u32 used = (u32)sceGuCheckList();
+        if (used > list_size && !overran) {
+            overran = 1;
+            OSReport("GX: display list overran its %u KB by %u bytes (heap above it damaged)\n",
+                     (unsigned)(list_size >> 10), (unsigned)(used - list_size));
+        }
+    }
     PSP_PROF_PUSH("gx: wait for the GE (frame end)");
     finish_list();
     PSP_PROF_POP();

@@ -62,6 +62,7 @@ void GXLoadLightObjImm(GXLightObj *lt_obj, GXLightID id) {
         return;
     }
     psp_gx_flush_batch();
+    psp_gx_reserve_list(); /* sent on load, with no draw's room check after it */
     pos.x = l->pos[0];
     pos.y = l->pos[1];
     pos.z = l->pos[2];

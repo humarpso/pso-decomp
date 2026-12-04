@@ -1444,6 +1444,10 @@ static void load_model(f32 m[3][4]) {
         return;
     }
     psp_gx_flush_batch();
+    /* Matrices load with no draw after them (nodes the draw list mask skips),
+     * so a run of them never reaches the draws' room checks: without this one
+     * the list ran past its end into the heap. A new list re-sends state. */
+    psp_gx_reserve_list();
     memcpy(sent_model, m, sizeof(sent_model));
     sent_model_valid = 1;
     sent_model_epoch = psp_gx_state_epoch;
