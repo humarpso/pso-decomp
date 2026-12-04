@@ -493,6 +493,14 @@ BOOL DVDOpen(char *filename, DVDFileInfo *fileInfo) {
             snprintf(open_files[slot].path, sizeof(open_files[slot].path), "%s", path);
         }
         unlock_files();
+        if (slot < 0) {
+            /* Every file DVDClose closes must be in the table (see there):
+             * more open at once than it holds does not happen in practice. */
+            sceIoClose(fd);
+            psp_loading_end();
+            OSReport("DVDOpen: no slot for %s (%d files open)\n", path, OPEN_FILES);
+            return FALSE;
+        }
     }
     psp_loading_end();
     memset(fileInfo, 0, sizeof(*fileInfo));
@@ -510,12 +518,26 @@ BOOL DVDClose(DVDFileInfo *fileInfo) {
     DVDCancel(&fileInfo->cb);
     lock_files();
     slot = slot_of(fd);
-    if (slot < 0 || fileInfo->cb.state == DVD_STATE_BUSY) {
-        if (slot >= 0) {
-            open_files[slot].fd = 0;
+    if (slot < 0) {
+        /* Not open here: closed already (the game closes some files twice;
+         * the GameCube does not mind). Closing the descriptor again would
+         * close whatever file got its number since, which another thread
+         * may be reading: the music streamed scene data and PPSSPP's MP3
+         * decoder crashed. */
+        static int reported;
+        unlock_files();
+        if (fd != 0 && reported < 16) {
+            reported++;
+            OSReport("DVDClose: descriptor %d is not open here (closed twice?); left alone\n", (int)fd);
         }
+        fileInfo->startAddr = 0;
+        return TRUE;
+    }
+    if (fileInfo->cb.state == DVD_STATE_BUSY) {
+        open_files[slot].fd = 0;
         unlock_files();
         sceIoClose(fd);
+        fileInfo->startAddr = 0;
         return TRUE;
     }
     open_files[slot].idle = 1;
@@ -534,6 +556,7 @@ BOOL DVDClose(DVDFileInfo *fileInfo) {
         open_files[oldest].fd = 0;
     }
     unlock_files();
+    fileInfo->startAddr = 0;
     return TRUE;
 }
 
