@@ -97,6 +97,12 @@ void load_indirect_dat() {
     for (i = 0; i < ARRAY_COUNT(TEffIndirectCtrl::source_buffers); i++) {
         TEffIndirectCtrl::source_buffers[i] = NULL;
     }
+#ifdef __PSP__
+    // The GE has no indirect stage, and the warps work on a copy of the frame
+    // the PSP does not make: no distortion effects, so none of their data.
+    reset_indirect_effect_ctrl_table();
+    return;
+#endif
     for (i = 0; i < ARRAY_COUNT(TEffIndirectCtrl::source_buffers); i++) {
         TEffIndirectCtrl::source_buffers[i] = (TEffIndirectSource *)xmalloc(sizeof(TEffIndirectSource));
         if (TEffIndirectCtrl::source_buffers[i] == NULL) {
@@ -525,6 +531,9 @@ s8 find_indirect_effect_ctrl(s32 kind) {
 }
 
 void register_indirect_effect_ctrl(s32 kind) {
+#ifdef __PSP__
+    return;  // no distortion effects (load_indirect_dat)
+#endif
     if (find_indirect_effect_ctrl(kind) < 0 && indirect_effect_ctrl_count < ARRAY_COUNT(indirect_effect_ctrl_table)) {
         indirect_effect_ctrl_table[indirect_effect_ctrl_count] = new TEffIndirectCtrl(kind, tl_01);
         indirect_effect_ctrl_count++;

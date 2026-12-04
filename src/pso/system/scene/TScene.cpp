@@ -1086,7 +1086,11 @@ void TScene::init_material_nodes() {
                     if (node->effect == NULL) {
                         info = find_material_entry_by_id(node->material_id);
                         if (info != NULL) {
+#ifdef __PSP__
+                            node->effect = 0;  // drawn unwarped: no distortion effects
+#else
                             node->effect = new TEffIndirect(info->effect_id, this);
+#endif
                             node->sampler = indirect_sampler_table[info->texture_index];
                             node->scale = indirect_scale_table[info->scale_index];
                             node->effect_id = info->effect_id;
@@ -1105,7 +1109,11 @@ void TScene::init_material_nodes() {
                     if (node2->effect == NULL) {
                         info2 = find_material_entry_by_id(node2->material_id);
                         if (info2 != NULL) {
+#ifdef __PSP__
+                            node2->effect = 0;  // drawn unwarped: no distortion effects
+#else
                             node2->effect = new TEffIndirect(info2->effect_id, this);
+#endif
                             node2->sampler = indirect_sampler_table[info2->texture_index];
                             node2->scale = indirect_scale_table[info2->scale_index];
                             node2->effect_id = info2->effect_id;
@@ -1331,6 +1339,11 @@ void TScene::render_static_map_section(SceneMaterialSection *scene_material_sect
             } else {
                 SceneIndirectRecord *m = e->indirect;
                 if (m != NULL) {
+#ifdef __PSP__
+                    set_texture_list(scene_material_root->texlist);
+                    set_material_alpha_compare_reference(scene_material_root->flags);
+                    draw_ginja_object(node);
+#else
                     if (m->effect != NULL) {
                         enable_indirect_tev(tex = m->effect, m->sampler, m->scale, 0);
                         set_texture_list(scene_material_root->texlist);
@@ -1338,6 +1351,7 @@ void TScene::render_static_map_section(SceneMaterialSection *scene_material_sect
                         draw_ginja_object(node);
                         disable_indirect_tev(tex, 0);
                     }
+#endif
                 }
             }
         } else {
@@ -1426,6 +1440,11 @@ void TScene::render_animated_map_section(SceneMaterialSection *scene_material_se
       if (m != 0)
       {
 
+#ifdef __PSP__
+        set_texture_list(scene_material_root->texlist);
+        set_material_alpha_compare_reference(scene_material_root->flags);
+        draw_ginja_model_with_motion(node, e->motion, e->frame);
+#else
         TEffIndirect *tex = m->effect;
         if (tex != 0)
         {
@@ -1435,6 +1454,7 @@ void TScene::render_animated_map_section(SceneMaterialSection *scene_material_se
           draw_ginja_model_with_motion(node, e->motion, e->frame);
           disable_indirect_tev(texture, 0);
         }
+#endif
 
       }
     }

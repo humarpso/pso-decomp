@@ -182,6 +182,9 @@ void TParticle::apply_particle_model_fade_color(s32 mode) {
 }
 
 void TParticle::draw_particle_refraction_quad() {
+#ifdef __PSP__
+    return;  // a refraction sprite only warps the frame copy: none on the PSP
+#endif
     Vec p;
     ParticleStripVertex v[4];
     s32 cell;

@@ -180,7 +180,9 @@ void TLobby::create_tasks() {
         new TCameraCapturePass(tl_particlemodel, 1);
         new TCameraCapturePass(tl_particlemodel, 0);
         new TDeferredRenderQueue(tl_particlemodel);
+#ifndef __PSP__  // draws warped copies of the frame: no distortion on the PSP
         new TIndirectEffectDrawTask(tl_particlemodel);
+#endif
     }
     cleanup_game_objects();
     TScene::create();

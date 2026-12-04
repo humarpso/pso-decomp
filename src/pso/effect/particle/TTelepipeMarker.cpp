@@ -72,7 +72,11 @@ TTelepipeMarker::TTelepipeMarker(const Vec *position, s8 indirect_kind, s8 textu
     this->indirect_kind = indirect_kind;
     this->texture = texture;
     this->depth_override = depth_override;
+#ifdef __PSP__
+    indirect = NULL;  // a pure distortion quad: run_task retires the marker
+#else
     indirect = new TEffIndirectSampler(0x1F, 0, tl_05);
+#endif
     visible = 1;
     this->lifetime = lifetime;
 }

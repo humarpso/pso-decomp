@@ -609,6 +609,16 @@ void load_projected_texture_matrix(f32 aspect) {
 }
 
 void setup_particle_tev(s32 modulate) {
+#ifdef __PSP__
+    // Stage 1 shows the frame copy behind the model, warped by the indirect
+    // stage: the GC's refraction look. The PSP makes neither, so the model
+    // shows the unwarped scene behind it, as it is: draw no colour at all.
+    (void)modulate;
+    if (!is_split_screen()) {
+        GXSetColorUpdate(GX_FALSE);
+    }
+    return;
+#endif
     if (!is_split_screen()) {
         GXSetTevOrder(GX_TEVSTAGE1, GX_TEXCOORD1, GX_TEXMAP1, GX_COLOR0A0);
         if (modulate != 0) {
@@ -626,6 +636,12 @@ void setup_particle_tev(s32 modulate) {
 }
 
 void setup_capture_blend_tev() {
+#ifdef __PSP__
+    if (!is_split_screen()) {
+        GXSetColorUpdate(GX_FALSE);  // as setup_particle_tev
+    }
+    return;
+#endif
     if (!is_split_screen()) {
         GXSetTevOrder(GX_TEVSTAGE1, GX_TEXCOORD1, GX_TEXMAP1, GX_COLOR0A0);
         GXSetTevOp(GX_TEVSTAGE1, GX_BLEND);
@@ -640,6 +656,9 @@ void setup_capture_blend_tev() {
 
 void reset_particle_tev() {
     if (!is_split_screen()) {
+#ifdef __PSP__
+        GXSetColorUpdate(GX_TRUE);
+#endif
         set_ginja_post_tev_stage_count(0);
         set_ginja_post_texgen_count(0);
         model_render_flags &= ~0x80000;

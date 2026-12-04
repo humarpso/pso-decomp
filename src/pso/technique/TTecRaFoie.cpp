@@ -258,7 +258,11 @@ TFireExplosion::TFireExplosion(Vec *pos, s16 band, s16 level, TObject *parent, f
     raised.y += 5.0f;
     VecCopy(&position, &raised);
     spawn_rafoie_explosion_bursts();
+#ifdef __PSP__
+    indirect_effect = NULL;  // the fireball draws unwarped
+#else
     indirect_effect = new TEffIndirect(0x11, this);
+#endif
     target_scale = 1.9f;
 }
 
@@ -282,7 +286,11 @@ TFireExplosion::TFireExplosion(f32 radius, const Vec *pos, s16 band, TObject *pa
     raised.y += 5.0f;
     VecCopy(&position, &raised);
     spawn_rafoie_explosion_bursts();
+#ifdef __PSP__
+    indirect_effect = NULL;  // the fireball draws unwarped
+#else
     indirect_effect = new TEffIndirect(0x11, this);
+#endif
     target_scale = 1.9f;
 }
 

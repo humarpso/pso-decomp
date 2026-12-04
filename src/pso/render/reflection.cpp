@@ -489,7 +489,11 @@ TFloorReflection::TFloorReflection(TObject *parent) : TObject(parent) {
     }
     scene_sora_instance = this;
     recon_object = scene_sora_recon_object;
+#ifdef __PSP__
+    indirect_effect = NULL;  // no distortion effects on the PSP
+#else
     indirect_effect = new TEffIndirectSampler(0x28, 1, tl_05);
+#endif
     reflect_plane.point.x = 0.0f;
     reflect_plane.point.y = 0.0f;
     reflect_plane.point.z = 0.0f;
