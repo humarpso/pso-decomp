@@ -159,3 +159,39 @@ void init_texture_tables(GinjaTextureState *states, s32 count, GinjaSurfaceState
     init_texture_states(states, count);
     init_texture_surfaces(surfaces, surface_count);
 }
+
+#if defined(__PSP__) && defined(PSO_PSP_TRACE)
+#include <stdio.h>
+extern "C" void psp_trace_state(unsigned int *fn, unsigned int *site, unsigned int *count);
+extern "C" int psp_trace_callers(unsigned int *out, int n);
+
+// Once a frame (GXCopyDisp): every texture state's surface must be NULL or a
+// surface of the table. The first one that is not gets logged with the bytes
+// around it and the last function the main thread entered, then the check
+// stops: something overwrote the table (texture binds then read garbage).
+extern "C" void psp_check_texture_table(void) {
+    static int reported;
+    GinjaSurfaceState *lo = texture_surfaces, *hi = texture_surfaces + texture_surface_count;
+    s32 i;
+    if (reported || texture_states == NULL || texture_surfaces == NULL) {
+        return;
+    }
+    for (i = 0; i < texture_state_count; i++) {
+        GinjaSurfaceState *s = texture_states[i].surface;
+        if (s != NULL && (s < lo || s >= hi)) {
+            unsigned int fn, site, count, k;
+            const u32 *w = (const u32 *)&texture_states[i > 0 ? i - 1 : 0];
+            reported = 1;
+            psp_trace_state(&fn, &site, &count);
+            printf("tex: table entry %d of %d (at %p) has surface %p; last entered 0x%08x from 0x%08x\n", (int)i,
+                   (int)texture_state_count, &texture_states[i], s, fn, site);
+            printf("tex: words from entry %d:", i > 0 ? (int)i - 1 : 0);
+            for (k = 0; k < 18; k++) {
+                printf(" %08x", (unsigned int)w[k]);
+            }
+            printf("\n");
+            return;
+        }
+    }
+}
+#endif

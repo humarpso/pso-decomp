@@ -306,9 +306,16 @@ static void frame_report(void) {
     last = now;
 }
 
+#ifdef PSO_PSP_TRACE
+void psp_check_texture_table(void); /* GinjaTextureTable.cpp */
+#endif
+
 void GXCopyDisp(void *dest, GXBool clear) {
     (void)dest;
     psp_gx_flush_batch();
+#ifdef PSO_PSP_TRACE
+    psp_check_texture_table();
+#endif
     if (frames < 5 || frames % 300 == 0) {
         OSReport("GXCopyDisp: frame %u\n", frames);
     }
