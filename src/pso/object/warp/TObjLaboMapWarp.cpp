@@ -229,11 +229,28 @@ void update_main_warp_visible_mask(s32 select_type) {
         if (get_story_flag(c) != 0) {
             city_main_warp_visible_destination_mask |= 0x80;
         }
+#ifdef PSO_PSP_GODMODE
+        // Testing builds (make GODMODE=on): every area from Forest 1 to
+        // Ruins 3 (bits 0-9), whatever the story has reached.
+        city_main_warp_visible_destination_mask |= 0x3FF;
+#endif
         for (i = 10; i < 17; i++) {
             city_main_warp_visible_destination_mask &= ~(1 << i);
         }
         return;
     }
+#ifdef PSO_PSP_GODMODE
+    // Testing builds: the VR complete, Barba Ray's and Gol Dragon's story
+    // flags (offline and online/split-screen numbers alike: the Spaceship
+    // and the Central Control Area open from them), and every area from
+    // VR Temple Alpha to the Seabed (bits 0-10). Each teleporter still
+    // shows only its own (select_type below).
+    set_story_flag(0x4C);
+    set_story_flag(0x4D);
+    set_story_flag(0x4F);
+    set_story_flag(0x50);
+    city_main_warp_visible_destination_mask |= 0x7FF;
+#endif
     switch (select_type) {
     case 0:
         TObjCityMainWarp::update_unlock_flags();
