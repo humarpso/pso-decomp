@@ -109,17 +109,43 @@ def screen_file(rel: str, data: bytes):
     return Converted(bytes(buf))
 
 
+# Room visibility (<floor>b.bin / bm.bin, floor_bin_buffer, read by
+# TScene::update_room_visibility_from_camera): a tag ("vrbb"), s32 count,
+# count entries {s32 room id, s32 count, s32 start}, then the s16 room ids
+# the entries' [start, start + count) ranges index.
+
+@converter("room-visibility", ["Scene/*b.bin", "Scene/*bm.bin"], version=1)
+def room_visibility(rel: str, data: bytes):
+    if len(data) < 8:
+        return Pending("shorter than the header")
+    count = struct.unpack_from(">i", data, 4)[0]
+    ids_at = 8 + 12 * count
+    if count < 0 or ids_at > len(data):
+        return Pending(f"{count} entries do not fit in {len(data)} bytes")
+    buf = bytearray(data)
+    _swap(buf, 4, "i")
+    needed = 0
+    for i in range(count):
+        _, n, start = struct.unpack_from(">iii", buf, 8 + 12 * i)
+        needed = max(needed, start + n)
+        _swap(buf, 8 + 12 * i, "iii")
+    if ids_at + 2 * needed > len(buf):
+        return Pending(f"the entries index {needed} room ids past the end")
+    for off in range(ids_at, len(buf) - 1, 2):
+        _swap(buf, off, "h")
+    return Converted(bytes(buf))
+
+
 # ---------------------------------------------------------------------------
 # Files the PSP reads as they are on the disc.
 #   Quest/*.bin, map_<area>_<lang>[_u].bin  quest scripts: little-endian, and
 #       the GameCube swaps what it reads (init_quest_script_context,
 #       stream_read_be32...) with bswap_16/32, which do nothing on the PSP
 #   lightentry.bin  little-endian, swapped field by field (LightEntry::bswap_data)
-#   Scene/*b.bin, *bm.bin  loaded into floor_bin_buffer, which nothing reads
 #   dummy.bin  not loaded
 
 @converter("native-bin", ["Quest/*.bin", "map_*_?.bin", "map_*_?_u.bin", "lightentry.bin",
-                          "Scene/*b.bin", "Scene/*bm.bin", "dummy.bin"], version=1)
+                          "dummy.bin"], version=2)
 def native_bin(rel: str, data: bytes):
     """Files the PSP reads unchanged (little-endian already, or never read)."""
     return Native()
