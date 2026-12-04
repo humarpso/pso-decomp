@@ -134,7 +134,7 @@ FloorResourceCallbacks online_lobby_scene_callback_table[43] = {
     {init_entity_tables, clear_entity_tables},
     {init_scene_fog_system, TFogCtrl::reset},
     {load_light_entry_file, TObjLight::free_shared_data},
-    {alloc_quest_download_buffer, free_chr_select_singleton},
+    {alloc_character_load_slots, free_chr_select_singleton},
     {init_item_system, free_item_system},
     {load_item_data, free_forest_rel_work_buffer},
     {init_item_drop_tables, free_item_drop_tables},

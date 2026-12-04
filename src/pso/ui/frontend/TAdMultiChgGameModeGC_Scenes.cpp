@@ -123,7 +123,7 @@ FloorResourceCallbacks game_mode_select_scene_callbacks[23] = {
     {TWindowCtrlMain::reset_windows, TWindowCtrlMain::free_all_windows},
     {set_ending_callback, free_ending_callback},
     {load_keyboard_resources, free_keyboard_resources},
-    {alloc_quest_download_buffer, free_chr_select_singleton},
+    {alloc_character_load_slots, free_chr_select_singleton},
     {load_draw_line_task_resource, free_draw_line_task_resource},
 };
 

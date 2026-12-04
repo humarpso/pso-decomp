@@ -38,7 +38,7 @@ LAYOUT_ASSERT(BmlModelLoadRequestSizeOffset, offsetof(BmlModelLoadRequest, size)
 extern "C" {
 char tmp_buf_name[32];
 u8 bml_load_state;
-u8 *lobby_download_buffer;
+u8 *bml_staging_buffer; // 256 KB: every BML archive's entries are read here before they are unpacked
 s32 lbl_805D4AD0;
 s32 tmp_buf_free_flag;
 u8 *bml_load_buffer;
@@ -101,7 +101,7 @@ u8 *tmp_buf_use_req(const char *name) {
     if (tmp_buf_free_flag != 0) {
         tmp_buf_free_flag = 0;
         strncpy(tmp_buf_name, name, sizeof(tmp_buf_name));
-        return lobby_download_buffer;
+        return bml_staging_buffer;
     }
     file_debug_printf("TmpBufUseReq(%s) can't use");
     return 0;
@@ -129,11 +129,11 @@ void BmlResource::LoadTextureSub(const char *filename, s32 index) {
     char buf[32];
     s32 size;
     change_file_extension(buf, const_cast<char *>(filename), "gvm");
-    size = TGStream::gsSctLoadFile(buf, lobby_download_buffer);
+    size = TGStream::gsSctLoadFile(buf, bml_staging_buffer);
     if (size > 0x40000) {
         file_debug_printf("LoadTextureSub: %s too large.", buf);
     } else if (size > 0) {
-        load_gvm_texture_archive(lobby_download_buffer, models[index].texlist);
+        load_gvm_texture_archive(bml_staging_buffer, models[index].texlist);
         models[index].flags |= 1;
     } else {
         models[index].flags |= 2;
@@ -368,12 +368,12 @@ void free_chr_select_data() {
         bml_load_buffer = NULL;
     }
     free_chr_select_stub();
-    safe_free(lobby_download_buffer);
-    lobby_download_buffer = 0;
+    safe_free(bml_staging_buffer);
+    bml_staging_buffer = 0;
 }
-void init_download_buffers() {
+void init_file_load_buffers() {
     bml_load_buffer = static_cast<u8 *>(xmalloc(0x4000));
-    lobby_download_buffer = (u8 *)alloc(0x40000);
+    bml_staging_buffer = (u8 *)alloc(0x40000);
     reset_gstream_globals();
     tmp_buf_free_flag = 1;
     tmp_buf_name[0] = 0;
@@ -403,7 +403,7 @@ void LoadBinMotionCallBack(BmlMotionLoadRequest *request) {
     u32 kind;
     *request->motion = NULL;
     position = 0;
-    NJS_MOTION *data = (NJS_MOTION *)request->resource->allocate_bml_chunk((u8 *)lobby_download_buffer, &position, &kind);
+    NJS_MOTION *data = (NJS_MOTION *)request->resource->allocate_bml_chunk((u8 *)bml_staging_buffer, &position, &kind);
     if (data == 0) {
         file_debug_printf("LoadBinMotionCallBack: Illegal format.");
     }
@@ -425,7 +425,7 @@ void LoadBinModelCallBack(BmlModelLoadRequest *request) {
     NJS_TEXLIST **slot;
     i = 0;
     while (i < request->size) {
-        data = request->resource->allocate_bml_chunk((u8 *)lobby_download_buffer, &i, &tag);
+        data = request->resource->allocate_bml_chunk((u8 *)bml_staging_buffer, &i, &tag);
         switch (tag) {
         case FOURCC('N', 'J', 'T', 'L'):
             slot = request->texture;
@@ -498,7 +498,7 @@ s32 BmlResource::LoadBinMotion(const char *name, s32 index) {
     s32 size;
     NJS_MOTION *data;
     motions[index].motion = NULL;
-    size = read_disc_file_sectors(name, lobby_download_buffer);
+    size = read_disc_file_sectors(name, bml_staging_buffer);
     if (size == 0) {
         file_debug_printf("LoadBinMotion: %s load failed.", name);
         return 0;
@@ -507,7 +507,7 @@ s32 BmlResource::LoadBinMotion(const char *name, s32 index) {
         file_debug_printf("LoadBinMotion: tmpbuf overflow(%x)", size - 0x40000);
     }
     offset = 0;
-    data = static_cast<NJS_MOTION *>(allocate_bml_chunk(lobby_download_buffer, &offset, (u32 *)&tag));
+    data = static_cast<NJS_MOTION *>(allocate_bml_chunk(bml_staging_buffer, &offset, (u32 *)&tag));
     if (data == 0) {
         file_debug_printf("LoadBinMotion: Illegal format.");
     }
@@ -527,8 +527,8 @@ s32 BmlResource::LoadBinModel(const char *name, s32 index) {
     if (size > 0x40000) {
         file_debug_printf("LoadBinModel: tmpbuf overflow(%x)", size - 0x40000);
     }
-    read_disc_file_sectors(name, lobby_download_buffer);
-    LoadBinModelSub(this, size, index, lobby_download_buffer);
+    read_disc_file_sectors(name, bml_staging_buffer);
+    LoadBinModelSub(this, size, index, bml_staging_buffer);
     if (models[index].texlist != NULL) {
         LoadTextureSub(name, index);
     }
@@ -764,7 +764,7 @@ static inline void request_motions(BmlResource *resource, const char **list) {
     for (i = 0; *list != 0; list++, i++) {
         req.motion = &resource->motions[i].motion;
         req.resource = resource;
-        create_named_entry(*list, lobby_download_buffer,
+        create_named_entry(*list, bml_staging_buffer,
                 reinterpret_cast<BmlLoadCallback>(LoadBinMotionCallBack), &req, &handle);
         resource->add_resource_handle(handle);
     }
@@ -824,7 +824,7 @@ BmlResource *init_bin_model_request(BmlResource *resource, s32 kind,
             req.resource = resource;
             req.entry = &resource->models[i];
             req.size = TGStream::get_resource_file_size(*p);
-            create_named_entry(*p, lobby_download_buffer,
+            create_named_entry(*p, bml_staging_buffer,
                 reinterpret_cast<BmlLoadCallback>(LoadBinModelCallBack), &req, &handle);
             resource->add_resource_handle(handle);
         }

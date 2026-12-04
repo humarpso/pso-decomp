@@ -22,17 +22,20 @@ struct QuestFileEntry {
     s32 episode;
 };
 
-// A downloaded quest file once its checksum word is stripped: the big-endian
-// decompressed size and cipher seed, then the encrypted PRS stream.
+// An encrypted file once its checksum word is stripped: the decompressed size
+// and cipher seed, then the encrypted PRS stream. Downloaded quests use it,
+// and so do the game's encrypted tables (*.cpt: item tables, the level table)
+// and the player motions in PlyMotionData.rlc.
 struct QuestDownloadFile {
     u32 decompressed_size;
     u32 seed;
     u8 data[1];
 
     u32 decrypt(s32 size, void *dst, u32 capacity);
-    // Decrypts and decompresses the file into a new download buffer of
-    // decompressed_size bytes; NULL when that cannot be allocated.
-    void *alloc_download_quest(s32 size, s32 *out_size);
+    // Decrypts and decompresses the file into a new buffer of
+    // decompressed_size bytes (load_encrypted_text_archive: the encrypted
+    // tables, kept for the whole game); NULL when that cannot be allocated.
+    void *alloc_decrypted(s32 size, s32 *out_size);
 };
 
 // Decrypts and decompresses a downloaded quest file into dst; returns the

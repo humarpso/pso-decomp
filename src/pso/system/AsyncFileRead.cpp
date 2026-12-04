@@ -289,7 +289,7 @@ void process_async_file_reads(void) {
 void destroy_game_heap() { process_pending_resources(); safe_free(async_file_read_sector_buffer); free_chr_select_data(); delete game_heap; }
 
 void init_download_state() {
-    init_download_buffers();
+    init_file_load_buffers();
     async_file_read_sector_buffer = static_cast<u8 *>(alloc(0x800));
     lobby_stack_entry_list_tail = NULL;
     async_file_read_current_request = NULL;

@@ -1188,7 +1188,7 @@ u32 QuestDownloadFile::decrypt(s32 size, void *dst, u32 capacity) {
     return v0;
 }
 
-void *QuestDownloadFile::alloc_download_quest(s32 size, s32 *out_size) {
+void *QuestDownloadFile::alloc_decrypted(s32 size, s32 *out_size) {
     s32 v0 = decompressed_size;
     s32 v4 = seed;
     void *ret;
@@ -1222,7 +1222,7 @@ void *load_encrypted_text_archive(char *name, s32 *out_size) {
     if ((size <= 0x40000) && tmp_buf_is_free()) {
         buf = (QuestDownloadFile *)tmp_buf_use_req(load_file_prc_buffer_tag);
         read_disc_file(name, buf);
-        ret = buf->alloc_download_quest(size, &archive_size);
+        ret = buf->alloc_decrypted(size, &archive_size);
         tmp_buf_release(load_file_prc_buffer_tag);
     } else {
         TGStream st(name, 1);

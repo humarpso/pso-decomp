@@ -14,7 +14,9 @@ u8 *reset_character_load_buffer(s32 slot);
 u8 *advance_character_load_buffer(s32 slot, s32 size);
 void *get_character_load_buffer(s32 slot);
 
-void alloc_quest_download_buffer(void);
+// The four 40 KB character load slots (one per player: the player character
+// models TChCrLoadReq loads), allocated by the game scenes' load tables.
+void alloc_character_load_slots(void);
 void destroy_character_creation_effects(void);
 void create_character_creation_effects(void);
 

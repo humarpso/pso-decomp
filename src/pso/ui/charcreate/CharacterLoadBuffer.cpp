@@ -113,7 +113,7 @@ void free_chr_select_singleton() {
 }
 
 
-void alloc_quest_download_buffer(void) {
+void alloc_character_load_slots(void) {
     if (chr_select_load_buffer_base == 0) {
         if ((chr_select_load_buffer_base = static_cast<u8 *>(alloc(4 * CHARACTER_LOAD_SLOT_SIZE))) == NULL) return;
     }
