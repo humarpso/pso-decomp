@@ -366,7 +366,15 @@ void apply_ginja_material_params(const GinjaDrawRecord *record) {
                     0.0f != model_material_color.a) {
                     opaque = 0;
                 }
+#ifdef __PSP__
+                // The cache holds the last texture bound, which an untextured
+                // material leaves over from another model and texture list.
+                const u32 format = psp_bad_list_texture(current_render_context->textures, texture)
+                                       ? (u32)GX_TF_RGBA8
+                                       : current_render_context->textures->textures[texture].texture->surface->header.format;
+#else
                 const u32 &format = current_render_context->textures->textures[texture].texture->surface->header.format;
+#endif
                 GXSetZCompLoc(GX_FALSE);
                 if (opaque) {
                     GXSetZMode(GX_TRUE, GX_LEQUAL, GX_FALSE);
@@ -387,9 +395,16 @@ void apply_ginja_material_params(const GinjaDrawRecord *record) {
                 GXSetBlendMode(mode, source, destination, operation);
             }
         } else if (mode != GX_BM_NONE) {
+#ifdef __PSP__
+            surface = psp_bad_list_texture(current_render_context->textures, ginja_material_cache.texture & 0x1FFF)
+                          ? NULL
+                          : current_render_context->textures->textures[ginja_material_cache.texture & 0x1FFF].texture->surface;
+            if (surface != NULL && ginja_material_cache.textured != 0 && surface->header.format == GX_TF_CMPR &&
+#else
             surface = current_render_context->textures->textures[
                 ginja_material_cache.texture & 0x1FFF].texture->surface;
             if (ginja_material_cache.textured != 0 && surface->header.format == GX_TF_CMPR &&
+#endif
                 source == GX_BL_SRCALPHA && destination == GX_BL_INVSRCALPHA && (surface->header.flags & 0x40000000) != 0) {
                 if ((u32)(ginja_draw_list_state & 8) == 0 &&
                     (u32)(ginja_draw_list_state & 2) != 0 && (ginja_draw_list_mask & 2)) {
@@ -420,9 +435,16 @@ void apply_ginja_material_params(const GinjaDrawRecord *record) {
                 }
             }
         } else {
+#ifdef __PSP__
+            surface = psp_bad_list_texture(current_render_context->textures, ginja_material_cache.texture & 0x1FFF)
+                          ? NULL
+                          : current_render_context->textures->textures[ginja_material_cache.texture & 0x1FFF].texture->surface;
+            if (surface != NULL && surface->header.format == GX_TF_CMPR && (surface->header.flags & 0x40000000) == 0) {
+#else
             surface = current_render_context->textures->textures[
                 ginja_material_cache.texture & 0x1FFF].texture->surface;
             if (surface->header.format == GX_TF_CMPR && (surface->header.flags & 0x40000000) == 0) {
+#endif
                 GXSetBlendMode(GX_BM_NONE, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_SET);
                 GXSetZCompLoc(GX_TRUE);
                 GXSetZMode(GX_TRUE, GX_LESS, GX_TRUE);

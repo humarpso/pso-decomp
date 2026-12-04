@@ -159,7 +159,7 @@ extern "C" int psp_trace_callers(unsigned int *out, int n);
 // A material asking for a texture its list does not hold, or a list whose
 // entries are not textures (freed, never loaded): skip the bind and say so,
 // where the GC would read whatever lies there and draw on.
-static int psp_bad_list_texture(NJS_TEXLIST *list, s32 index) {
+int psp_bad_list_texture(NJS_TEXLIST *list, s32 index) {
     GinjaTextureState *texture;
     const char *why = NULL;
     if (list == NULL || !PSP_USER_RAM(list) || !PSP_USER_RAM(list->textures)) {

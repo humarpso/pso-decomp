@@ -30,5 +30,11 @@ void load_current_pos_matrix(s32 index);
 void load_current_tex_matrix(s32 index);
 // Loads texture index of the current render context's texture list into GX texture map map.
 void load_list_texture(s32 index, s32 wrap_s, s32 wrap_t, s32 map);
+#ifdef __PSP__
+struct NJS_TEXLIST;
+// Nonzero when index does not name a loaded texture of list (past its end, or
+// an entry that is not a texture); logs the caller in trace builds.
+int psp_bad_list_texture(NJS_TEXLIST *list, s32 index);
+#endif
 
 #endif
