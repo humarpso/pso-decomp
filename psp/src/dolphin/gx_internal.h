@@ -132,11 +132,17 @@ typedef struct {
 
 /* gx_cut.c: the pool, reserved before the arena takes the free memory. */
 void psp_gx_cut_reserve_memory(void);
-/* gx_cut.c: a cut copy of a GE_LIST_CUTTABLE block to call instead when
- * the block is near the camera (mv: its model-view matrix), or NULL. */
-const void *psp_gx_cut_list(const PspGeList *h, f32 (*mv)[4]);
-/* gx_cut.c: blocks drawn near the camera, cut copies made, and blocks drawn
- * uncut for want of room or time, since the last call. */
-void psp_gx_cut_take_stats(u32 *near, u32 *built, u32 *skipped);
+/* gx_cut.c: draws a GE_LIST_CUTTABLE block near the camera with the big
+ * triangles the GE would drop cut (mv: its model-view matrix; model: the
+ * model matrix the GE has for it, a 16-bit block's scaled one). Returns 0
+ * when the block is to be called as it is. */
+int psp_gx_cut_draw(const PspGeList *h, f32 (*mv)[4], f32 (*model)[4]);
+/* gx_cut.c: since the last call, blocks drawn near the camera, blocks drawn
+ * cut, triangles the GE would have dropped, the pieces drawn for them, and
+ * blocks drawn whole for want of room. */
+void psp_gx_cut_take_stats(u32 *near, u32 *cut_blocks, u32 *dropped, u32 *pieces, u32 *full);
+/* gx.c: the 3D world's projection (the GE's layout) and the normalised
+ * coordinates x0, x1, y0, y1 within which the GE keeps a vertex. */
+const ScePspFMatrix4 *psp_gx_world_projection(f32 limits[4]);
 
 #endif

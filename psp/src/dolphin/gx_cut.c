@@ -1,21 +1,23 @@
-/* Big triangles of the area scenes, cut near the camera.
+/* Big triangles of the area scenes, cut where the GE would drop them.
  *
- * The GE drops a whole triangle when one of its corners lands more than
- * about 2048 pixels from the screen's centre (after trimming it at the near
- * plane): a big triangle near the camera, a stretch of floor under it or a
- * long wall beside it, vanishes and leaves a hole. Cut offline into pieces
- * of at most 56 units, the scenes no longer fit in memory, so the converter
- * only marks the blocks with longer edges (GE_LIST_CUTTABLE, with their
- * bounding sphere: psp_resources/formats/ginja.py), and this cuts the ones
- * near the camera when they are drawn, into a fixed pool: each entry is a
- * GE list of its own over the block's vertices plus the midpoints, as
- * triangles with 16-bit indices. A block far from the camera draws as it
- * is; its triangles are small on the screen.
+ * The GE drops a whole triangle when one of its corners lands outside its
+ * 4096-pixel screen space (after trimming the triangle at the near plane):
+ * a big triangle near the camera, a stretch of floor under it or a long wall
+ * beside it, vanishes and leaves a hole. Cut offline into pieces of at most
+ * 56 units, the scenes no longer fit in memory, so the converter only marks
+ * the blocks with longer edges (GE_LIST_CUTTABLE, with their bounding
+ * sphere: psp_resources/formats/ginja.py), and this finds, each frame, the
+ * triangles of those blocks the GE would drop.
  *
- * The pool's entries are reused least recently drawn first, never one drawn
- * in the frame the GE has not finished (gx.c waits for it at each frame's
- * end). When the pool cannot take a block, or this frame already cut its
- * share, the block draws uncut this time. */
+ * A marked block near the camera has its vertices projected as the GE
+ * would. If none of its big triangles would be dropped, it draws as it is.
+ * Otherwise it draws in two parts from a per-frame buffer: the block's
+ * vertices with an index list that leaves those triangles out, and the
+ * triangles themselves cut into halves, again and again, only as far as a
+ * piece would still be dropped (or six halvings deep). A dropped triangle
+ * is never also drawn whole, so the GE's own choice on a triangle at the
+ * edge does not matter. When the frame's buffer is full, the block draws as
+ * it is. */
 
 #include <pspkernel.h>
 #include <math.h>
@@ -25,40 +27,50 @@
 
 void *psp_alloc_block(const char *name, u32 size, u32 align); /* os.c */
 
-#define CUT_POOL_BYTES (256u << 10)
-#define CUT_ENTRIES 192
-#define CUT_MAX_EDGE 56.0f /* as formats/ginja.py's MAX_EDGE */
-#define CUT_MAX_DEPTH 4    /* halvings of one triangle at most: sixteen pieces */
-#define CUT_BUILDS_PER_FRAME 4
+#define CUT_RING_BYTES (160u << 10)
+#define CUT_BIG_EDGE 56.0f   /* as formats/ginja.py's MAX_EDGE: shorter edges are left alone */
+#define CUT_MAX_DEPTH 6      /* halvings of one triangle at most */
+#define CUT_MIN_EDGE 4.0f    /* pieces this small are not halved again */
+#define CUT_MAX_VERTICES 2048 /* the projected vertices of one block */
 /* Near the camera: the block's sphere reaches in front of the camera closer
  * than this many radii plus this many units (and not wholly behind it). */
 #define CUT_NEAR_RADII 1.25f
 #define CUT_NEAR_UNITS 64.0f
 
-typedef struct {
-    const PspGeList *block;
-    u8 *mem;
-    u32 size;
-    u32 used_frame;
-} CutEntry;
-
-static u8 *pool;
-static CutEntry entries[CUT_ENTRIES]; /* the live ones first, sorted by address */
-static int entry_count;
-static u32 build_frame, builds_this_frame;
-static u32 stat_near, stat_built, stat_skipped;
+static u8 *ring;
+static u32 ring_used, ring_frame;
+static u32 stat_near, stat_cut_blocks, stat_dropped, stat_pieces, stat_full;
 
 void psp_gx_cut_reserve_memory(void) {
-    if (pool == NULL) {
-        pool = (u8 *)psp_alloc_block("GX cut triangles", CUT_POOL_BYTES, 64);
+    if (ring == NULL) {
+        ring = (u8 *)psp_alloc_block("GX cut triangles", CUT_RING_BYTES, 64);
     }
 }
 
-void psp_gx_cut_take_stats(u32 *near, u32 *built, u32 *skipped) {
+void psp_gx_cut_take_stats(u32 *near, u32 *cut_blocks, u32 *dropped, u32 *pieces, u32 *full) {
     *near = stat_near;
-    *built = stat_built;
-    *skipped = stat_skipped;
-    stat_near = stat_built = stat_skipped = 0;
+    *cut_blocks = stat_cut_blocks;
+    *dropped = stat_dropped;
+    *pieces = stat_pieces;
+    *full = stat_full;
+    stat_near = stat_cut_blocks = stat_dropped = stat_pieces = stat_full = 0;
+}
+
+/* Room in this frame's buffer (the GE has finished the previous frame's
+ * drawing when the frame count moves on: gx.c waits for it). */
+static u8 *ring_take(u32 n) {
+    u8 *p;
+    if (ring_frame != psp_gx_frame_count) {
+        ring_frame = psp_gx_frame_count;
+        ring_used = 0;
+    }
+    n = (n + 15) & ~15u;
+    if (ring == NULL || ring_used + n > CUT_RING_BYTES) {
+        return NULL;
+    }
+    p = ring + ring_used;
+    ring_used += n;
+    return p;
 }
 
 /* ---------------------------------------------------------------------------
@@ -69,7 +81,6 @@ typedef struct {
     int tex, color, normal, pos; /* GE formats: 0 none, else the VTYPE field */
     int tex_at, color_at, normal_at, pos_at;
     int stride;
-    f32 step; /* 16-bit positions: units per step */
 } Layout;
 
 static int component(int *offset, int *largest, int size, int align) {
@@ -84,7 +95,7 @@ static int component(int *offset, int *largest, int size, int align) {
 }
 
 /* Only the formats the converter writes. */
-static int read_layout(u32 vtype, f32 step, Layout *l) {
+static int read_layout(u32 vtype, Layout *l) {
     static const int sizes[4] = {0, 1, 2, 4};
     int offset = 0, largest = 1;
     memset(l, 0, sizeof(*l));
@@ -106,23 +117,18 @@ static int read_layout(u32 vtype, f32 step, Layout *l) {
     }
     l->pos_at = component(&offset, &largest, 3 * sizes[l->pos], sizes[l->pos]);
     l->stride = offset + (-offset & (largest - 1));
-    l->step = step;
-    return 1;
+    return l->stride <= 32;
 }
 
-static void position(const Layout *l, const u8 *v, f32 out[3]) {
+/* The position as the GE reads it (16-bit: value / 32768). */
+static void ge_position(const Layout *l, const u8 *v, f32 out[3]) {
     if (l->pos == 3) {
         memcpy(out, v + l->pos_at, 12);
     } else {
         s16 q[3];
         memcpy(q, v + l->pos_at, 6);
-        out[0] = q[0] * l->step, out[1] = q[1] * l->step, out[2] = q[2] * l->step;
+        out[0] = q[0] * (1.0f / 32768.0f), out[1] = q[1] * (1.0f / 32768.0f), out[2] = q[2] * (1.0f / 32768.0f);
     }
-}
-
-static f32 distance2(const f32 a[3], const f32 b[3]) {
-    f32 x = a[0] - b[0], y = a[1] - b[1], z = a[2] - b[2];
-    return x * x + y * y + z * z;
 }
 
 /* The vertex halfway between a and b, the same whichever comes first (two
@@ -177,74 +183,8 @@ static void midpoint(const Layout *l, const u8 *a, const u8 *b, u8 *m) {
 }
 
 /* ---------------------------------------------------------------------------
- * Cutting
+ * The block's list
  * ------------------------------------------------------------------------- */
-
-typedef struct {
-    const Layout *l;
-    u8 *verts;    /* the block's vertices, then the midpoints (NULL: count only) */
-    u16 *indices; /* NULL: count only */
-    u32 vert_count, index_count;
-} Cut;
-
-static const u8 *vertex(const Cut *c, const u8 *base, u32 i) {
-    return (c->verts != NULL ? c->verts : base) + i * (u32)c->l->stride;
-}
-
-/* The triangle a b c, halved across its longest edge until no edge is
- * longer than CUT_MAX_EDGE (winding kept). When only counting, the
- * midpoints are not made, so the decisions read the block's vertices and
- * the midpoints in a scratch area. */
-static void cut_triangle(Cut *c, const u8 *base, const u8 *pa, const u8 *pb, const u8 *pc, u32 a, u32 b, u32 cc,
-                         int depth) {
-    f32 xa[3], xb[3], xc[3], ab, bc, ca, longest;
-    u8 scratch[32];
-    const u8 *pm;
-    u32 m;
-    (void)base;
-    position(c->l, pa, xa);
-    position(c->l, pb, xb);
-    position(c->l, pc, xc);
-    ab = distance2(xa, xb), bc = distance2(xb, xc), ca = distance2(xc, xa);
-    longest = ab > bc ? (ab > ca ? ab : ca) : (bc > ca ? bc : ca);
-    if (depth >= CUT_MAX_DEPTH || longest <= CUT_MAX_EDGE * CUT_MAX_EDGE) {
-        if (c->indices != NULL) {
-            c->indices[c->index_count] = (u16)a;
-            c->indices[c->index_count + 1] = (u16)b;
-            c->indices[c->index_count + 2] = (u16)cc;
-        }
-        c->index_count += 3;
-        return;
-    }
-    /* Rotate so that the longest edge is a-b. */
-    if (longest == bc) {
-        const u8 *pt = pa;
-        u32 t = a;
-        pa = pb, pb = pc, pc = pt;
-        a = b, b = cc, cc = t;
-    } else if (longest == ca) {
-        const u8 *pt = pc;
-        u32 t = cc;
-        pc = pb, pb = pa, pa = pt;
-        cc = b, b = a, a = t;
-    }
-    m = c->vert_count++;
-    if (c->verts != NULL) {
-        midpoint(c->l, pa, pb, c->verts + m * (u32)c->l->stride);
-        pm = c->verts + m * (u32)c->l->stride;
-    } else {
-        midpoint(c->l, pa, pb, scratch);
-        pm = scratch;
-    }
-    {
-        /* pm may be the scratch: the first half's own cuts reuse it, so
-         * the second half gets a copy. */
-        u8 keep[32];
-        memcpy(keep, pm, (size_t)c->l->stride);
-        cut_triangle(c, base, pa, pm, pc, a, m, cc, depth + 1);
-        cut_triangle(c, base, keep, pb, pc, m, b, cc, depth + 1);
-    }
-}
 
 typedef struct {
     u32 vtype;
@@ -253,6 +193,7 @@ typedef struct {
     int prims;
     u32 prim_type[8], prim_count[8];
     u32 vert_count; /* the highest index plus one */
+    u32 tri_count;
 } Source;
 
 static u32 index_at(const Source *s, u32 i) {
@@ -283,12 +224,14 @@ static int read_source(const PspGeList *h, Source *s) {
         } else if (op == 0x02) {
             s->indices = origin + arg;
         } else if (op == 0x04) {
-            if (s->prims == 8) {
+            u32 type = (arg >> 16) & 7, count = arg & 0xFFFF;
+            if (s->prims == 8 || (type != GU_TRIANGLES && type != GU_TRIANGLE_STRIP && type != GU_TRIANGLE_FAN)) {
                 return 0;
             }
-            s->prim_type[s->prims] = (arg >> 16) & 7;
-            s->prim_count[s->prims] = arg & 0xFFFF;
-            total += arg & 0xFFFF;
+            s->prim_type[s->prims] = type;
+            s->prim_count[s->prims] = count;
+            s->tri_count += count < 3 ? 0 : type == GU_TRIANGLES ? count / 3 : count - 2;
+            total += count;
             s->prims++;
         }
     }
@@ -301,170 +244,168 @@ static int read_source(const PspGeList *h, Source *s) {
             s->vert_count = v + 1;
         }
     }
-    return 1;
+    return s->vert_count <= CUT_MAX_VERTICES;
 }
 
-/* Every triangle of the block through cut_triangle. */
-static int cut_block(const Source *s, Cut *c) {
-    u32 first = 0;
-    int p;
-    for (p = 0; p < s->prims; p++) {
-        u32 type = s->prim_type[p], count = s->prim_count[p], k;
-        for (k = 0; k + 2 < count; k += type == GU_TRIANGLES ? 3 : 1) {
-            u32 a, b, cc;
-            if (type == GU_TRIANGLES) {
-                a = index_at(s, first + k), b = index_at(s, first + k + 1), cc = index_at(s, first + k + 2);
-            } else if (type == GU_TRIANGLE_STRIP) {
-                a = index_at(s, first + k + (k & 1)), b = index_at(s, first + k + 1 - (k & 1));
-                cc = index_at(s, first + k + 2);
-            } else if (type == GU_TRIANGLE_FAN) {
-                a = index_at(s, first), b = index_at(s, first + k + 1), cc = index_at(s, first + k + 2);
-            } else {
-                return 0;
-            }
-            cut_triangle(c, s->verts, vertex(c, s->verts, a), vertex(c, s->verts, b), vertex(c, s->verts, cc), a, b,
-                         cc, 0);
-            if (c->vert_count > 0xFFFF) {
-                return 0;
+/* Runs the code after the arguments for every triangle a b c of the block,
+ * in drawing order (winding kept). */
+#define FOR_EACH_TRIANGLE(s, a, b, c, ...)                                                                            \
+    do {                                                                                                              \
+        u32 first_ = 0;                                                                                               \
+        int p_;                                                                                                       \
+        for (p_ = 0; p_ < (s)->prims; p_++) {                                                                         \
+            u32 type_ = (s)->prim_type[p_], count_ = (s)->prim_count[p_], k_;                                         \
+            for (k_ = 0; k_ + 2 < count_; k_ += type_ == GU_TRIANGLES ? 3 : 1) {                                      \
+                if (type_ == GU_TRIANGLES) {                                                                          \
+                    a = index_at(s, first_ + k_), b = index_at(s, first_ + k_ + 1), c = index_at(s, first_ + k_ + 2); \
+                } else if (type_ == GU_TRIANGLE_STRIP) {                                                              \
+                    a = index_at(s, first_ + k_ + (k_ & 1)), b = index_at(s, first_ + k_ + 1 - (k_ & 1));             \
+                    c = index_at(s, first_ + k_ + 2);                                                                 \
+                } else {                                                                                              \
+                    a = index_at(s, first_), b = index_at(s, first_ + k_ + 1), c = index_at(s, first_ + k_ + 2);      \
+                }                                                                                                     \
+                __VA_ARGS__;                                                                                          \
+            }                                                                                                         \
+            first_ += count_;                                                                                         \
+        }                                                                                                             \
+    } while (0)
+
+/* ---------------------------------------------------------------------------
+ * What the GE drops
+ * ------------------------------------------------------------------------- */
+
+/* A vertex in view space (for lengths) and clip space (for the GE's test). */
+typedef struct {
+    f32 v[3];
+    f32 c[4];
+} Projected;
+
+static Projected projected[CUT_MAX_VERTICES];
+static f32 limits[4]; /* x0, x1, y0, y1: normalised coordinates the GE keeps */
+
+static int outside(f32 x, f32 y, f32 w) {
+    return x < limits[0] * w || x > limits[1] * w || y < limits[2] * w || y > limits[3] * w;
+}
+
+/* Whether the GE would drop the triangle: one of its corners in front of
+ * the near plane, or a point where an edge crosses it, outside the limits. */
+static int dropped(const Projected *a, const Projected *b, const Projected *c) {
+    const Projected *t[3] = {a, b, c};
+    f32 d[3];
+    int i, in = 0;
+    for (i = 0; i < 3; i++) {
+        d[i] = t[i]->c[2] + t[i]->c[3]; /* >= 0: in front of the near plane */
+        in += d[i] >= 0.0f;
+    }
+    if (in == 0) {
+        return 0; /* wholly behind the near plane: clipped away */
+    }
+    for (i = 0; i < 3; i++) {
+        const Projected *p = t[i], *q = t[(i + 1) % 3];
+        f32 dp = d[i], dq = d[(i + 1) % 3];
+        if (dp >= 0.0f && outside(p->c[0], p->c[1], p->c[3])) {
+            return 1;
+        }
+        if ((dp >= 0.0f) != (dq >= 0.0f)) {
+            f32 s = dp / (dp - dq);
+            f32 x = p->c[0] + (q->c[0] - p->c[0]) * s, y = p->c[1] + (q->c[1] - p->c[1]) * s;
+            f32 w = p->c[3] + (q->c[3] - p->c[3]) * s;
+            if (w <= 0.0f || outside(x, y, w)) {
+                return 1;
             }
         }
-        first += count;
     }
-    return 1;
+    return 0;
+}
+
+static f32 longest2(const Projected *a, const Projected *b, const Projected *c) {
+    f32 m = 0.0f;
+    const Projected *t[3] = {a, b, c};
+    int i, k;
+    for (i = 0; i < 3; i++) {
+        const Projected *p = t[i], *q = t[(i + 1) % 3];
+        f32 l = 0.0f;
+        for (k = 0; k < 3; k++) {
+            l += (p->v[k] - q->v[k]) * (p->v[k] - q->v[k]);
+        }
+        m = l > m ? l : m;
+    }
+    return m;
+}
+
+static void halfway(const Projected *a, const Projected *b, Projected *m) {
+    int k;
+    for (k = 0; k < 3; k++) {
+        m->v[k] = (a->v[k] + b->v[k]) * 0.5f;
+    }
+    for (k = 0; k < 4; k++) {
+        m->c[k] = (a->c[k] + b->c[k]) * 0.5f;
+    }
 }
 
 /* ---------------------------------------------------------------------------
- * The pool
+ * Cutting
  * ------------------------------------------------------------------------- */
 
-static void remove_entry(int i) {
-    entries[i].block = NULL;
-    memmove(&entries[i], &entries[i + 1], (size_t)(entry_count - i - 1) * sizeof(entries[0]));
-    entry_count--;
-}
+typedef struct {
+    const Layout *l;
+    u8 *out; /* pieces' vertices; NULL: count only */
+    u32 pieces;
+} Pieces;
 
-/* Room for size bytes (64-aligned): the first gap that takes it, after
- * dropping least recently drawn entries as needed. Returns the entry slot
- * to fill (its mem set), or -1. */
-static int allocate(u32 size) {
-    size = (size + 63) & ~63u;
-    if (size > CUT_POOL_BYTES) {
-        return -1;
-    }
-    for (;;) {
-        u8 *at = pool;
-        int i, oldest = -1;
-        if (entry_count < CUT_ENTRIES) {
-            for (i = 0; i <= entry_count; i++) {
-                u8 *end = i < entry_count ? entries[i].mem : pool + CUT_POOL_BYTES;
-                if ((u32)(end - at) >= size) {
-                    memmove(&entries[i + 1], &entries[i], (size_t)(entry_count - i) * sizeof(entries[0]));
-                    entry_count++;
-                    entries[i].mem = at;
-                    entries[i].size = size;
-                    return i;
-                }
-                if (i < entry_count) {
-                    at = entries[i].mem + entries[i].size;
-                }
-            }
+/* The triangle (vertex records ra rb rc, projected pa pb pc) as pieces:
+ * halved across its longest edge while the GE would drop it. */
+static void cut(Pieces *c, const u8 *ra, const u8 *rb, const u8 *rc, const Projected *pa, const Projected *pb,
+                const Projected *pc, int depth) {
+    f32 ab, bc, ca, l, m2;
+    u8 rm[32];
+    Projected pm;
+    m2 = longest2(pa, pb, pc);
+    if (depth >= CUT_MAX_DEPTH || m2 < CUT_MIN_EDGE * CUT_MIN_EDGE || (depth > 0 && !dropped(pa, pb, pc))) {
+        if (c->out != NULL) {
+            u32 s = (u32)c->l->stride;
+            memcpy(c->out + (c->pieces * 3 + 0) * s, ra, s);
+            memcpy(c->out + (c->pieces * 3 + 1) * s, rb, s);
+            memcpy(c->out + (c->pieces * 3 + 2) * s, rc, s);
         }
-        for (i = 0; i < entry_count; i++) {
-            if (entries[i].used_frame != psp_gx_frame_count &&
-                (oldest < 0 || entries[i].used_frame < entries[oldest].used_frame)) {
-                oldest = i;
-            }
+        c->pieces++;
+        return;
+    }
+    /* Rotate so that the longest edge is a-b. */
+    {
+        int k;
+        ab = bc = ca = 0.0f;
+        for (k = 0; k < 3; k++) {
+            ab += (pa->v[k] - pb->v[k]) * (pa->v[k] - pb->v[k]);
+            bc += (pb->v[k] - pc->v[k]) * (pb->v[k] - pc->v[k]);
+            ca += (pc->v[k] - pa->v[k]) * (pc->v[k] - pa->v[k]);
         }
-        if (oldest < 0) {
-            return -1; /* everything is in this frame's drawing */
-        }
-        remove_entry(oldest);
+        l = ab > bc ? (ab > ca ? ab : ca) : (bc > ca ? bc : ca);
     }
-}
-
-static int find_entry(const PspGeList *h) {
-    int i;
-    for (i = 0; i < entry_count; i++) {
-        if (entries[i].block == h) {
-            return i;
-        }
+    if (l == bc) {
+        const u8 *rt = ra;
+        const Projected *pt = pa;
+        ra = rb, rb = rc, rc = rt;
+        pa = pb, pb = pc, pc = pt;
+    } else if (l == ca) {
+        const u8 *rt = rc;
+        const Projected *pt = pc;
+        rc = rb, rb = ra, ra = rt;
+        pc = pb, pb = pa, pa = pt;
     }
-    return -1;
-}
-
-static void put(u32 **p, u32 op, u32 arg) {
-    *(*p)++ = op << 24 | (arg & 0xFFFFFF);
-}
-
-/* A cut copy of the block in the pool, or -1. */
-static int build(const PspGeList *h) {
-    const PspGeListPos16 *g = (const PspGeListPos16 *)((const u8 *)h + GE_LIST_POS16_AT);
-    Source s;
-    Layout l;
-    Cut count, cut;
-    u32 list_bytes, vert_bytes, index_bytes, prims, k;
-    int e;
-    u32 *cmd;
-    u8 *verts;
-    u16 *indices;
-    if (!read_source(h, &s) || !read_layout(s.vtype, (h->flags & GE_LIST_POS16) ? g->step : 1.0f, &l) ||
-        l.stride > 32) {
-        return -1;
-    }
-    memset(&count, 0, sizeof(count));
-    count.l = &l;
-    count.vert_count = s.vert_count;
-    if (!cut_block(&s, &count)) {
-        return -1;
-    }
-    prims = (count.index_count + 0xFFFE) / 0xFFFF;
-    list_bytes = (7 + prims) * 4;
-    list_bytes = (list_bytes + 15) & ~15u;
-    vert_bytes = count.vert_count * (u32)l.stride;
-    vert_bytes = (vert_bytes + 3) & ~3u;
-    index_bytes = count.index_count * 2;
-    e = allocate(list_bytes + vert_bytes + index_bytes);
-    if (e < 0) {
-        return -1;
-    }
-    entries[e].block = h;
-    cmd = (u32 *)entries[e].mem;
-    verts = entries[e].mem + list_bytes;
-    indices = (u16 *)(verts + vert_bytes);
-    memcpy(verts, s.verts, s.vert_count * (u32)l.stride);
-    memset(&cut, 0, sizeof(cut));
-    cut.l = &l;
-    cut.verts = verts;
-    cut.indices = indices;
-    cut.vert_count = s.vert_count;
-    cut_block(&s, &cut);
-    put(&cmd, 0x10, (u32)(uaddr)verts >> 8 & 0xF0000); /* BASE */
-    put(&cmd, 0x01, (u32)(uaddr)verts);                 /* VADDR */
-    put(&cmd, 0x10, (u32)(uaddr)indices >> 8 & 0xF0000);
-    put(&cmd, 0x02, (u32)(uaddr)indices); /* IADDR */
-    put(&cmd, 0x12, (s.vtype & ~(3u << 11)) | 2u << 11); /* VTYPE, 16-bit indices */
-    for (k = 0; k < cut.index_count; k += 0xFFFF) {
-        u32 n = cut.index_count - k < 0xFFFF ? cut.index_count - k : 0xFFFF;
-        n -= n % 3;
-        put(&cmd, 0x04, (u32)GU_TRIANGLES << 16 | n); /* PRIM */
-    }
-    put(&cmd, 0x10, 0); /* BASE 0, as the blocks leave it */
-    put(&cmd, 0x0B, 0); /* RET */
-    sceKernelDcacheWritebackRange(entries[e].mem, entries[e].size);
-    return e;
+    midpoint(c->l, ra, rb, rm);
+    halfway(pa, pb, &pm);
+    cut(c, ra, rm, rc, pa, &pm, pc, depth + 1);
+    cut(c, rm, rb, rc, &pm, pb, pc, depth + 1);
 }
 
 /* ---------------------------------------------------------------------------
  * The draw
  * ------------------------------------------------------------------------- */
 
-const void *psp_gx_cut_list(const PspGeList *h, f32 (*mv)[4]) {
+static int near_camera(const PspGeList *h, f32 (*mv)[4]) {
     const f32 *sphere = (const f32 *)((const u8 *)h + GE_LIST_BOUNDS_AT);
     f32 depth, scale, r, c;
-    int e;
-    if (pool == NULL || !(h->flags & GE_LIST_CUTTABLE)) {
-        return NULL;
-    }
     /* The sphere in view space (GX's camera looks down -z). */
     depth = -(mv[2][0] * sphere[0] + mv[2][1] * sphere[1] + mv[2][2] * sphere[2] + mv[2][3]);
     scale = mv[0][0] * mv[0][0] + mv[1][0] * mv[1][0] + mv[2][0] * mv[2][0];
@@ -473,23 +414,97 @@ const void *psp_gx_cut_list(const PspGeList *h, f32 (*mv)[4]) {
     c = mv[0][2] * mv[0][2] + mv[1][2] * mv[1][2] + mv[2][2] * mv[2][2];
     scale = c > scale ? c : scale;
     r = sphere[3] * sqrtf(scale);
-    if (depth < -r || depth > r * CUT_NEAR_RADII + CUT_NEAR_UNITS) {
-        return NULL;
+    return depth >= -r && depth <= r * CUT_NEAR_RADII + CUT_NEAR_UNITS;
+}
+
+int psp_gx_cut_draw(const PspGeList *h, f32 (*mv)[4], f32 (*model)[4]) {
+    const ScePspFMatrix4 *proj;
+    Source s;
+    Layout l;
+    Pieces count, out;
+    u32 i, a, b, c, drops = 0, kept, vtype;
+    u16 *indices;
+    u8 *pieces;
+    static u8 drop_mark[4096];
+
+    if (ring == NULL || !(h->flags & GE_LIST_CUTTABLE) || !near_camera(h, mv)) {
+        return 0;
     }
     stat_near++;
-    e = find_entry(h);
-    if (e < 0) {
-        if (build_frame != psp_gx_frame_count) {
-            build_frame = psp_gx_frame_count;
-            builds_this_frame = 0;
-        }
-        if (builds_this_frame >= CUT_BUILDS_PER_FRAME || (e = build(h)) < 0) {
-            stat_skipped++;
-            return NULL;
-        }
-        builds_this_frame++;
-        stat_built++;
+    proj = psp_gx_world_projection(limits);
+    if (proj == NULL || !read_source(h, &s) || !read_layout(s.vtype, &l) || s.tri_count > sizeof(drop_mark)) {
+        return 0;
     }
-    entries[e].used_frame = psp_gx_frame_count;
-    return entries[e].mem;
+    /* Every vertex as the GE sees it: view space through the model matrix,
+     * clip space through the projection (the GE's layout: column vectors). */
+    for (i = 0; i < s.vert_count; i++) {
+        f32 p[3];
+        Projected *q = &projected[i];
+        int r;
+        ge_position(&l, s.verts + i * (u32)l.stride, p);
+        for (r = 0; r < 3; r++) {
+            q->v[r] = model[r][0] * p[0] + model[r][1] * p[1] + model[r][2] * p[2] + model[r][3];
+        }
+        q->c[0] = proj->x.x * q->v[0] + proj->y.x * q->v[1] + proj->z.x * q->v[2] + proj->w.x;
+        q->c[1] = proj->x.y * q->v[0] + proj->y.y * q->v[1] + proj->z.y * q->v[2] + proj->w.y;
+        q->c[2] = proj->x.z * q->v[0] + proj->y.z * q->v[1] + proj->z.z * q->v[2] + proj->w.z;
+        q->c[3] = proj->x.w * q->v[0] + proj->y.w * q->v[1] + proj->z.w * q->v[2] + proj->w.w;
+    }
+    /* The big triangles the GE would drop. */
+    i = 0;
+    memset(&count, 0, sizeof(count));
+    count.l = &l;
+    FOR_EACH_TRIANGLE(&s, a, b, c, {
+        const Projected *pa = &projected[a], *pb = &projected[b], *pc = &projected[c];
+        drop_mark[i] = longest2(pa, pb, pc) > CUT_BIG_EDGE * CUT_BIG_EDGE && dropped(pa, pb, pc);
+        if (drop_mark[i]) {
+            drops++;
+            cut(&count, s.verts + a * (u32)l.stride, s.verts + b * (u32)l.stride, s.verts + c * (u32)l.stride, pa,
+                pb, pc, 0);
+        }
+        i++;
+    });
+    if (drops == 0) {
+        return 0;
+    }
+    if (count.pieces * 3 > 0xFFFF) {
+        stat_full++;
+        return 0;
+    }
+    kept = s.tri_count - drops;
+    indices = (u16 *)ring_take(kept * 6 + 16);
+    pieces = ring_take(count.pieces * 3 * (u32)l.stride);
+    if (indices == NULL || pieces == NULL) {
+        stat_full++;
+        return 0;
+    }
+    /* The block's other triangles, then the pieces. */
+    i = 0;
+    {
+        u32 n = 0;
+        memset(&out, 0, sizeof(out));
+        out.l = &l;
+        out.out = pieces;
+        FOR_EACH_TRIANGLE(&s, a, b, c, {
+            if (drop_mark[i]) {
+                cut(&out, s.verts + a * (u32)l.stride, s.verts + b * (u32)l.stride, s.verts + c * (u32)l.stride,
+                    &projected[a], &projected[b], &projected[c], 0);
+            } else {
+                indices[n] = (u16)a, indices[n + 1] = (u16)b, indices[n + 2] = (u16)c;
+                n += 3;
+            }
+            i++;
+        });
+    }
+    sceKernelDcacheWritebackRange(indices, kept * 6);
+    sceKernelDcacheWritebackRange(pieces, out.pieces * 3 * (u32)l.stride);
+    vtype = s.vtype & ~(3u << 11);
+    if (kept != 0) {
+        sceGuDrawArray(GU_TRIANGLES, (int)(vtype | GU_INDEX_16BIT), (int)(kept * 3), indices, s.verts);
+    }
+    sceGuDrawArray(GU_TRIANGLES, (int)vtype, (int)(out.pieces * 3), NULL, pieces);
+    stat_cut_blocks++;
+    stat_dropped += drops;
+    stat_pieces += out.pieces;
+    return 1;
 }

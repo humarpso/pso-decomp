@@ -290,14 +290,15 @@ static void frame_report(void) {
         prims_total += prims;
         if (++count == REPORT_FRAMES) {
             u32 avg = total / count;
-            u32 cut_near, cut_built, cut_skipped;
+            u32 cut_near, cut_blocks, cut_dropped, cut_pieces, cut_full;
             OSReport("perf: %u.%u fps (avg %u.%u ms, worst %u.%u ms), %u draws / %u primitives / %u texture binds a frame\n",
                      avg ? 1000000u / avg : 0, avg ? (10000000u / avg) % 10 : 0, avg / 1000, avg / 100 % 10,
                      worst / 1000, worst / 100 % 10, draws_total / count, prims_total / count, binds_total / count);
-            psp_gx_cut_take_stats(&cut_near, &cut_built, &cut_skipped);
+            psp_gx_cut_take_stats(&cut_near, &cut_blocks, &cut_dropped, &cut_pieces, &cut_full);
             if (cut_near != 0) {
-                OSReport("perf: cut triangles: %u blocks near the camera a frame, %u cut, %u drawn uncut in %u frames\n",
-                         cut_near / count, cut_built, cut_skipped, count);
+                OSReport("perf: cut triangles a frame: %u blocks near the camera, %u cut, %u triangles the GE would "
+                         "drop, %u pieces; %u blocks left whole (no room) in %u frames\n",
+                         cut_near / count, cut_blocks / count, cut_dropped / count, cut_pieces / count, cut_full, count);
             }
             total = worst = count = draws_total = prims_total = binds_total = 0;
         }
@@ -499,13 +500,18 @@ static f32 ui_layout_x(f32 x) {
     return PSP_SCREEN_WIDTH / 2 + (x + psp_ui_anchor_offset() - 320.0f) * ((f32)PSP_SCREEN_HEIGHT / 480.0f);
 }
 
+/* The GE's viewport (centre and size, in its 4096-pixel space), for gx_cut.c. */
+static int ge_viewport[4] = {2048, 2048, PSP_SCREEN_WIDTH, PSP_SCREEN_HEIGHT};
+
 static void send_viewport(void) {
     f32 left = viewport[0] - (f32)scissor_offset[0], top = viewport[1] - (f32)scissor_offset[1];
     f32 wd = viewport[2], ht = viewport[3];
     int centre_x = ui_offset_view() ? (int)ui_layout_x(left + wd / 2) : (int)((left + wd / 2) * PSP_SCALE_X);
-    sceGuViewport(2048 - PSP_SCREEN_WIDTH / 2 + centre_x,
-                  2048 - PSP_SCREEN_HEIGHT / 2 + (int)((top + ht / 2) * PSP_SCALE_Y), (int)(wd * PSP_SCALE_X),
-                  (int)(ht * PSP_SCALE_Y));
+    ge_viewport[0] = 2048 - PSP_SCREEN_WIDTH / 2 + centre_x;
+    ge_viewport[1] = 2048 - PSP_SCREEN_HEIGHT / 2 + (int)((top + ht / 2) * PSP_SCALE_Y);
+    ge_viewport[2] = (int)(wd * PSP_SCALE_X);
+    ge_viewport[3] = (int)(ht * PSP_SCALE_Y);
+    sceGuViewport(ge_viewport[0], ge_viewport[1], ge_viewport[2], ge_viewport[3]);
     sceGuDepthRange((int)(viewport[4] * 65535.0f), (int)(viewport[5] * 65535.0f));
 }
 
@@ -615,6 +621,24 @@ static void load_projection(f32 m[4][4]) {
     }
     ge_projection(w, &projection_world);
     projection_sent = -1;
+}
+
+/* The 3D world's projection (the GE's layout: column vectors as rows) and
+ * the normalised device coordinates the GE takes before it drops a
+ * primitive: x0 < x < x1, y0 < y < y1 keep a vertex inside its 4096-pixel
+ * space, less a margin. */
+const ScePspFMatrix4 *psp_gx_world_projection(f32 limits[4]) {
+    const f32 margin = 64.0f;
+    f32 hw = ge_viewport[2] * 0.5f, hh = ge_viewport[3] * 0.5f;
+    if (hw < 1.0f || hh < 1.0f) {
+        return NULL;
+    }
+    /* screen x = cx + x hw; screen y = cy - y hh */
+    limits[0] = (margin - ge_viewport[0]) / hw;
+    limits[1] = (4096.0f - margin - ge_viewport[0]) / hw;
+    limits[2] = (ge_viewport[1] - (4096.0f - margin)) / hh;
+    limits[3] = (ge_viewport[1] - margin) / hh;
+    return &projection_world;
 }
 
 void psp_gx_use_projection(int world) {

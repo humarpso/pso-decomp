@@ -1276,11 +1276,13 @@ static void unscale_model(void) {
 
 /* The current model matrix with a 16-bit block's grid: m * T(offset) *
  * S(step * 32768). */
+static f32 scaled_model[3][4];
+
 static void load_scaled_model(const PspGeList *h) {
     const PspGeListPos16 *g = (const PspGeListPos16 *)((const u8 *)h + GE_LIST_POS16_AT);
     f32(*m)[4] = pos_mtx[current_mtx];
     f32 s = g->step * 32768.0f;
-    f32 w[3][4];
+    f32(*w)[4] = scaled_model;
     int r;
     for (r = 0; r < 3; r++) {
         w[r][0] = m[r][0] * s;
@@ -1332,9 +1334,12 @@ static void call_ge_list(PspGeList *h) {
         ge_list_texture(h);
     }
     if (psp_gx_experiment != 2) {
-        /* An area scene block near the camera draws cut (gx_cut.c). */
-        const void *cut = (h->flags & GE_LIST_CUTTABLE) ? psp_gx_cut_list(h, pos_mtx[current_mtx]) : NULL;
-        sceGuCallList(cut != NULL ? cut : (const u8 *)h + h->list_offset);
+        /* An area scene block near the camera may draw with the triangles
+         * the GE would drop cut (gx_cut.c). */
+        if (!(h->flags & GE_LIST_CUTTABLE) ||
+            !psp_gx_cut_draw(h, pos_mtx[current_mtx], (h->flags & GE_LIST_POS16) ? scaled_model : pos_mtx[current_mtx])) {
+            sceGuCallList((const u8 *)h + h->list_offset);
+        }
     }
     /* The blocks hold no state of their own: only ge_list_material's
      * lighting change makes apply_state's record stale. */
