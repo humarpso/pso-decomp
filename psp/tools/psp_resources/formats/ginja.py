@@ -202,10 +202,10 @@ def _color(data: bytes, off: int, typ: str) -> int:
 # triangle near the camera (a stretch of ground under it, a long wall beside
 # it) drops out and leaves a hole as the camera moves. Every triangle of an
 # area scene is cut until no edge is longer than this (world units; the
-# player is about 18 tall: 40, after 80 and 56 left holes), so what drops out is
+# player is about 18 tall: 56, after 80 left holes; 40 ran the Lab out of memory), so what drops out is
 # small and off the screen's edge. Walls are cut too: their long side
 # triangles left holes as well.
-MAX_EDGE = 40.0
+MAX_EDGE = 56.0
 MAX_CUTS = 4  # halvings of one triangle at most (sixteen pieces): some floors are huge
 _cutting = False
 
