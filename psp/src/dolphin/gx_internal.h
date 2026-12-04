@@ -92,4 +92,51 @@ void psp_gx_vram_textures_reset(void);
 /* gx_texture.c: texture binds since the last call (the frame report). */
 u32 psp_gx_take_bind_count(void);
 
+/* A converted model's display list (psp_resources/formats/ginja.py). */
+typedef struct {
+    u32 magic;       /* "PGEL" */
+    u32 list_offset; /* the GE commands, from the block */
+    u32 size;        /* the whole block */
+    u16 flags;
+    u8 uv_frac;      /* fraction bits of 16-bit texture coordinates */
+    u8 flushed;      /* written back from the data cache */
+    s32 scroll_pair; /* the model's texture scroll s16 pair, from the block; 0: none */
+    s32 uv_ref;      /* skinned: the first vertex's coordinates in the polygon list, from the block */
+    s16 uv_orig[2];  /* ... as converted: the game scrolls them by adding to the list;
+                      * GE_LIST_UV_BASE: what the u16 coordinates are above */
+    u32 reserved;
+    u8 bone_count;   /* skinned: the bones (vertex cache slots) of the weights */
+    u8 bone_slots[8];
+} PspGeList;
+
+#define PSP_GE_LIST_MAGIC 0x4C454750u /* "PGEL" */
+#define GE_LIST_NORMAL 1
+#define GE_LIST_COLOR 2
+#define GE_LIST_TEXTURE 4
+#define GE_LIST_TEXTURE_FLOAT 8
+#define GE_LIST_SKINNED 16
+#define GE_LIST_POS16 32   /* s16 positions: PspGeListPos16 follows the header */
+#define GE_LIST_UV_BASE 64 /* u16 texture coordinates above uv_orig */
+#define GE_LIST_CUTTABLE 128 /* an area scene block with long edges: its bounding sphere at 48 */
+
+/* GE_LIST_POS16: a position is offset + value * step (the GE reads s16
+ * positions as value / 32768: the model matrix takes the rest). */
+typedef struct {
+    f32 offset[3];
+    f32 step;
+} PspGeListPos16;
+#define GE_LIST_POS16_AT 32
+/* GE_LIST_CUTTABLE: the block's bounding sphere, centre (x, y, z) and
+ * radius, in the model's coordinates. */
+#define GE_LIST_BOUNDS_AT 48
+
+/* gx_cut.c: the pool, reserved before the arena takes the free memory. */
+void psp_gx_cut_reserve_memory(void);
+/* gx_cut.c: a cut copy of a GE_LIST_CUTTABLE block to call instead when
+ * the block is near the camera (mv: its model-view matrix), or NULL. */
+const void *psp_gx_cut_list(const PspGeList *h, f32 (*mv)[4]);
+/* gx_cut.c: blocks drawn near the camera, cut copies made, and blocks drawn
+ * uncut for want of room or time, since the last call. */
+void psp_gx_cut_take_stats(u32 *near, u32 *built, u32 *skipped);
+
 #endif

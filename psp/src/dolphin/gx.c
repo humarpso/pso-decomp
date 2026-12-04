@@ -182,6 +182,7 @@ void __GXReserveMemory(void) {
     if (vertex_ring == NULL) {
         OSPanic(__FILE__, __LINE__, "GX: no memory for vertices\n");
     }
+    psp_gx_cut_reserve_memory();
 }
 
 /* For draws that bring their own vertices (the converted models' GE lists). */
@@ -289,9 +290,15 @@ static void frame_report(void) {
         prims_total += prims;
         if (++count == REPORT_FRAMES) {
             u32 avg = total / count;
+            u32 cut_near, cut_built, cut_skipped;
             OSReport("perf: %u.%u fps (avg %u.%u ms, worst %u.%u ms), %u draws / %u primitives / %u texture binds a frame\n",
                      avg ? 1000000u / avg : 0, avg ? (10000000u / avg) % 10 : 0, avg / 1000, avg / 100 % 10,
                      worst / 1000, worst / 100 % 10, draws_total / count, prims_total / count, binds_total / count);
+            psp_gx_cut_take_stats(&cut_near, &cut_built, &cut_skipped);
+            if (cut_near != 0) {
+                OSReport("perf: cut triangles: %u blocks near the camera a frame, %u cut, %u drawn uncut in %u frames\n",
+                         cut_near / count, cut_built, cut_skipped, count);
+            }
             total = worst = count = draws_total = prims_total = binds_total = 0;
         }
     }

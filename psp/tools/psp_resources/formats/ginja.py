@@ -24,8 +24,11 @@ A converted record's display list points at a block appended to the body:
                           scroll pair (0: none), a word, and the s16 pair
                           the u16 texture coordinates are above
                           (FLAG_UV_BASE)
-  16-bit positions (16)   FLAG_POS16 only: offset (f32 x3) and grid step
-                          (f32); a position is offset + value * step
+  16-bit positions (16)   FLAG_POS16 or FLAG_CUTTABLE: offset (f32 x3) and
+                          grid step (f32); a position is offset + value * step
+  bounding sphere (16)    FLAG_CUTTABLE only (an area scene block with edges
+                          the runtime cuts near the camera): centre (f32
+                          x3), radius (f32), in the model's coordinates
   GE commands             ORIGIN, BASE 0, VTYPE, VADDR, IADDR, PRIMs,
                           OFFSET 0, RET: addresses are relative to the ORIGIN
                           command, so the block needs no relocation
@@ -63,6 +66,8 @@ FLAG_NORMAL, FLAG_COLOR, FLAG_TEXTURE, FLAG_TEXTURE_FLOAT = 1, 2, 4, 8
 FLAG_POS16 = 32    # positions s16: offset (f32 x3) + value * step (f32), at 32
 FLAG_UV_BASE = 64  # texture coordinates u16 above a base: the s16 pair at 24
 POS16_HEADER_SIZE = 48
+FLAG_CUTTABLE = 128  # an area scene block with edges over MAX_EDGE: bounding sphere at 48
+CUTTABLE_HEADER_SIZE = 64
 # The 16-bit positions' grid: a step the same in every block (a vertex two
 # blocks share lands on the same point in both, so no seams open between
 # them), the smallest that spans the block, from 1/32 of a unit (65536
@@ -214,27 +219,27 @@ def _color(data: bytes, off: int, typ: str) -> int:
 # The GE culls a whole triangle when one of its corners lands far outside the
 # screen (more than 2048 pixels from the centre, after near clipping): a big
 # triangle near the camera (a stretch of ground under it, a long wall beside
-# it) drops out and leaves a hole as the camera moves. Every triangle of an
-# area scene is cut until no edge is longer than this (world units; the
-# player is about 18 tall: 56, after 80 left holes; 40 ran the Lab out of memory), so what drops out is
-# small and off the screen's edge. Walls are cut too: their long side
-# triangles left holes as well.
+# it) drops out and leaves a hole as the camera moves. Cutting every big
+# triangle here took too much memory (the Lab ran out), so the runtime cuts
+# the blocks near the camera into a small cache (psp/src/dolphin/gx_cut.c),
+# to edges of at most this many units (the player is about 18 tall: 56,
+# after 80 left holes). An area scene's blocks (map_*n.rel) with a longer
+# edge are marked FLAG_CUTTABLE and carry their bounding sphere.
 MAX_EDGE = 56.0
-MAX_CUTS = 4  # halvings of one triangle at most (sixteen pieces): some floors are huge
-_cutting = False
+_scene = False
 
 
 @contextlib.contextmanager
-def cutting_big_triangles(on: bool):
-    """Cuts big triangles in the blocks built inside the block (the area
-    scenes' models: map_*n.rel)."""
-    global _cutting
-    previous = _cutting
-    _cutting = on
+def scene_blocks(on: bool):
+    """Marks the blocks built inside the block that the runtime may cut
+    (the area scenes' models: map_*n.rel)."""
+    global _scene
+    previous = _scene
+    _scene = on
     try:
         yield
     finally:
-        _cutting = previous
+        _scene = previous
 
 
 def _triangles(prim, verts):
@@ -258,71 +263,26 @@ def _edge(a, b) -> float:
     return math.sqrt(sum((x - y) * (x - y) for x, y in zip(pa, pb)))
 
 
-def _midpoint(a, b, frac: int):
-    m = {}
-    for attr in a:
-        va, vb = a[attr], b.get(attr, a[attr])
-        if attr == ATTR_TEX0:
-            ua = va[1] / (1 << frac) if va[0] == "raw" else va[1]
-            ta = va[2] / (1 << frac) if va[0] == "raw" else va[2]
-            ub = vb[1] / (1 << frac) if vb[0] == "raw" else vb[1]
-            tb = vb[2] / (1 << frac) if vb[0] == "raw" else vb[2]
-            m[attr] = ("f", 0.5 * (ua + ub), 0.5 * (ta + tb))
-        elif attr == ATTR_CLR0:
-            m[attr] = sum((((va >> s) & 255) + ((vb >> s) & 255) + 1) // 2 << s for s in (0, 8, 16, 24))
-        elif attr == ATTR_NRM:
-            n = [0.5 * (x + y) for x, y in zip(va, vb)]
-            length = math.sqrt(sum(c * c for c in n)) or 1.0
-            m[attr] = tuple(c / length for c in n)
-        else:
-            m[attr] = tuple(0.5 * (x + y) for x, y in zip(va, vb))
-    return m
-
-
-def _too_big(tri) -> bool:
-    return max(_edge(tri[0], tri[1]), _edge(tri[1], tri[2]), _edge(tri[2], tri[0])) > MAX_EDGE
-
-
-def _cut(tri, frac: int, out: list, depth: int = 0) -> None:
-    """tri, or the halves of it along its longest edge until none is longer
-    than MAX_EDGE (or MAX_CUTS deep), into out (winding kept)."""
-    a, b, c = tri
-    edges = [(_edge(a, b), 0), (_edge(b, c), 1), (_edge(c, a), 2)]
-    longest, which = max(edges)
-    if depth >= MAX_CUTS or not _too_big(tri):
-        out.extend(tri)
-        return
-    if which == 1:
-        a, b, c = b, c, a
-    elif which == 2:
-        a, b, c = c, a, b
-    m = _midpoint(a, b, frac)
-    _cut([a, m, c], frac, out, depth + 1)
-    _cut([m, b, c], frac, out, depth + 1)
-
-
-def _subdivide(prims, frac: int):
-    """prims with any primitive holding a triangle longer than MAX_EDGE as
-    triangles, cut."""
-    if not _cutting:
-        return prims
-    out = []
+def _max_edge(prims) -> float:
+    longest = 0.0
     for prim, verts in prims:
-        tris = _triangles(prim, verts)
-        if tris is None or not any(_too_big(t) for t in tris if len(t) == 3):
-            out.append((prim, verts))
-            continue
-        cut = []
-        for t in tris:
+        for t in _triangles(prim, verts) or []:
             if len(t) == 3:
-                _cut(t, frac, cut)
-        out.append((GU_TRIANGLES, cut))
-    return out
+                longest = max(longest, _edge(t[0], t[1]), _edge(t[1], t[2]), _edge(t[2], t[0]))
+    return longest
+
+
+def _bounding_sphere(verts):
+    """Centre (the box's) and radius of the vertices' positions."""
+    lo = [min(v[ATTR_POS][i] for v in verts) for i in range(3)]
+    hi = [max(v[ATTR_POS][i] for v in verts) for i in range(3)]
+    centre = [(lo[i] + hi[i]) * 0.5 for i in range(3)]
+    radius = max(math.sqrt(sum((v[ATTR_POS][i] - centre[i]) ** 2 for i in range(3))) for v in verts)
+    return centre, radius
 
 
 def build_block(prims, frac: int) -> bytes:
     """The PspGeList block for a record's primitives."""
-    prims = _subdivide(prims, frac)
     attrs = set()
     for _, verts in prims:
         for v in verts:
@@ -418,7 +378,8 @@ def build_block(prims, frac: int) -> bytes:
         vtype |= GU_NORMAL_8BIT
     commands = 8 + sum((len(i) + 0xFFFE) // 0xFFFF for _, i in draws)
     list_size = commands * 4
-    header_size = POS16_HEADER_SIZE if pos16 else HEADER_SIZE
+    cuttable = _scene and all_verts and _max_edge(prims) > MAX_EDGE
+    header_size = CUTTABLE_HEADER_SIZE if cuttable else POS16_HEADER_SIZE if pos16 else HEADER_SIZE
     vert_off = header_size + list_size
     vert_off += -vert_off % 16
     vert_size = stride * len(vertex_bytes)
@@ -441,7 +402,8 @@ def build_block(prims, frac: int) -> bytes:
 
     flags = (FLAG_NORMAL if has_nrm else 0) | (FLAG_COLOR if has_clr else 0) | \
             (FLAG_TEXTURE if has_tex else 0) | (FLAG_TEXTURE_FLOAT if tex_float else 0) | \
-            (FLAG_POS16 if pos16 else 0) | (FLAG_UV_BASE if uv_base != (0, 0) else 0)
+            (FLAG_POS16 if pos16 else 0) | (FLAG_UV_BASE if uv_base != (0, 0) else 0) | \
+            (FLAG_CUTTABLE if cuttable else 0)
     block = bytearray(header_size)
     block += lst
     _align(block, 16)
@@ -453,6 +415,9 @@ def build_block(prims, frac: int) -> bytes:
     struct.pack_into("<hh", block, 24, *uv_base)
     if pos16:
         struct.pack_into("<ffff", block, 32, *pos16[0], pos16[1])
+    if cuttable:
+        centre, radius = _bounding_sphere(all_verts)
+        struct.pack_into("<ffff", block, 48, *centre, radius)
     return bytes(block)
 
 

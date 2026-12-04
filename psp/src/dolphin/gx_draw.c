@@ -1180,39 +1180,6 @@ unsigned char GXWGFifo[32];
  * Display lists: GX's command stream, big-endian
  * ------------------------------------------------------------------------- */
 
-/* A converted model's display list (psp_resources/formats/ginja.py). */
-typedef struct {
-    u32 magic;       /* "PGEL" */
-    u32 list_offset; /* the GE commands, from the block */
-    u32 size;        /* the whole block */
-    u16 flags;
-    u8 uv_frac;      /* fraction bits of 16-bit texture coordinates */
-    u8 flushed;      /* written back from the data cache */
-    s32 scroll_pair; /* the model's texture scroll s16 pair, from the block; 0: none */
-    s32 uv_ref;      /* skinned: the first vertex's coordinates in the polygon list, from the block */
-    s16 uv_orig[2];  /* ... as converted: the game scrolls them by adding to the list;
-                      * GE_LIST_UV_BASE: what the u16 coordinates are above */
-    u32 reserved;
-    u8 bone_count;   /* skinned: the bones (vertex cache slots) of the weights */
-    u8 bone_slots[8];
-} PspGeList;
-
-#define PSP_GE_LIST_MAGIC 0x4C454750u /* "PGEL" */
-#define GE_LIST_NORMAL 1
-#define GE_LIST_COLOR 2
-#define GE_LIST_TEXTURE 4
-#define GE_LIST_TEXTURE_FLOAT 8
-#define GE_LIST_SKINNED 16
-#define GE_LIST_POS16 32   /* s16 positions: PspGeListPos16 follows the header */
-#define GE_LIST_UV_BASE 64 /* u16 texture coordinates above uv_orig */
-
-/* GE_LIST_POS16: a position is offset + value * step (the GE reads s16
- * positions as value / 32768: the model matrix takes the rest). */
-typedef struct {
-    f32 offset[3];
-    f32 step;
-} PspGeListPos16;
-#define GE_LIST_POS16_AT 32
 
 /* The material: the vertex colour, or channel 0's material colour (white
  * without colour channels). The GE's unlit colour is the vertex colour
@@ -1365,7 +1332,9 @@ static void call_ge_list(PspGeList *h) {
         ge_list_texture(h);
     }
     if (psp_gx_experiment != 2) {
-        sceGuCallList((const u8 *)h + h->list_offset);
+        /* An area scene block near the camera draws cut (gx_cut.c). */
+        const void *cut = (h->flags & GE_LIST_CUTTABLE) ? psp_gx_cut_list(h, pos_mtx[current_mtx]) : NULL;
+        sceGuCallList(cut != NULL ? cut : (const u8 *)h + h->list_offset);
     }
     /* The blocks hold no state of their own: only ge_list_material's
      * lighting change makes apply_state's record stale. */
