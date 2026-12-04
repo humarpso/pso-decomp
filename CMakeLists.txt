@@ -210,6 +210,8 @@ if(PSO_PSP_TRACE)
     # write made traced builds far slower than the game itself.
     target_compile_options(pso_game PRIVATE -finstrument-functions
         -finstrument-functions-exclude-file-list=/include/)
+    # The game's own trace-only logging (#ifdef PSO_PSP_TRACE) needs it too.
+    target_compile_definitions(pso_game PRIVATE PSO_PSP_TRACE)
 endif()
 
 # Frame profiling (psp/src/profile.c, psp/include/psp_profile.h): timed zones
