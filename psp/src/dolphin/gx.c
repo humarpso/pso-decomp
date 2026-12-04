@@ -308,12 +308,14 @@ static void frame_report(void) {
 
 #ifdef PSO_PSP_TRACE
 void psp_check_texture_table(void); /* GinjaTextureTable.cpp */
+void psp_check_heap_guard(void);    /* SystemBootInit.cpp */
 #endif
 
 void GXCopyDisp(void *dest, GXBool clear) {
     (void)dest;
     psp_gx_flush_batch();
 #ifdef PSO_PSP_TRACE
+    psp_check_heap_guard();
     psp_check_texture_table();
 #endif
     if (frames < 5 || frames % 300 == 0) {

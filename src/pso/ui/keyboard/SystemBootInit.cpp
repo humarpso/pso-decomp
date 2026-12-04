@@ -79,6 +79,57 @@
 #include "pso/render/CameraCapture.h"
 #include "pso/ui/charcreate/CharCreateScene.h"
 
+#if defined(__PSP__) && defined(PSO_PSP_TRACE)
+#include <stdio.h>
+extern "C" void psp_trace_state(unsigned int *fn, unsigned int *site, unsigned int *count);
+// Traced builds: the first heap block, a known pattern the per-frame check
+// (psp_check_heap_guard, from GXCopyDisp) watches. Something overwrote the
+// texture tables that used to be here with float records; whatever writes
+// into the bottom of the heap now hits this instead, and gets reported.
+#define PSP_HEAP_GUARD_WORDS (0x10000 / 4)
+#define PSP_HEAP_GUARD_FILL 0xA5C3A5C3u
+static u32 *psp_heap_guard;
+
+static void psp_place_heap_guard() {
+    u32 i;
+    psp_heap_guard = (u32 *)xmalloc(PSP_HEAP_GUARD_WORDS * 4);
+    if (psp_heap_guard != NULL) {
+        for (i = 0; i < PSP_HEAP_GUARD_WORDS; i++) {
+            psp_heap_guard[i] = PSP_HEAP_GUARD_FILL;
+        }
+    }
+    printf("guard: heap guard at %p-%p\n", psp_heap_guard, psp_heap_guard + PSP_HEAP_GUARD_WORDS);
+}
+
+extern "C" void psp_check_heap_guard(void) {
+    static int reported;
+    u32 i, k;
+    if (reported || psp_heap_guard == NULL) {
+        return;
+    }
+    for (i = 0; i < PSP_HEAP_GUARD_WORDS; i++) {
+        if (psp_heap_guard[i] != PSP_HEAP_GUARD_FILL) {
+            unsigned int fn, site, count, last = i;
+            reported = 1;
+            for (k = i; k < PSP_HEAP_GUARD_WORDS; k++) {
+                if (psp_heap_guard[k] != PSP_HEAP_GUARD_FILL) {
+                    last = k;
+                }
+            }
+            psp_trace_state(&fn, &site, &count);
+            printf("guard: heap guard written at +0x%x..+0x%x (%p); last entered 0x%08x from 0x%08x\n",
+                   (unsigned)(i * 4), (unsigned)(last * 4 + 4), &psp_heap_guard[i], fn, site);
+            printf("guard: words:");
+            for (k = i; k < i + 26 && k < PSP_HEAP_GUARD_WORDS; k++) {
+                printf(" %08x", (unsigned)psp_heap_guard[k]);
+            }
+            printf("\n");
+            return;
+        }
+    }
+}
+#endif
+
 GXLightObj gx_default_light_obj[4];
 MainPhaseState main_phase_state;
 
@@ -299,6 +350,9 @@ void init_game_systems(void) {
     psp_card_choose_at_boot(); // the save dialog on its own, before the loading starts
 #endif
     OSSetArenaLo(hi);
+#if defined(__PSP__) && defined(PSO_PSP_TRACE)
+    psp_place_heap_guard();
+#endif
     texture_state_buffer = (GinjaTextureState *)xmalloc(0x4560);
     texture_surface_buffer = (GinjaSurfaceState *)xmalloc(0x73A0);
     init_texture_tables(texture_state_buffer, 740, texture_surface_buffer, 740);

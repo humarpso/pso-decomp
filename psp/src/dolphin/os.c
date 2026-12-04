@@ -57,7 +57,10 @@ void *psp_alloc_block(const char *name, u32 size, u32 align) {
         return NULL;
     }
     p = (uaddr)sceKernelGetBlockHeadAddr(id);
-    return (void *)((p + align - 1) & ~(uaddr)(align - 1));
+    p = (p + align - 1) & ~(uaddr)(align - 1);
+    OSReport("psp_alloc_block: %s at 0x%08x-0x%08x (%u KB)\n", name, (unsigned)p, (unsigned)(p + size),
+             (unsigned)(size >> 10));
+    return (void *)p;
 }
 
 static void init_arena(void) {
