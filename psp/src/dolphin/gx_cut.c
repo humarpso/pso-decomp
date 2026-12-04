@@ -14,7 +14,10 @@
  * Otherwise it draws in two parts from a per-frame buffer: the block's
  * vertices with an index list that leaves those triangles out, and the
  * triangles themselves cut into halves, again and again, only as far as a
- * piece would still be dropped (or six halvings deep). A dropped triangle
+ * piece would still be dropped (or twelve halvings deep), leaving out the
+ * pieces wholly out of sight (the GE drops a triangle crossing the near
+ * plane far to the side however small it is, but nothing of it would
+ * show). A dropped triangle
  * is never also drawn whole, so the GE's own choice on a triangle at the
  * edge does not matter. When the frame's buffer is full, the block draws as
  * it is. */
@@ -29,7 +32,7 @@ void *psp_alloc_block(const char *name, u32 size, u32 align); /* os.c */
 
 #define CUT_RING_BYTES (160u << 10)
 #define CUT_BIG_EDGE 56.0f   /* as formats/ginja.py's MAX_EDGE: shorter edges are left alone */
-#define CUT_MAX_DEPTH 6      /* halvings of one triangle at most */
+#define CUT_MAX_DEPTH 12     /* halvings of one triangle at most (only where still dropped) */
 #define CUT_MIN_EDGE 4.0f    /* pieces this small are not halved again */
 #define CUT_MAX_VERTICES 2048 /* the projected vertices of one block */
 /* Near the camera: the block's sphere reaches in front of the camera closer
@@ -318,6 +321,22 @@ static int dropped(const Projected *a, const Projected *b, const Projected *c) {
     return 0;
 }
 
+/* Whether the triangle lies wholly beyond one side of the view (or behind
+ * the near plane): nothing of it shows, dropped or not. */
+static int offscreen(const Projected *a, const Projected *b, const Projected *c) {
+    const Projected *t[3] = {a, b, c};
+    int i, out[5] = {0, 0, 0, 0, 0};
+    for (i = 0; i < 3; i++) {
+        const f32 *q = t[i]->c;
+        out[0] += q[0] > q[3];
+        out[1] += q[0] < -q[3];
+        out[2] += q[1] > q[3];
+        out[3] += q[1] < -q[3];
+        out[4] += q[2] + q[3] < 0.0f;
+    }
+    return out[0] == 3 || out[1] == 3 || out[2] == 3 || out[3] == 3 || out[4] == 3;
+}
+
 static f32 longest2(const Projected *a, const Projected *b, const Projected *c) {
     f32 m = 0.0f;
     const Projected *t[3] = {a, b, c};
@@ -360,6 +379,9 @@ static void cut(Pieces *c, const u8 *ra, const u8 *rb, const u8 *rc, const Proje
     f32 ab, bc, ca, l, m2;
     u8 rm[32];
     Projected pm;
+    if (depth > 0 && offscreen(pa, pb, pc)) {
+        return; /* a piece out of sight: not drawn */
+    }
     m2 = longest2(pa, pb, pc);
     if (depth >= CUT_MAX_DEPTH || m2 < CUT_MIN_EDGE * CUT_MIN_EDGE || (depth > 0 && !dropped(pa, pb, pc))) {
         if (c->out != NULL) {
@@ -456,7 +478,8 @@ int psp_gx_cut_draw(const PspGeList *h, f32 (*mv)[4], f32 (*model)[4]) {
     count.l = &l;
     FOR_EACH_TRIANGLE(&s, a, b, c, {
         const Projected *pa = &projected[a], *pb = &projected[b], *pc = &projected[c];
-        drop_mark[i] = longest2(pa, pb, pc) > CUT_BIG_EDGE * CUT_BIG_EDGE && dropped(pa, pb, pc);
+        drop_mark[i] = longest2(pa, pb, pc) > CUT_BIG_EDGE * CUT_BIG_EDGE && dropped(pa, pb, pc) &&
+                       !offscreen(pa, pb, pc);
         if (drop_mark[i]) {
             drops++;
             cut(&count, s.verts + a * (u32)l.stride, s.verts + b * (u32)l.stride, s.verts + c * (u32)l.stride, pa,
