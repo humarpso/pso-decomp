@@ -33,7 +33,8 @@ A converted record's display list points at a block appended to the body:
                           OFFSET 0, RET: addresses are relative to the ORIGIN
                           command, so the block needs no relocation
   vertices                each distinct vertex once, GE order (texture
-                          coordinates u16 or f32, colour 8888, normal s8,
+                          coordinates u16 or f32, colour 8888 or 565 (all
+                          opaque), normal s8,
                           position s16 or f32)
   indices                 u8 or u16
 
@@ -89,7 +90,7 @@ DEFAULT_FORMATS = {ATTR_POS: ("xyz", "f32", 0), ATTR_NRM: ("nrm", "f32", 0),
 # GE commands and vertex type bits (pspgu.h)
 GE_ORIGIN, GE_BASE, GE_VTYPE, GE_VADDR, GE_IADDR, GE_PRIM, GE_OFFSET, GE_RET = 0x14, 0x10, 0x12, 0x01, 0x02, 0x04, 0x13, 0x0B
 GU_TEXTURE_16BIT, GU_TEXTURE_32BITF = 2 << 0, 3 << 0
-GU_COLOR_8888 = 7 << 2
+GU_COLOR_5650, GU_COLOR_8888 = 4 << 2, 7 << 2
 GU_NORMAL_8BIT = 1 << 5
 GU_VERTEX_16BIT, GU_VERTEX_32BITF = 2 << 7, 3 << 7
 GU_INDEX_8BIT, GU_INDEX_16BIT = 1 << 11, 2 << 11
@@ -313,11 +314,15 @@ def build_block(prims, frac: int) -> bytes:
                 pos16 = (base, step)
                 break
 
+    # Opaque vertex colours as RGB565: with 16-bit coordinates and positions a
+    # vertex is 12 bytes instead of 16 (the scenes are a fifth smaller). A
+    # block with any translucent vertex keeps RGBA8888.
+    clr16 = has_clr and all((v.get(ATTR_CLR0, 0xFFFFFFFF) >> 24) == 0xFF for v in all_verts)
     tex_size = 0 if not has_tex else (8 if tex_float else 4)
     layout = []  # (attribute, offset)
     offset = 0
     for attr, size, align in ((ATTR_TEX0, tex_size, 4 if tex_float else 2),
-                              (ATTR_CLR0, 4 if has_clr else 0, 4),
+                              (ATTR_CLR0, (2 if clr16 else 4) if has_clr else 0, 2 if clr16 else 4),
                               (ATTR_NRM, 3 if has_nrm else 0, 1),
                               (ATTR_POS, 6 if pos16 else 12, 2 if pos16 else 4)):
         if size:
@@ -325,7 +330,7 @@ def build_block(prims, frac: int) -> bytes:
             layout.append((attr, offset))
             offset += size
     # A GE vertex is padded to its largest component.
-    biggest = max(4 if has_clr or tex_float or not pos16 else 2, 1)
+    biggest = max(4 if (has_clr and not clr16) or tex_float or not pos16 else 2, 1)
     stride = offset + (-offset % biggest)
 
     def pack(v) -> bytes:
@@ -339,7 +344,13 @@ def build_block(prims, frac: int) -> bytes:
                 else:
                     struct.pack_into("<HH", out, at, t[1] - uv_base[0], t[2] - uv_base[1])
             elif attr == ATTR_CLR0:
-                struct.pack_into("<I", out, at, v.get(ATTR_CLR0, 0xFFFFFFFF))
+                c = v.get(ATTR_CLR0, 0xFFFFFFFF)
+                if clr16:
+                    r, gr, b = c & 0xFF, (c >> 8) & 0xFF, (c >> 16) & 0xFF
+                    struct.pack_into("<H", out, at, (r * 31 + 127) // 255 | ((gr * 63 + 127) // 255) << 5 |
+                                     ((b * 31 + 127) // 255) << 11)
+                else:
+                    struct.pack_into("<I", out, at, c)
             elif attr == ATTR_NRM:
                 n = v.get(ATTR_NRM, (0.0, 0.0, 1.0))
                 struct.pack_into("<bbb", out, at, *(max(-127, min(127, round(c * 127))) for c in n))
@@ -373,7 +384,7 @@ def build_block(prims, frac: int) -> bytes:
     if has_tex:
         vtype |= GU_TEXTURE_32BITF if tex_float else GU_TEXTURE_16BIT
     if has_clr:
-        vtype |= GU_COLOR_8888
+        vtype |= GU_COLOR_5650 if clr16 else GU_COLOR_8888
     if has_nrm:
         vtype |= GU_NORMAL_8BIT
     commands = 8 + sum((len(i) + 0xFFFE) // 0xFFFF for _, i in draws)

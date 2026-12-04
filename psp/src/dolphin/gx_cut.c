@@ -106,14 +106,17 @@ static int read_layout(u32 vtype, Layout *l) {
     l->color = (vtype >> 2) & 7;
     l->normal = (vtype >> 5) & 3;
     l->pos = (vtype >> 7) & 3;
-    if (l->tex == 1 || (l->color != 0 && l->color != 7) || l->normal > 1 || l->pos < 2 || (vtype & ~0x19FFu) != 0) {
+    if (l->tex == 1 || (l->color != 0 && l->color != 4 && l->color != 7) || l->normal > 1 || l->pos < 2 ||
+        (vtype & ~0x19FFu) != 0) {
         return 0; /* no weights, morphs or other formats */
     }
     if (l->tex) {
         l->tex_at = component(&offset, &largest, 2 * sizes[l->tex], sizes[l->tex]);
     }
-    if (l->color) {
+    if (l->color == 7) {
         l->color_at = component(&offset, &largest, 4, 4);
+    } else if (l->color == 4) { /* RGB565 */
+        l->color_at = component(&offset, &largest, 2, 2);
     }
     if (l->normal) {
         l->normal_at = component(&offset, &largest, 3, 1);
@@ -156,10 +159,17 @@ static void midpoint(const Layout *l, const u8 *a, const u8 *b, u8 *m) {
             memcpy(m + l->tex_at + 4 * i, &r, 4);
         }
     }
-    if (l->color) {
+    if (l->color == 7) {
         for (i = 0; i < 4; i++) {
             m[l->color_at + i] = (u8)(((u32)a[l->color_at + i] + b[l->color_at + i] + 1) >> 1);
         }
+    } else if (l->color == 4) {
+        u16 x, y, r;
+        memcpy(&x, a + l->color_at, 2);
+        memcpy(&y, b + l->color_at, 2);
+        r = (u16)(((((x & 0x1F) + (y & 0x1F) + 1) >> 1) & 0x1F) | (((((x >> 5) & 0x3F) + ((y >> 5) & 0x3F) + 1) >> 1) << 5) |
+                  (((((x >> 11) & 0x1F) + ((y >> 11) & 0x1F) + 1) >> 1) << 11));
+        memcpy(m + l->color_at, &r, 2);
     }
     if (l->normal) {
         for (i = 0; i < 3; i++) {

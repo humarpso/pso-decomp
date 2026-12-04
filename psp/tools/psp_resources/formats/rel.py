@@ -654,7 +654,7 @@ def convert_rel(name: str, data: bytes, stats: dict | None = None) -> bytes | No
 from ..core import Converted, Pending, converter  # noqa: E402
 
 
-@converter("rel", ["*.rel"], version=14)
+@converter("rel", ["*.rel"], version=15)
 def rel_file(rel: str, data: bytes):
     """REL data files: structures converted by family; a file whose walker
     leaves bytes unexplained stays pending (listing them) rather than half
