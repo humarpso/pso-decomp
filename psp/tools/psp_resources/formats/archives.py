@@ -12,7 +12,7 @@ from .containers import rebuild_afs, rebuild_bml, rebuild_gsl
 from .entries import NotConverted, convert_compressed, convert_entry, convert_plain
 
 
-@converter("bml", ["*.bml"], version=14)
+@converter("bml", ["*.bml"], version=15)
 def bml_file(rel: str, data: bytes):
     """BML archives: little-endian table; models, motions and textures converted."""
     try:
@@ -22,14 +22,14 @@ def bml_file(rel: str, data: bytes):
         return Pending(str(e))
 
 
-@converter("gsl", ["*.gsl"], version=13)
+@converter("gsl", ["*.gsl"], version=14)
 def gsl_file(rel: str, data: bytes):
     """GSL archives: little-endian table, the entries converted."""
     with texture.halving_for(rel):
         return Converted(rebuild_gsl(data, convert_entry))
 
 
-@converter("afs", ["ItemTexture.afs", "ItemKT.afs", "ItemModel.afs", "pl*tex.afs", "plZsmpnj.afs"], version=10)
+@converter("afs", ["ItemTexture.afs", "ItemKT.afs", "ItemModel.afs", "pl*tex.afs", "plZsmpnj.afs"], version=11)
 def afs_file(rel: str, data: bytes):
     """AFS archives of textures and models (bare or PRS-compressed)."""
     converted = rebuild_afs(data, convert_entry)
@@ -42,7 +42,7 @@ def afs_file(rel: str, data: bytes):
 PRS_NATIVE = ("symbolchatcolli.prs", "switcher.prs")
 
 
-@converter("prs", ["*.prs"], version=11)
+@converter("prs", ["*.prs"], version=12)
 def prs_file(rel: str, data: bytes):
     """PRS-compressed files: what entries.py knows converted, others pending."""
     if rel.replace("\\", "/").split("/")[-1].lower() in PRS_NATIVE:
@@ -56,7 +56,7 @@ def prs_file(rel: str, data: bytes):
     return Converted(converted)
 
 
-@converter("ninja", ["*.nj", "*.njm", "*.gj"], version=12)
+@converter("ninja", ["*.nj", "*.njm", "*.gj"], version=13)
 def ninja_file(rel: str, data: bytes):
     """Ninja chunk files: models, motions and texture lists."""
     if not ninja.is_chunk_file(data):

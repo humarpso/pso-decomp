@@ -30,7 +30,7 @@ from __future__ import annotations
 import struct
 
 NJ_TAGS_TEXLIST = (b"NJTL", b"GJTL")
-NJ_TAGS_MOTION = (b"NMDM", b"GMDM")
+NJ_TAGS_MOTION = (b"NMDM", b"GMDM", b"NSSM", b"GSSM")  # NSSM: shape motions (.njs), the same NJS_MOTION
 NJ_TAGS_MODEL = (b"NJCM",)
 CHUNK_TAGS = (b"NJCM", b"GJCM", b"NJTL", b"GJTL", b"NMDM", b"GMDM", b"NJIN", b"NJBM", b"GJBM", b"NJLI",
               b"NJCA", b"GLIM", b"GCAM", b"NSSM", b"GSSM", b"POF0")
