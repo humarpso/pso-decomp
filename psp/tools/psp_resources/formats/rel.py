@@ -658,7 +658,7 @@ from ..core import Converted, Pending, converter  # noqa: E402
 CUT_SCENE_TRIANGLES = False
 
 
-@converter("rel", ["*.rel"], version=12)
+@converter("rel", ["*.rel"], version=13)
 def rel_file(rel: str, data: bytes):
     """REL data files: structures converted by family; a file whose walker
     leaves bytes unexplained stays pending (listing them) rather than half

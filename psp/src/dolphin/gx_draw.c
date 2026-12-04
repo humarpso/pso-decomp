@@ -88,6 +88,11 @@ static f32 nrm_mtx[10][3][4];
 static f32 tex_mtx[10][3][4];
 static u8 tex_mtx_rows[10];
 static int current_mtx;
+/* The GE's model matrix is a 16-bit block's scaled one, not the current
+ * matrix: the next draw of anything else loads the current one again. */
+static int model_scaled;
+static void load_model(f32 m[3][4]);
+static void unscale_model(void);
 
 static TexGen texgens[MAX_TEXGENS];
 static int num_texgens;
@@ -987,6 +992,7 @@ static void draw_collected(void) {
         anchor_screen_primitive();
     }
     psp_gx_use_projection(!pos_screen_space[current_mtx]);
+    unscale_model();
     ge_list_state_valid = 0; /* this draw sets up the GE state its own way */
     frame_prims++;
     ge_prim = ge_primitive(prim.prim);
@@ -1184,7 +1190,8 @@ typedef struct {
     u8 flushed;      /* written back from the data cache */
     s32 scroll_pair; /* the model's texture scroll s16 pair, from the block; 0: none */
     s32 uv_ref;      /* skinned: the first vertex's coordinates in the polygon list, from the block */
-    s16 uv_orig[2];  /* ... as converted: the game scrolls them by adding to the list */
+    s16 uv_orig[2];  /* ... as converted: the game scrolls them by adding to the list;
+                      * GE_LIST_UV_BASE: what the u16 coordinates are above */
     u32 reserved;
     u8 bone_count;   /* skinned: the bones (vertex cache slots) of the weights */
     u8 bone_slots[8];
@@ -1196,6 +1203,16 @@ typedef struct {
 #define GE_LIST_TEXTURE 4
 #define GE_LIST_TEXTURE_FLOAT 8
 #define GE_LIST_SKINNED 16
+#define GE_LIST_POS16 32   /* s16 positions: PspGeListPos16 follows the header */
+#define GE_LIST_UV_BASE 64 /* u16 texture coordinates above uv_orig */
+
+/* GE_LIST_POS16: a position is offset + value * step (the GE reads s16
+ * positions as value / 32768: the model matrix takes the rest). */
+typedef struct {
+    f32 offset[3];
+    f32 step;
+} PspGeListPos16;
+#define GE_LIST_POS16_AT 32
 
 /* The material: the vertex colour, or channel 0's material colour (white
  * without colour channels). The GE's unlit colour is the vertex colour
@@ -1233,6 +1250,10 @@ static void ge_list_texture(const PspGeList *h) {
     f32 unit = 1.0f / (f32)(1 << h->uv_frac);
     f32 scale = (h->flags & GE_LIST_TEXTURE_FLOAT) ? 1.0f : 32768.0f * unit;
     f32 off_u = pair != NULL ? pair[0] * unit : 0.0f, off_v = pair != NULL ? pair[1] * unit : 0.0f;
+    if (h->flags & GE_LIST_UV_BASE) {
+        off_u += h->uv_orig[0] * unit;
+        off_v += h->uv_orig[1] * unit;
+    }
     if ((h->flags & GE_LIST_SKINNED) && h->uv_ref != 0) {
         /* A skinned block's coordinates are scrolled where the game scrolls
          * them, in the polygon list: the offset is how far they moved. */
@@ -1279,11 +1300,41 @@ static void ge_list_texture(const PspGeList *h) {
     sceGuTexProjMapMode(g->src == GX_TG_TEX0 ? GU_UV : g->src == GX_TG_NRM ? GU_NORMAL : GU_POSITION);
 }
 
+static void unscale_model(void) {
+    if (model_scaled) {
+        model_scaled = 0;
+        load_model(pos_mtx[current_mtx]);
+    }
+}
+
+/* The current model matrix with a 16-bit block's grid: m * T(offset) *
+ * S(step * 32768). */
+static void load_scaled_model(const PspGeList *h) {
+    const PspGeListPos16 *g = (const PspGeListPos16 *)((const u8 *)h + GE_LIST_POS16_AT);
+    f32(*m)[4] = pos_mtx[current_mtx];
+    f32 s = g->step * 32768.0f;
+    f32 w[3][4];
+    int r;
+    for (r = 0; r < 3; r++) {
+        w[r][0] = m[r][0] * s;
+        w[r][1] = m[r][1] * s;
+        w[r][2] = m[r][2] * s;
+        w[r][3] = m[r][0] * g->offset[0] + m[r][1] * g->offset[1] + m[r][2] * g->offset[2] + m[r][3];
+    }
+    load_model(w);
+    model_scaled = 1;
+}
+
 static void call_ge_list(PspGeList *h) {
     int state, lighting_changed;
     PSP_PROF_PUSH_FINE("gx: GE list call");
     psp_gx_flush_batch();
     psp_gx_use_projection(1);
+    if (h->flags & GE_LIST_POS16) {
+        load_scaled_model(h);
+    } else {
+        unscale_model();
+    }
     if (!h->flushed) {
         h->flushed = 1;
         sceKernelDcacheWritebackRange(h, h->size);
@@ -1442,6 +1493,7 @@ void GXLoadPosMtxImm(f32 mtx[3][4], u32 id) {
     memcpy(pos_mtx[i], mtx, sizeof(pos_mtx[i]));
     if (i == current_mtx) {
         load_model(pos_mtx[i]);
+        model_scaled = 0;
     }
 }
 
@@ -1470,6 +1522,7 @@ void GXSetCurrentMtx(u32 id) {
     }
     current_mtx = i;
     load_model(pos_mtx[i]);
+    model_scaled = 0;
 }
 
 /* ---------------------------------------------------------------------------

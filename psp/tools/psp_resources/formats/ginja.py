@@ -19,14 +19,19 @@ A converted record's display list points at a block appended to the body:
 
   PspGeList header (32)   magic "PGEL", list offset, block size, flags,
                           texture coordinate fraction bits, a flag the
-                          runtime sets once it has flushed the block, and the
+                          runtime sets once it has flushed the block, the
                           offset (from the block) of the model's texture
-                          scroll pair (0: none)
+                          scroll pair (0: none), a word, and the s16 pair
+                          the u16 texture coordinates are above
+                          (FLAG_UV_BASE)
+  16-bit positions (16)   FLAG_POS16 only: offset (f32 x3) and grid step
+                          (f32); a position is offset + value * step
   GE commands             ORIGIN, BASE 0, VTYPE, VADDR, IADDR, PRIMs,
                           OFFSET 0, RET: addresses are relative to the ORIGIN
                           command, so the block needs no relocation
   vertices                each distinct vertex once, GE order (texture
-                          coordinates, colour 8888, normal s8, position f32)
+                          coordinates u16 or f32, colour 8888, normal s8,
+                          position s16 or f32)
   indices                 u8 or u16
 
 When every record of the body converts, the GX display lists and vertex
@@ -54,6 +59,15 @@ from .ninja import Body, pof0_offsets
 MAGIC = b"PGEL"
 HEADER_SIZE = 32
 FLAG_NORMAL, FLAG_COLOR, FLAG_TEXTURE, FLAG_TEXTURE_FLOAT = 1, 2, 4, 8
+# (16 is the skinned blocks' flag, formats/skin.py)
+FLAG_POS16 = 32    # positions s16: offset (f32 x3) + value * step (f32), at 32
+FLAG_UV_BASE = 64  # texture coordinates u16 above a base: the s16 pair at 24
+POS16_HEADER_SIZE = 48
+# The 16-bit positions' grid: a step the same in every block (a vertex two
+# blocks share lands on the same point in both, so no seams open between
+# them), the smallest that spans the block, from 1/32 of a unit (65536
+# steps: 2048 units) up.
+POS16_STEPS = [1.0 / 32, 1.0 / 16, 1.0 / 8, 1.0 / 4]
 
 # ginja_vertex_attributes, ginja_vertex_component_counts, ginja_vertex_component_types
 GX_VA = [9, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 0xFF]  # PNMTXIDX..TEX7 as GXAttr
@@ -72,7 +86,7 @@ GE_ORIGIN, GE_BASE, GE_VTYPE, GE_VADDR, GE_IADDR, GE_PRIM, GE_OFFSET, GE_RET = 0
 GU_TEXTURE_16BIT, GU_TEXTURE_32BITF = 2 << 0, 3 << 0
 GU_COLOR_8888 = 7 << 2
 GU_NORMAL_8BIT = 1 << 5
-GU_VERTEX_32BITF = 3 << 7
+GU_VERTEX_16BIT, GU_VERTEX_32BITF = 2 << 7, 3 << 7
 GU_INDEX_8BIT, GU_INDEX_16BIT = 1 << 11, 2 << 11
 GU_POINTS, GU_LINES, GU_LINE_STRIP, GU_TRIANGLES, GU_TRIANGLE_STRIP, GU_TRIANGLE_FAN = range(6)
 GX_PRIMS = {0x80: "quads", 0x88: "quads", 0x90: GU_TRIANGLES, 0x98: GU_TRIANGLE_STRIP, 0xA0: GU_TRIANGLE_FAN,
@@ -314,30 +328,67 @@ def build_block(prims, frac: int) -> bytes:
         for v in verts:
             attrs |= set(v)
     has_tex, has_clr, has_nrm = ATTR_TEX0 in attrs, ATTR_CLR0 in attrs, ATTR_NRM in attrs
-    # The GE reads 16-bit texture coordinates unsigned: a negative GX
-    # coordinate would read as one far away (a triangle across zero spreads
-    # its texture over hundreds of repeats: a smear of one colour). Blocks
-    # with negative coordinates use floats.
-    tex_float = has_tex and any(
-        v[ATTR_TEX0][0] == "f" or v[ATTR_TEX0][1] < 0 or v[ATTR_TEX0][2] < 0
-        for _, verts in prims for v in verts if ATTR_TEX0 in v)
+    all_verts = [v for _, verts in prims for v in verts]
+    # The GE reads 16-bit texture coordinates unsigned: a block with negative
+    # GX coordinates stores them above its lowest (u16, any s16 range fits)
+    # and the draw adds the base back in the texture offset. Coordinates
+    # already fractional (a cut triangle's midpoints) stay floats.
+    tex_float = has_tex and any(v[ATTR_TEX0][0] == "f" for v in all_verts if ATTR_TEX0 in v)
+    uv_base = (0, 0)
+    if has_tex and not tex_float:
+        us = [v[ATTR_TEX0][1] for v in all_verts if ATTR_TEX0 in v]
+        ts = [v[ATTR_TEX0][2] for v in all_verts if ATTR_TEX0 in v]
+        if min(us) < 0 or min(ts) < 0:
+            uv_base = (min(min(us), 0), min(min(ts), 0))
+    # Positions as s16 on a grid, through a scaled model matrix (the draw
+    # composes it). Only unlit blocks: the scale would reach the normals too,
+    # and the GE's lighting may not normalise them again.
+    pos16 = None
+    if not has_nrm and all_verts:
+        lo = [min(v[ATTR_POS][i] for v in all_verts) for i in range(3)]
+        hi = [max(v[ATTR_POS][i] for v in all_verts) for i in range(3)]
+        for step in POS16_STEPS:
+            base = [math.floor(lo[i] / step) * step + 32768 * step for i in range(3)]
+            if all(round((hi[i] - base[i]) / step) <= 32767 for i in range(3)):
+                pos16 = (base, step)
+                break
+
+    tex_size = 0 if not has_tex else (8 if tex_float else 4)
+    layout = []  # (attribute, offset)
+    offset = 0
+    for attr, size, align in ((ATTR_TEX0, tex_size, 4 if tex_float else 2),
+                              (ATTR_CLR0, 4 if has_clr else 0, 4),
+                              (ATTR_NRM, 3 if has_nrm else 0, 1),
+                              (ATTR_POS, 6 if pos16 else 12, 2 if pos16 else 4)):
+        if size:
+            offset += -offset % align
+            layout.append((attr, offset))
+            offset += size
+    # A GE vertex is padded to its largest component.
+    biggest = max(4 if has_clr or tex_float or not pos16 else 2, 1)
+    stride = offset + (-offset % biggest)
 
     def pack(v) -> bytes:
-        out = bytearray()
-        if has_tex:
-            t = v.get(ATTR_TEX0, ("raw", 0, 0))
-            if tex_float:
-                s, u = (t[1] / (1 << frac), t[2] / (1 << frac)) if t[0] == "raw" else (t[1], t[2])
-                out += struct.pack("<ff", s, u)
+        out = bytearray(stride)
+        for attr, at in layout:
+            if attr == ATTR_TEX0:
+                t = v.get(ATTR_TEX0, ("raw", 0, 0))
+                if tex_float:
+                    st = (t[1] / (1 << frac), t[2] / (1 << frac)) if t[0] == "raw" else (t[1], t[2])
+                    struct.pack_into("<ff", out, at, *st)
+                else:
+                    struct.pack_into("<HH", out, at, t[1] - uv_base[0], t[2] - uv_base[1])
+            elif attr == ATTR_CLR0:
+                struct.pack_into("<I", out, at, v.get(ATTR_CLR0, 0xFFFFFFFF))
+            elif attr == ATTR_NRM:
+                n = v.get(ATTR_NRM, (0.0, 0.0, 1.0))
+                struct.pack_into("<bbb", out, at, *(max(-127, min(127, round(c * 127))) for c in n))
+            elif pos16:
+                base, step = pos16
+                struct.pack_into("<hhh", out, at, *(max(-32768, min(32767, round((v[ATTR_POS][i] - base[i]) / step)))
+                                                 for i in range(3)))
             else:
-                out += struct.pack("<hh", t[1], t[2])
-        if has_clr:
-            out += struct.pack("<I", v.get(ATTR_CLR0, 0xFFFFFFFF))
-        if has_nrm:
-            n = v.get(ATTR_NRM, (0.0, 0.0, 1.0))
-            out += struct.pack("<bbb", *(max(-127, min(127, round(c * 127))) for c in n))
-        _align(out, 4)
-        out += struct.pack("<fff", *v[ATTR_POS])
+                struct.pack_into("<fff", out, at, *v[ATTR_POS])
         return bytes(out)
 
     vertex_bytes, index_of, draws = [], {}, []
@@ -358,25 +409,23 @@ def build_block(prims, frac: int) -> bytes:
         raise Unsupported("more than 65535 vertices")
     small = len(vertex_bytes) <= 256
 
-    vtype = GU_VERTEX_32BITF | (GU_INDEX_8BIT if small else GU_INDEX_16BIT)
+    vtype = (GU_VERTEX_16BIT if pos16 else GU_VERTEX_32BITF) | (GU_INDEX_8BIT if small else GU_INDEX_16BIT)
     if has_tex:
         vtype |= GU_TEXTURE_32BITF if tex_float else GU_TEXTURE_16BIT
     if has_clr:
         vtype |= GU_COLOR_8888
     if has_nrm:
         vtype |= GU_NORMAL_8BIT
-    # A GE vertex is padded to its largest component (4 bytes here).
-    stride = len(vertex_bytes[0]) if vertex_bytes else 0
-
     commands = 8 + sum((len(i) + 0xFFFE) // 0xFFFF for _, i in draws)
     list_size = commands * 4
-    vert_off = HEADER_SIZE + list_size
+    header_size = POS16_HEADER_SIZE if pos16 else HEADER_SIZE
+    vert_off = header_size + list_size
     vert_off += -vert_off % 16
     vert_size = stride * len(vertex_bytes)
     index_off = vert_off + vert_size
     index_off += -index_off % 4
 
-    origin = HEADER_SIZE  # the ORIGIN command's offset in the block
+    origin = header_size  # the ORIGIN command's offset in the block
     cmd = lambda op, arg=0: struct.pack("<I", op << 24 | (arg & 0xFFFFFF))
     lst = bytearray()
     lst += cmd(GE_ORIGIN) + cmd(GE_BASE, 0) + cmd(GE_VTYPE, vtype)
@@ -391,15 +440,19 @@ def build_block(prims, frac: int) -> bytes:
     lst += bytes(list_size - len(lst))
 
     flags = (FLAG_NORMAL if has_nrm else 0) | (FLAG_COLOR if has_clr else 0) | \
-            (FLAG_TEXTURE if has_tex else 0) | (FLAG_TEXTURE_FLOAT if tex_float else 0)
-    block = bytearray(HEADER_SIZE)
+            (FLAG_TEXTURE if has_tex else 0) | (FLAG_TEXTURE_FLOAT if tex_float else 0) | \
+            (FLAG_POS16 if pos16 else 0) | (FLAG_UV_BASE if uv_base != (0, 0) else 0)
+    block = bytearray(header_size)
     block += lst
     _align(block, 16)
     block += b"".join(vertex_bytes)
     _align(block, 4)
     block += indices
     _align(block, 16)
-    struct.pack_into("<4sIIHBBi", block, 0, MAGIC, HEADER_SIZE, len(block), flags, frac, 0, 0)
+    struct.pack_into("<4sIIHBBi", block, 0, MAGIC, header_size, len(block), flags, frac, 0, 0)
+    struct.pack_into("<hh", block, 24, *uv_base)
+    if pos16:
+        struct.pack_into("<ffff", block, 32, *pos16[0], pos16[1])
     return bytes(block)
 
 
