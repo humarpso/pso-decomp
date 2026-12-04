@@ -1523,8 +1523,24 @@ void TObjPlayer::spawn_recovery_effect() {
     }
 }
 
+#ifdef PSO_PSP_GODMODE
+// Testing builds (make GODMODE=on): the local player shrugs off every
+// harmful status (poison, paralysis, slow, confusion, freeze, shock, holds).
+static inline int godmode_shields_status(TObjChara *chara) {
+    return chara->get_entity_id() < FIRST_ENEMY_ID && chara->is_locally_controlled();
+}
+#define GODMODE_STATUS_GUARD() \
+    if (godmode_shields_status(this)) { \
+        return; \
+    }
+#else
+#define GODMODE_STATUS_GUARD()
+#endif
+
 void TObjChara::apply_poison_status() {
     f32 evp_scale;
+
+    GODMODE_STATUS_GUARD()
 
     if (!this->has_target_attribute(4) && ((u16) this->entity_id < 0x1000U) && !this->test_immunity_flags(1)) {
         this->spawn_poison_effect(0);
@@ -1543,6 +1559,7 @@ void TObjChara::apply_poison_status() {
 }
 
 void TObjChara::apply_paralysis() {
+    GODMODE_STATUS_GUARD()
     if (!this->has_target_attribute(4U) && !this->test_actor_flags(0x01000000U) && !this->test_immunity_flags(2)) {
         this->spawn_paralysis_feedback_effect(0);
         if (this->get_status_effect_type(0) == 16) {
@@ -1563,6 +1580,7 @@ void TObjChara::apply_paralysis() {
 }
 
 void TObjChara::apply_slow_status() {
+    GODMODE_STATUS_GUARD()
     if (((u16) this->entity_id <= 0x1000U) && !this->test_immunity_flags(8)) {
         this->spawn_slow_effect(0);
         switch (this->get_status_effect_type(1)) {
@@ -1580,6 +1598,7 @@ void TObjChara::apply_slow_status() {
 }
 
 void TObjChara::apply_confusion_status() {
+    GODMODE_STATUS_GUARD()
 
     if (!this->has_target_attribute(0x10) && !this->test_immunity_flags(0x10)) {
         this->spawn_confusion_feedback_effect(0);
@@ -1598,6 +1617,7 @@ void TObjChara::apply_confusion_status() {
 }
 
 void TObjChara::apply_movement_ailment(CollisionBody *body) {
+    GODMODE_STATUS_GUARD()
 
     if (!this->test_actor_flags(0x8000U) && !this->test_actor_flags(0x01000000U) && !this->test_immunity_flags(0x20) && (!this->test_actor_flags(0x20U) || (this->get_status_effect_timer(1) <= 0))) {
         spawn_freeze_shell_effect(body, 1);
@@ -1620,6 +1640,8 @@ void TObjChara::apply_shock_status() {
     s32 ok;
     f32 k;
     f32 v;
+
+    GODMODE_STATUS_GUARD()
 
     ok = 0;
     if (this->get_entity_id() >= FIRST_ENEMY_ID && this->get_entity_id() < FIRST_OBJECT_ID &&
@@ -1804,6 +1826,7 @@ void TObjChara::clear_all_status_effects() {
 }
 
 void TObjChara::apply_action_hold_status(f32 power) {
+    GODMODE_STATUS_GUARD()
     set_status_effect_type(4, 20);
     set_status_effect_timer(4, (s32) power);
     set_actor_flags(0x4000U);
