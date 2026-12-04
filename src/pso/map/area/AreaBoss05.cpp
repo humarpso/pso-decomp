@@ -38,7 +38,13 @@ s32 init_gryphon_area(void) {
     if (TLobby::check_disconnect_conditions() != 0) {
         return 0;
     }
+#ifdef __PSP__
+    // Particles only land here once the object heap is full; the boss's own
+    // models and textures need the room more (a full heap spawns nothing).
+    TParticleCtrl::init_heap(0x40000);
+#else
     TParticleCtrl::init_heap(0x100000);
+#endif
     run_load_callback_table(gryphon_area_cleanup_callbacks, sizeof(gryphon_area_cleanup_callbacks));
     l.direction.x = -0.46f;
     l.direction.y = 0.88f;

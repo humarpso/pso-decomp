@@ -53,6 +53,10 @@ ParticleGenerator particle_ctrl_generator_table[] = {
 };
 #pragma readonly_strings reset
 
+#if defined(__PSP__) && defined(PSO_PSP_TRACE)
+#include <stdio.h>
+#endif
+
 void TParticleCtrl::init_heap(u32 size) {
     if (heap == NULL) {
         heap = new THeap(size, 0x10);
@@ -74,6 +78,15 @@ void *TParticle::operator new(size_t size) {
             if (p != NULL) {
                 p->from_particle_heap = 1;
             }
+#if defined(__PSP__) && defined(PSO_PSP_TRACE)
+            else {
+                static int reported;
+                if (!reported) {
+                    reported = 1;
+                    printf("particle: heap full, particles dropped\n");
+                }
+            }
+#endif
         }
     } else {
         p->from_particle_heap = 0;
