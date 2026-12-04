@@ -33,6 +33,7 @@ typedef struct {
     void *param;
     BOOL started;
     BOOL sleeping; /* suspended itself: woken by OSResumeThread */
+    BOOL kernel_suspended; /* sceKernelSuspendThread took: resume it */
 } PspThread;
 
 static PspThread threads[MAX_THREADS];
@@ -113,6 +114,7 @@ BOOL OSCreateThread(OSThread *thread, void *(*func)(void *), void *param, void *
     t->param = param;
     t->started = FALSE;
     t->sleeping = FALSE;
+    t->kernel_suspended = FALSE;
     return TRUE;
 }
 
@@ -146,7 +148,8 @@ s32 OSResumeThread(OSThread *thread) {
     } else if (t->sleeping) {
         t->sleeping = FALSE;
         sceKernelWakeupThread(t->uid);
-    } else {
+    } else if (t->kernel_suspended) {
+        t->kernel_suspended = FALSE;
         sceKernelResumeThread(t->uid);
     }
     return previous;
@@ -164,7 +167,8 @@ s32 OSSuspendThread(OSThread *thread) {
             sceKernelSleepThread();
         }
     } else {
-        sceKernelSuspendThread(t->uid);
+        /* refused for a thread that has already ended */
+        t->kernel_suspended = sceKernelSuspendThread(t->uid) >= 0;
     }
     return previous;
 }
