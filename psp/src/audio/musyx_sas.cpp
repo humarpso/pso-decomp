@@ -13,7 +13,7 @@
  *   five 1 ms steps of a frame, as the DSP path does; the envelope scales the
  *   voice's volume, so sceSas's own envelope is held at full; voices that end
  *   (their envelope, or a one-shot sample) send the synth the same messages;
- * - an audio thread mixes with sceSasCore in 1024-sample grains at 44.1 kHz
+ * - an audio thread mixes with sceSasCore in 256-sample grains at 44.1 kHz
  *   and calls the synth's frame handler (snd_handle_irq) at MusyX's 200 Hz;
  * - samples live in main memory (sceSas reads them there), in a pool
  *   reserved before the arena; a sample's "ARAM address" is its pointer;
@@ -42,7 +42,7 @@ extern "C" {
 void *psp_alloc_block(const char *name, u32 size, u32 align); /* os.c */
 
 #define SAS_VOICES 32
-#define GRAIN 1024 /* samples a sceSasCore call mixes: fewer, longer calls cost less CPU (23 ms latency) */
+#define GRAIN 256
 #define OUTPUT_RATE 44100
 #define MUSYX_RATE 32000
 #define FRAME_SAMPLES 160 /* one MusyX frame at 32 kHz: 5 ms */
