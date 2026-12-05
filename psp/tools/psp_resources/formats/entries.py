@@ -47,8 +47,15 @@ def convert_plain(name: str, data: bytes) -> bytes | None:
     if data[:4] == b"AFS\0":
         return rebuild_afs(data, convert_entry)
     if name.lower().endswith(".bml"):
+        from . import skin
+
+        def entry(entry_name: str, body: bytes):
+            skin.set_entry(entry_name)  # for skin.UNWEIGHTED_FILES
+            return convert_entry(entry_name, body)
+
         try:
-            return rebuild_bml(data, convert_entry, convert_entry)
+            with skin.unweighted_for(name):
+                return rebuild_bml(data, entry, entry)
         except (ValueError, struct.error):
             return None
     if name.lower().endswith(".gsl"):

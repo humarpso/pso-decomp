@@ -70,6 +70,7 @@ class Unsupported(Exception):
 # blocks a half bigger than the lists.
 UNWEIGHTED_FILES = (
     "darkfalz_dat.bml:df1_s_simobe.nj",  # Dark Falz's minions, dozens a frame (TBoss4ZakoDraw)
+    "bm_ene_dubchik*.bml:*",             # Dubchik, the Mines' (and Ep1 space's) robots: ~20 ms for four
 )
 _unweighted_file = ""  # the archive being converted (unweighted_for)
 _entry = ""            # the entry being converted (set_entry)

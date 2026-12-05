@@ -25,7 +25,7 @@ def bml_file(rel: str, data: bytes):
         return Pending(str(e))
 
 
-@converter("gsl", ["*.gsl"], version=16)
+@converter("gsl", ["*.gsl"], version=17)
 def gsl_file(rel: str, data: bytes):
     """GSL archives: little-endian table, the entries converted."""
     with texture.halving_for(rel):
