@@ -70,8 +70,29 @@ class Unsupported(Exception):
 # commands, so edits to those still show), and drawn often enough to pay for
 # blocks a half bigger than the lists.
 UNWEIGHTED_FILES = (
-    "darkfalz_dat.bml:df1_s_simobe.nj",  # Dark Falz's minions, dozens a frame (TBoss4ZakoDraw)
-    "bm_ene_dubchik*.bml:*",             # Dubchik, the Mines' (and Ep1 space's) robots: ~20 ms for four
+    # Checked: their code leaves the lists alone, or only edits material
+    # colours (kept) or scrolls every UV of a strip alike (scroll_chunk_plist_
+    # uvs: the blocks follow their first UV). Not here: Barba Ray (bm_boss7,
+    # TBoss7DeRolLeC moves polygon lists between nodes) and the Fly
+    # (bm_ene_bm3_fly, TObjEneBm3FlyNest rewrites its vertices).
+    "darkfalz_dat.bml:*",          # Dark Falz: its minions, dozens a frame (TBoss4ZakoDraw)
+    "boss06_plotfalz_dat.bml:*",   # Olga Flow's laser, mines and sword (TBoss6Type2 scrolls)
+    "bm_boss2_de_rol_le*.bml:*",   # De Rol Le's fins, sting, helm and shell (material colours)
+    "bm_boss3_volopt*.bml:*",      # Vol Opt (TBoss3VoloptP01/P02: material colours)
+    "bm_ene_dubchik*.bml:*",       # Dubchik, the Mines' robots: ~20 ms for four
+    "bm_ene_gyaranzo*.bml:*",
+    "bm_ene_recobox*.bml:*",
+    "bm_ene_me1_gee*.bml:*",       # Gee (material colour)
+    "bm_ene_me1_mb*.bml:*",        # Canadine (material colours)
+    "bm_ene_me3_*.bml:*",          # Shinowa, Sinow Zoa and Beril (material colours)
+    "bm_ene_morfos*.bml:*",        # Morfos (scrolls)
+    "bm_ene_epsilon.bml:*",        # Epsilon (material colours)
+    "bm_ene_darkgunner.bml:*",     # Dark Gunner's effects (scrolls)
+    "bm_ene_gi_gue*.bml:*",
+    "bm_ene_del_depth*.bml:*",
+    "bm_ene_re4_sorcerer*.bml:*",
+    "bm_ene_cgrass*.bml:*",
+    "bm_ene_common_all.bml:*",
 )
 _unweighted_file = ""  # the archive being converted (unweighted_for)
 _entry = ""            # the entry being converted (set_entry)
