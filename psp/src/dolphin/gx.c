@@ -125,12 +125,18 @@ int __wrap_sceGeListUpdateStallAddr(int qid, void *stall) {
     return __real_sceGeListUpdateStallAddr(qid, stall);
 }
 
-/* Ends the list and waits until the GE has drawn it. */
+/* Whether this frame's list already went on in the other buffer once since
+ * the GE was last idle (flush_list). */
+static int list_switched;
+
+/* Ends the list and waits until the GE has drawn it (and any list before
+ * it): both list buffers and the vertex ring are free again. */
 static void finish_list(void) {
     kick_force = 1;
     sceGuFinish();
     kick_force = 0;
     sceGuSync(0, 0);
+    list_switched = 0;
 }
 
 static void begin_list(void) {
@@ -157,13 +163,26 @@ static void swap_buffers(void) {
     draw_buffer = (void *)frame_buffers[draw_index];
 }
 
-/* Draws what the list holds so far and starts it again, within the frame. */
-static void flush_list(const char *why) {
+/* Draws what the list holds so far and goes on, within the frame. A full
+ * list hands itself to the GE and the frame goes on in the other buffer,
+ * whose list (the last frame's) the GE has drawn: the CPU does not wait.
+ * Only a full vertex ring, or the other buffer still in use, waits for the
+ * GE, as both mean reusing memory it may still read. */
+static void flush_list(const char *why, int vertices_full) {
     static int reported;
     psp_gx_flush_batch();
     if (reported < 4) {
         OSReport("GX: %s, drawing the list mid-frame\n", why);
         reported++;
+    }
+    if (!vertices_full && !list_switched) {
+        kick_force = 1;
+        sceGuFinish();
+        kick_force = 0;
+        list_switched = 1;
+        list_index ^= 1;
+        begin_list();
+        return;
     }
     PSP_PROF_PUSH("gx: wait for the GE (list full)");
     finish_list();
@@ -189,7 +208,7 @@ void __GXReserveMemory(void) {
 /* For draws that bring their own vertices (the converted models' GE lists). */
 void psp_gx_reserve_list(void) {
     if ((u32)sceGuCheckList() + LIST_HEADROOM > list_size) {
-        flush_list("display list full");
+        flush_list("display list full", 0);
     }
 }
 
@@ -202,11 +221,11 @@ void *psp_gx_vertex_memory(u32 bytes) {
         return NULL;
     }
     if (vertex_used + bytes > VERTEX_RING_BYTES) {
-        flush_list("vertex ring full");
+        flush_list("vertex ring full", 1);
     } else if ((u32)sceGuCheckList() + LIST_HEADROOM > list_size) {
         /* The lists sit in the game's FIFO buffer, right below its heap: a
          * list that ran past its end would write GE commands over the heap. */
-        flush_list("display list full");
+        flush_list("display list full", 0);
     }
     p = vertex_ring + vertex_used;
     vertex_used += bytes;
