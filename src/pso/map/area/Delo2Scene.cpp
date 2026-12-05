@@ -27,8 +27,13 @@ s32 init_scene_delo2(void) {
     create_boss7_tunnel();
     debug_area_hook(0);
     play_area_music("delo2.adx");
+#ifndef __PSP__
+    // No floor reflection on the PSP: it draws the boss and other layers a second
+    // (mirrored) time each frame into a frame copy the PSP never makes, so the
+    // passes cost a whole extra draw and stay on screen under the water.
     if (!is_split_screen()) {
         new TFloorReflection(tl_particlemodel);
     }
+#endif
     return 1;
 }

@@ -211,6 +211,9 @@ void destroy_reflection_target() {
 void create_reflection_target() {
     GinjaRenderTarget *target;
 
+#ifdef __PSP__
+    return; // only the floor reflection reads it, and the PSP has none (Delo2Scene.cpp): 600 KB saved
+#endif
     if (is_central_control_area()) {
         scene_sora_instance = NULL;
         target = static_cast<GinjaRenderTarget *>(::operator new(sizeof(GinjaRenderTarget)));

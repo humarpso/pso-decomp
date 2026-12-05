@@ -82,9 +82,14 @@ s32 initialize_boss_scene(void) {
         return 0;
     }
     init_area_lights();
+#ifndef __PSP__
+    // No floor reflection on the PSP: it draws the boss and other layers a second
+    // (mirrored) time each frame into a frame copy the PSP never makes, so the
+    // passes cost a whole extra draw and stay on screen under the water.
     if (!is_split_screen()) {
         new TFloorReflection(tl_particlemodel);
     }
+#endif
     TLobby::create_tasks();
     debug_area_hook(0);
     if (is_split_screen()) {
