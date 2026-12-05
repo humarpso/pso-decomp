@@ -449,6 +449,38 @@ static int near_camera(const PspGeList *h, f32 (*mv)[4]) {
     return depth >= -r && depth <= r * CUT_NEAR_RADII + CUT_NEAR_UNITS;
 }
 
+/* Whether no triangle of the block can be dropped, from its bounding sphere
+ * alone: every point of it in front of the camera and inside the GE's
+ * coordinate limits once projected. Most blocks near the camera are, and this
+ * spares projecting all their vertices. */
+static int sphere_safe(const PspGeList *h, f32 (*mv)[4], const ScePspFMatrix4 *p, const f32 lim[4]) {
+    const f32 *sphere = (const f32 *)((const u8 *)h + GE_LIST_BOUNDS_AT);
+    f32 v[3], c[4], scale, t, r, rx, ry, rw, wmin, bx, by;
+    int k;
+    for (k = 0; k < 3; k++) {
+        v[k] = mv[k][0] * sphere[0] + mv[k][1] * sphere[1] + mv[k][2] * sphere[2] + mv[k][3];
+    }
+    scale = mv[0][0] * mv[0][0] + mv[1][0] * mv[1][0] + mv[2][0] * mv[2][0];
+    t = mv[0][1] * mv[0][1] + mv[1][1] * mv[1][1] + mv[2][1] * mv[2][1];
+    scale = t > scale ? t : scale;
+    t = mv[0][2] * mv[0][2] + mv[1][2] * mv[1][2] + mv[2][2] * mv[2][2];
+    scale = t > scale ? t : scale;
+    r = sphere[3] * sqrtf(scale);
+    c[0] = p->x.x * v[0] + p->y.x * v[1] + p->z.x * v[2] + p->w.x;
+    c[1] = p->x.y * v[0] + p->y.y * v[1] + p->z.y * v[2] + p->w.y;
+    c[3] = p->x.w * v[0] + p->y.w * v[1] + p->z.w * v[2] + p->w.w;
+    rx = r * sqrtf(p->x.x * p->x.x + p->y.x * p->y.x + p->z.x * p->z.x);
+    ry = r * sqrtf(p->x.y * p->x.y + p->y.y * p->y.y + p->z.y * p->z.y);
+    rw = r * sqrtf(p->x.w * p->x.w + p->y.w * p->y.w + p->z.w * p->z.w);
+    wmin = c[3] - rw;
+    if (wmin <= 1.0e-3f) {
+        return 0; /* reaches the camera plane: the full test decides */
+    }
+    bx = (fabsf(c[0]) + rx) / wmin;
+    by = (fabsf(c[1]) + ry) / wmin;
+    return -bx >= lim[0] && bx <= lim[1] && -by >= lim[2] && by <= lim[3];
+}
+
 int psp_gx_cut_draw(const PspGeList *h, f32 (*mv)[4], f32 (*model)[4]) {
     const ScePspFMatrix4 *proj;
     Source s;
@@ -462,8 +494,11 @@ int psp_gx_cut_draw(const PspGeList *h, f32 (*mv)[4], f32 (*model)[4]) {
     if (ring == NULL || !(h->flags & GE_LIST_CUTTABLE) || !near_camera(h, mv)) {
         return 0;
     }
-    stat_near++;
     proj = psp_gx_world_projection(limits);
+    if (proj != NULL && sphere_safe(h, mv, proj, limits)) {
+        return 0;
+    }
+    stat_near++;
     if (proj == NULL || !read_source(h, &s) || !read_layout(s.vtype, &l) || s.tri_count > sizeof(drop_mark)) {
         return 0;
     }
