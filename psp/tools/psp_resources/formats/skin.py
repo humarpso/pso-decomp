@@ -45,11 +45,12 @@ BONE_CHUNK = 0xF0
 MAP_MAGIC = b"PSKN"
 BLOCK_MAGIC = b"PGEL"
 HEADER_SIZE = 48
-FLAG_NORMAL, FLAG_TEXTURE, FLAG_SKINNED = 1, 4, 16
+FLAG_NORMAL, FLAG_COLOR, FLAG_TEXTURE, FLAG_SKINNED = 1, 2, 4, 16
 MAX_BONES = 8
 
 GE_ORIGIN, GE_BASE, GE_VTYPE, GE_VADDR, GE_IADDR, GE_PRIM, GE_OFFSET, GE_RET = 0x14, 0x10, 0x12, 0x01, 0x02, 0x04, 0x13, 0x0B
 GU_TEXTURE_16BIT = 2
+GU_COLOR_8888 = 7 << 2
 GU_NORMAL_8BIT = 1 << 5
 GU_VERTEX_32BITF = 3 << 7
 GU_WEIGHT_16BIT = 2 << 9
@@ -212,14 +213,18 @@ class Tree:
             if kind == 0x29:
                 for i in range(count):
                     e = d + 24 * i
-                    self.writes.setdefault(base + i, []).append([(slot, 1.0, _apply(m, f(e)), _apply(m, f(e + 12), 0.0))])
+                    self.writes.setdefault(base + i, []).append([(slot, 1.0, _apply(m, f(e)), _apply(m, f(e + 12), 0.0), None)])
+            elif kind == 0x23:  # NJD_CV_D8: position and diffuse colour (0xAARRGGBB), no normal
+                for i in range(count):
+                    e = d + 16 * i
+                    self.writes.setdefault(base + i, []).append([(slot, 1.0, _apply(m, f(e)), None, b.u32(e + 12))])
             elif kind == 0x2C:
                 self.weighted = True
                 accumulate = (head >> 8) & 0x7F
                 for i in range(count):
                     e = d + 28 * i
                     w, index = struct.unpack_from(">hH", b.orig, e + 24)
-                    c = (slot, w / 256.0, _apply(m, f(e)), _apply(m, f(e + 12), 0.0))
+                    c = (slot, w / 256.0, _apply(m, f(e)), _apply(m, f(e + 12), 0.0), None)
                     gens = self.writes.setdefault(base + index, [])
                     if accumulate == 0 or not gens:
                         gens.append([c])
@@ -307,15 +312,20 @@ def _strip_chunks(b: Body, plist: int):
 
 
 def _vertex_data(entry):
-    """Rest-pose position and normal of a cache entry, and its weights by slot."""
-    total = sum(w for _, w, _, _ in entry) or 1.0
-    pos = [sum(w * p[k] for _, w, p, _ in entry) / total for k in range(3)]
-    nrm = [sum(w * n[k] for _, w, _, n in entry) for k in range(3)]
-    length = math.sqrt(sum(c * c for c in nrm)) or 1.0
+    """Rest-pose position, normal (None without one) and colour (None without
+    one) of a cache entry, and its weights by slot."""
+    total = sum(w for _, w, _, _, _ in entry) or 1.0
+    pos = [sum(w * p[k] for _, w, p, _, _ in entry) / total for k in range(3)]
+    nrm = None
+    if all(n is not None for _, _, _, n, _ in entry):
+        nrm = [sum(w * n[k] for _, w, _, n, _ in entry) for k in range(3)]
+        length = math.sqrt(sum(c * c for c in nrm)) or 1.0
+        nrm = [c / length for c in nrm]
+    color = entry[0][4] if all(c is not None for _, _, _, _, c in entry) else None
     weights = {}
-    for slot, w, _, _ in entry:
+    for slot, w, _, _, _ in entry:
         weights[slot] = weights.get(slot, 0.0) + w
-    return pos, [c / length for c in nrm], weights
+    return pos, nrm, color, weights
 
 
 def _batches(strips, entries):
@@ -325,7 +335,7 @@ def _batches(strips, entries):
     for verts in strips:
         bones = set()
         for v in verts:
-            bones |= set(entries[v[0]][2])
+            bones |= set(entries[v[0]][3])
         if len(bones) <= MAX_BONES:
             units.append((verts, bones))
             continue
@@ -333,7 +343,7 @@ def _batches(strips, entries):
             tri = [verts[k], verts[k + 1], verts[k + 2]] if k % 2 == 0 else [verts[k + 1], verts[k], verts[k + 2]]
             tb = set()
             for v in tri:
-                tb |= set(entries[v[0]][2])
+                tb |= set(entries[v[0]][3])
             if len(tb) > MAX_BONES:
                 raise Unsupported("a triangle with more than eight bones")
             units.append((tri, tb))
@@ -350,16 +360,24 @@ def _batches(strips, entries):
 def _block(strips, bones, entries, frac, uv, uv_ref):
     slots = sorted(bones)
     n = len(slots)
+    used = [entries[index] for verts in strips for index, _, _, _ in verts]
+    has_nrm = all(e[1] is not None for e in used)
+    has_clr = all(e[2] is not None for e in used)
+    if has_nrm == has_clr:
+        raise Unsupported("strips mixing coloured and lit vertices")
     vertex_bytes, index_of, draws = [], {}, []
     for verts in strips:
         idx = []
         for index, u, v, _ in verts:
-            pos, nrm, weights = entries[index]
+            pos, nrm, color, weights = entries[index]
             out = bytearray()
             out += struct.pack(f"<{n}H", *(min(65535, round(weights.get(s, 0.0) * 32768)) for s in slots))
             if uv:
                 out += bytes(-len(out) % 2) + struct.pack("<hh", u, v)
-            out += struct.pack("<bbb", *(max(-127, min(127, round(c * 127))) for c in nrm))
+            if has_clr:  # the GE's 8888: R, G, B, A bytes
+                out += bytes(-len(out) % 4) + bytes(((color >> 16) & 255, (color >> 8) & 255, color & 255, color >> 24))
+            if has_nrm:
+                out += struct.pack("<bbb", *(max(-127, min(127, round(c * 127))) for c in nrm))
             out += bytes(-len(out) % 4) + struct.pack("<fff", *pos)
             out += bytes(-len(out) % 4)
             key = bytes(out)
@@ -369,8 +387,8 @@ def _block(strips, bones, entries, frac, uv, uv_ref):
             idx.append(index_of[key])
         draws.append(idx)
     small = len(vertex_bytes) <= 256
-    vtype = GU_VERTEX_32BITF | GU_NORMAL_8BIT | GU_WEIGHT_16BIT | ((n - 1) << 14) | \
-        (GU_INDEX_8BIT if small else GU_INDEX_16BIT) | (GU_TEXTURE_16BIT if uv else 0)
+    vtype = GU_VERTEX_32BITF | GU_WEIGHT_16BIT | ((n - 1) << 14) | (GU_NORMAL_8BIT if has_nrm else 0) | \
+        (GU_COLOR_8888 if has_clr else 0) | (GU_INDEX_8BIT if small else GU_INDEX_16BIT) | (GU_TEXTURE_16BIT if uv else 0)
     commands = 8 + len(draws)
     vert_off = HEADER_SIZE + commands * 4
     vert_off += -vert_off % 16
@@ -391,7 +409,7 @@ def _block(strips, bones, entries, frac, uv, uv_ref):
     block += bytes(index_off - len(block))
     block += indices
     block += bytes(-len(block) % 16)
-    flags = FLAG_NORMAL | FLAG_SKINNED | (FLAG_TEXTURE if uv else 0)
+    flags = FLAG_SKINNED | (FLAG_NORMAL if has_nrm else 0) | (FLAG_COLOR if has_clr else 0) | (FLAG_TEXTURE if uv else 0)
     struct.pack_into("<4sIIHBBiihh", block, 0, BLOCK_MAGIC, HEADER_SIZE, len(block), flags, frac, 0, 0,
                      0, uv_ref[1] if uv_ref else 0, uv_ref[2] if uv_ref else 0)
     struct.pack_into("<B8B", block, 32, n, *(slots + [0] * (MAX_BONES - n)))
