@@ -695,6 +695,18 @@ int psp_gx_sphere_on_screen(const f32 *v, f32 r) {
     return 1;
 }
 
+/* The radius in screen pixels a sphere in view space covers once projected
+ * (the larger of its horizontal and vertical extent). */
+f32 psp_gx_sphere_pixels(const f32 *v, f32 r) {
+    f32 depth = -v[2];
+    f32 kx = fabsf(projection_world.x.x) * ge_viewport[2] * 0.5f;
+    f32 ky = fabsf(projection_world.y.y) * ge_viewport[3] * 0.5f;
+    if (depth <= r) {
+        return 4096.0f; /* the camera is inside or at it */
+    }
+    return r * (kx > ky ? kx : ky) / depth;
+}
+
 void psp_gx_use_projection(int world) {
     if (projection_sent == world && projection_epoch == psp_gx_state_epoch) {
         return;

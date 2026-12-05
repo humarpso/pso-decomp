@@ -1292,6 +1292,9 @@ static int psp_map_object_on_screen(NJS_OBJECT *node) {
     if (view.z - r > 0.0f) {
         return 0; // wholly behind the camera
     }
+    if (psp_gx_sphere_pixels(&view.x, r) < PSP_MIN_OBJECT_PIXELS) {
+        return 0; // a few pixels across: not worth a draw
+    }
     return psp_sphere_in_side_planes(&view, r);
 }
 #endif

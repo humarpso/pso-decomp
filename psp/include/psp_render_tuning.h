@@ -15,6 +15,11 @@
 #define PSP_PARTICLE_RATE 0.5f
 #define PSP_PARTICLE_DISTANCE 140.0f
 
+/* Map objects whose bounding sphere would cover less than this radius in
+ * screen pixels are not drawn: a city view holds hundreds of small props in
+ * the distance, each costing about 80 microseconds of CPU (TScene.cpp). */
+#define PSP_MIN_OBJECT_PIXELS 2.0f
+
 /* Whether a sphere in view space, v[3] and radius r, can be on screen: the
  * four side planes of the projection the GE draws the world with, and in front
  * of the camera (dolphin/gx.c). Map objects (TScene.cpp) and objects
@@ -23,6 +28,8 @@
 extern "C" {
 #endif
 int psp_gx_sphere_on_screen(const float *v, float r);
+/* The radius in screen pixels the sphere covers once projected. */
+float psp_gx_sphere_pixels(const float *v, float r);
 #ifdef __cplusplus
 }
 #endif
