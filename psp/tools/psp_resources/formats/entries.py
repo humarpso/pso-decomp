@@ -53,8 +53,10 @@ def convert_plain(name: str, data: bytes) -> bytes | None:
             skin.set_entry(entry_name)  # for skin.UNWEIGHTED_FILES
             return convert_entry(entry_name, body)
 
+        from . import ginja
+
         try:
-            with skin.unweighted_for(name):
+            with skin.unweighted_for(name), ginja.scene_blocks(True):  # as archives.bml_file
                 return rebuild_bml(data, entry, entry)
         except (ValueError, struct.error):
             return None

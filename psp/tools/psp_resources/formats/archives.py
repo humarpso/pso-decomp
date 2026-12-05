@@ -7,16 +7,19 @@ from __future__ import annotations
 import struct
 
 from ..core import Converted, Native, Pending, converter
-from . import ninja, skin, texture
+from . import ginja, ninja, skin, texture
 from .containers import rebuild_afs, rebuild_bml, rebuild_gsl
 from .entries import NotConverted, convert_compressed, convert_entry, convert_plain
 
 
-@converter("bml", ["*.bml"], version=18)
+@converter("bml", ["*.bml"], version=19)
 def bml_file(rel: str, data: bytes):
     """BML archives: little-endian table; models, motions and textures converted."""
     try:
-        with texture.halving_for(rel), skin.unweighted_for(rel):
+        # Ginja models with long triangles (floors such as the Dragon arena's)
+        # get cuttable blocks too, as scenes do: the GE drops those triangles
+        # near the camera on a real PSP (dolphin/gx_cut.c).
+        with texture.halving_for(rel), skin.unweighted_for(rel), ginja.scene_blocks(True):
             def entry(name: str, body: bytes):
                 skin.set_entry(name)
                 return convert_entry(name, body)
@@ -25,7 +28,7 @@ def bml_file(rel: str, data: bytes):
         return Pending(str(e))
 
 
-@converter("gsl", ["*.gsl"], version=17)
+@converter("gsl", ["*.gsl"], version=18)
 def gsl_file(rel: str, data: bytes):
     """GSL archives: little-endian table, the entries converted."""
     with texture.halving_for(rel):
