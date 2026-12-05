@@ -173,6 +173,7 @@ static void flush_list(const char *why) {
 }
 
 void *psp_alloc_block(const char *name, u32 size, u32 align); /* os.c */
+void psp_scene_take_stats(u32 *drawn, u32 *unflagged, u32 *off_screen); /* TScene.cpp */
 
 /* Called by OSInit before the arena takes the free memory. */
 void __GXReserveMemory(void) {
@@ -299,6 +300,14 @@ static void frame_report(void) {
                 OSReport("perf: cut triangles a frame: %u blocks near the camera, %u cut, %u triangles the GE would "
                          "drop, %u pieces; %u blocks left whole (no room) in %u frames\n",
                          cut_near / count, cut_blocks / count, cut_dropped / count, cut_pieces / count, cut_full, count);
+            }
+            {
+                u32 drawn, unflagged, off_screen;
+                psp_scene_take_stats(&drawn, &unflagged, &off_screen);
+                if (drawn + unflagged + off_screen != 0) {
+                    OSReport("perf: map objects a frame: %u drawn, %u skipped by the cull pass, %u off screen\n",
+                             drawn / count, unflagged / count, off_screen / count);
+                }
             }
             total = worst = count = draws_total = prims_total = binds_total = 0;
         }

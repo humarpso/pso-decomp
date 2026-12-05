@@ -1268,6 +1268,15 @@ void TScene::render_map_sections() {
 #ifdef __PSP__
 static int psp_sphere_in_side_planes(const Vec *v, f32 r);
 
+// Static map objects a frame, for the perf line (psp/src/dolphin/gx.c).
+static u32 psp_map_drawn, psp_map_unflagged, psp_map_off_screen;
+extern "C" void psp_scene_take_stats(u32 *drawn, u32 *unflagged, u32 *off_screen) {
+    *drawn = psp_map_drawn;
+    *unflagged = psp_map_unflagged;
+    *off_screen = psp_map_off_screen;
+    psp_map_drawn = psp_map_unflagged = psp_map_off_screen = 0;
+}
+
 // Whether a static map object can be on screen, tested where it is drawn: the
 // current matrix is the view with the section's own placement, whatever kind
 // of section it is (the cull passes test objects of room sections only). The
@@ -1299,6 +1308,9 @@ void TScene::render_static_map_section(SceneMaterialSection *scene_material_sect
 
     for (i = 0, e = scene_material_section->objects; i < scene_material_section->count; i++, e++) {
         if (flagged_only != 0 && !(e->flags & 0x10000)) {
+#ifdef __PSP__
+            psp_map_unflagged++;
+#endif
             continue;
         }
         if (e->node == NULL) {
@@ -1312,8 +1324,10 @@ void TScene::render_static_map_section(SceneMaterialSection *scene_material_sect
         }
 #ifdef __PSP__
         if (!psp_map_object_on_screen(resolve_indirect_node_record(this, e))) {
+            psp_map_off_screen++;
             continue;
         }
+        psp_map_drawn++;
 #endif
         if (e->flags & 1) {
             begin_effect_render();
