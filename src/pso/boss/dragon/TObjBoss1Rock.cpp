@@ -17,7 +17,32 @@
 
 const char *TObjBoss1Rock::name = "TObjBoss1Rock";
 
+#ifdef __PSP__
+#include "psp_render_tuning.h"
+#include "pso/render/DebugFont.h"
+// Whether a model drawn at `world` (before its own transforms) can be on
+// screen: its chunk model's bounding sphere, widened by the centre's offset so
+// any rotation stays inside. The GameCube draws these without a test; the
+// Dragon fight leaves dozens of them around, mostly behind the camera.
+static int psp_dragon_model_visible(const Vec *world, NJS_OBJECT *object) {
+    Vec view;
+    f32 r = 100.0f;
+    if (object != NULL && object->chunk_model != NULL) {
+        const NJS_CNK_MODEL *m = object->chunk_model;
+        r = m->r + __builtin_sqrtf(m->center[0] * m->center[0] + m->center[1] * m->center[1] +
+                                   m->center[2] * m->center[2]);
+    }
+    matrix_mult_vec(NULL, world, &view);
+    return psp_gx_sphere_on_screen(&view.x, r);
+}
+#endif
+
 void TObjBoss1Rock::render() {
+#ifdef __PSP__
+    if (!psp_dragon_model_visible(&m_position, dragon_ground_resource->models[m_model_index].model)) {
+        return;
+    }
+#endif
     if (m_color.a < 1.0f) {
         saved_model_render_flags = model_render_flags;
         model_render_flags = saved_model_render_flags | 0x810;
