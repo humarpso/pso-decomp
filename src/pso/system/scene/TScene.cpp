@@ -1,9 +1,5 @@
 #ifdef __PSP__
 #include "psp_render_tuning.h"
-#ifdef __PSP__
-#include <psptypes.h>
-extern "C" const ScePspFMatrix4 *psp_gx_world_projection(f32 limits[4]);
-#endif
 #endif
 #include "pso/system/PspProfileZones.h"
 #include "pso/system/memory.h"
@@ -1970,30 +1966,8 @@ BOOL TScene::is_in_view_depth(Vec *pos, f32 depth, f32) {
     return TRUE;
 }
 #ifdef __PSP__
-// Whether a sphere in view space is inside the four side planes of the
-// projection the GE draws the world with (psp_gx_world_projection: columns
-// x, y, z, w, as gx_cut.c reads them). The GC only drops what lies behind the
-// camera; on the PSP drawing the rest of the city costs most of the frame.
 static int psp_sphere_in_side_planes(const Vec *v, f32 r) {
-    f32 limits[4];
-    const ScePspFMatrix4 *p = psp_gx_world_projection(limits);
-    s32 i;
-    if (p == NULL) {
-        return 1;
-    }
-    for (i = 0; i < 4; i++) {
-        f32 s = (i & 1) ? -1.0f : 1.0f;
-        // rows: w +/- x (left, right), w +/- y (bottom, top)
-        f32 a = p->x.w + s * ((i < 2) ? p->x.x : p->x.y);
-        f32 b = p->y.w + s * ((i < 2) ? p->y.x : p->y.y);
-        f32 c = p->z.w + s * ((i < 2) ? p->z.x : p->z.y);
-        f32 d = p->w.w + s * ((i < 2) ? p->w.x : p->w.y);
-        f32 len = __builtin_sqrtf(a * a + b * b + c * c);
-        if (a * v->x + b * v->y + c * v->z + d < -r * len) {
-            return 0;
-        }
-    }
-    return 1;
+    return psp_gx_sphere_on_screen(&v->x, r);
 }
 #endif
 

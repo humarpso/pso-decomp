@@ -1,5 +1,8 @@
 #include "types.h"
 #include "pso/object/base/TObjBase.h"
+#ifdef __PSP__
+#include "psp_render_tuning.h"
+#endif
 #include "pso/map/FloorArea.h"
 #include "pso/object/base/TObjMotion.h"
 #include "pso/system/task/TMainTask.h"
@@ -208,6 +211,15 @@ s32 TObjBase::update_object_view_visibility(f32 far_depth, f32 radius) {
         visibility = 0;
         return 0;
     }
+#ifdef __PSP__
+    // The GameCube only tests the left and right screen edges (below); the
+    // PSP also drops what is above or below the view, by the projection the
+    // GE draws with. Stacked areas (Seabed) draw dozens of doors otherwise.
+    if (!psp_gx_sphere_on_screen(&probe.point.x, radius)) {
+        visibility = 0;
+        return 0;
+    }
+#endif
     if (probe.point.x < 0.0f) {
         probe.point.x = (camera_right.x * radius) + position.x;
         probe.point.y = (camera_right.y * radius) + position.y;

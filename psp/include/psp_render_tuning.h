@@ -15,4 +15,16 @@
 #define PSP_PARTICLE_RATE 0.5f
 #define PSP_PARTICLE_DISTANCE 140.0f
 
+/* Whether a sphere in view space, v[3] and radius r, can be on screen: the
+ * four side planes of the projection the GE draws the world with, and in front
+ * of the camera (dolphin/gx.c). Map objects (TScene.cpp) and objects
+ * (TObjBase.cpp) use it on top of the GameCube's own tests. */
+#ifdef __cplusplus
+extern "C" {
+#endif
+int psp_gx_sphere_on_screen(const float *v, float r);
+#ifdef __cplusplus
+}
+#endif
+
 #endif

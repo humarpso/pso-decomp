@@ -670,6 +670,31 @@ const ScePspFMatrix4 *psp_gx_world_projection(f32 limits[4]) {
     return &projection_world;
 }
 
+/* Whether a sphere in view space (GX's camera looks down -z) can be on
+ * screen: inside the four side planes of the projection the GE draws the
+ * world with, and not wholly behind the camera. For the game's culling
+ * (psp_render_tuning.h). */
+int psp_gx_sphere_on_screen(const f32 *v, f32 r) {
+    const ScePspFMatrix4 *p = &projection_world;
+    int i;
+    if (v[2] - r > 0.0f) {
+        return 0;
+    }
+    for (i = 0; i < 4; i++) {
+        f32 s = (i & 1) ? -1.0f : 1.0f;
+        /* rows: w +/- x (left, right), w +/- y (bottom, top) */
+        f32 a = p->x.w + s * ((i < 2) ? p->x.x : p->x.y);
+        f32 b = p->y.w + s * ((i < 2) ? p->y.x : p->y.y);
+        f32 c = p->z.w + s * ((i < 2) ? p->z.x : p->z.y);
+        f32 d = p->w.w + s * ((i < 2) ? p->w.x : p->w.y);
+        f32 len = __builtin_sqrtf(a * a + b * b + c * c);
+        if (a * v[0] + b * v[1] + c * v[2] + d < -r * len) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 void psp_gx_use_projection(int world) {
     if (projection_sent == world && projection_epoch == psp_gx_state_epoch) {
         return;
