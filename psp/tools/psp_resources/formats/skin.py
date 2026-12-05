@@ -33,6 +33,8 @@ eight bones stay as they are, for the GX path.
 from __future__ import annotations
 
 import bisect
+import contextlib
+import fnmatch
 import math
 import struct
 
@@ -57,6 +59,44 @@ GU_TRIANGLE_STRIP = 4
 
 class Unsupported(Exception):
     pass
+
+
+# Archive entries ("file:entry", fnmatch on lower-case names) whose unweighted
+# trees get GE blocks too: every vertex one bone, its node's, at weight 1, so
+# the CPU no longer decodes their strips each frame. Only models no game code
+# reads or edits the vertex lists of (a converted tree's vertex lists become
+# bone chunks; its polygon lists stay, with their material and texture
+# commands, so edits to those still show), and drawn often enough to pay for
+# blocks a half bigger than the lists.
+UNWEIGHTED_FILES = (
+    "darkfalz_dat.bml:df1_s_simobe.nj",  # Dark Falz's minions, dozens a frame (TBoss4ZakoDraw)
+)
+_unweighted_file = ""  # the archive being converted (unweighted_for)
+_entry = ""            # the entry being converted (set_entry)
+
+
+def set_entry(name: str) -> None:
+    """The archive entry the next trees come from."""
+    global _entry
+    _entry = name.lower()
+
+
+def _unweighted() -> bool:
+    key = f"{_unweighted_file}:{_entry}"
+    return any(fnmatch.fnmatch(key, p) for p in UNWEIGHTED_FILES)
+
+
+@contextlib.contextmanager
+def unweighted_for(rel: str):
+    """Converts unweighted trees too inside the block if rel (a disc file)
+    is one of UNWEIGHTED_FILES."""
+    global _unweighted_file
+    previous = _unweighted_file
+    _unweighted_file = rel.replace("\\", "/").split("/")[-1].lower()
+    try:
+        yield
+    finally:
+        _unweighted_file = previous
 
 
 def _f32(x: float) -> float:
@@ -364,7 +404,7 @@ def convert_skinned(body: bytes, pointers: list[int], out: bytes, stats: dict | 
     b = Body(body, pointers)
     try:
         tree = Tree(b)
-        if not tree.weighted:
+        if not tree.weighted and not _unweighted():
             return None
         if len(tree.nodes) * 2 > 0xFFFF:
             raise Unsupported("too many nodes")
