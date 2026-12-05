@@ -41,7 +41,14 @@ MAX_LEVELS = 8
 # HALVE_FROM and its shorter at least HALVE_MIN, and halved again when its
 # longer side was at least HALVE_TWICE_FROM (256 becomes 64, 512 becomes 128:
 # a sixteenth of the memory).
-HALVED_FILES = ("map_*.gvm", "gsl_*.gsl", "*.bml")
+HALVED_FILES = (
+    "map_*.gvm", "gsl_*.gsl", "*.bml",
+    # the 3D world's own texture files: objects and doors, props, NPC bodies,
+    # boss and enemy variants (menus, fonts, logos and effects stay whole)
+    "obj_*.gvm", "fe_obj_*.gvm", "fs_obj_*.gvm", "fd_obj*.gvm", "bm_obj_*.gvm", "o_*.gvm",
+    "n_*_body.gvm", "hhm_*_body.gvm", "boss*.gvm", "re?_*.gvm", "me?_*.gvm",
+    "f512_inazuma.gvm", "modelparticle_*.gvm", "bg_lightning.gvm",
+)
 HALVE_FROM = 128
 HALVE_TWICE_FROM = 256
 HALVE_MIN = 16
@@ -186,7 +193,7 @@ def convert_texture_data(data: bytes) -> bytes | None:
 # Converters (archives that hold textures: archives.py)
 # ---------------------------------------------------------------------------
 
-@converter("texture", ["*.gvm", "*.gvr", "*.gvp"], version=3)
+@converter("texture", ["*.gvm", "*.gvr", "*.gvp"], version=4)
 def texture_file(rel: str, data: bytes):
     """GVM/GVR/GVP texture files."""
     with halving_for(rel):
