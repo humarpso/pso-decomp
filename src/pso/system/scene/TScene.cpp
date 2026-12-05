@@ -1265,6 +1265,32 @@ void TScene::render_map_sections() {
         end_ginja_model_draw();
     }
 }
+#ifdef __PSP__
+static int psp_sphere_in_side_planes(const Vec *v, f32 r);
+
+// Whether a static map object can be on screen, tested where it is drawn: the
+// current matrix is the view with the section's own placement, whatever kind
+// of section it is (the cull passes test objects of room sections only). The
+// sphere sits on the node and covers the model's whole bounding sphere
+// (model-space centre and radius) under any node rotation.
+static int psp_map_object_on_screen(NJS_OBJECT *node) {
+    const SceneModel *m;
+    Vec view;
+    f32 r;
+    if (node == NULL || node->model == NULL) {
+        return 1;
+    }
+    m = static_cast<const SceneModel *>(node->model);
+    r = m->radius + __builtin_sqrtf(m->center[0] * m->center[0] + m->center[1] * m->center[1] +
+                                    m->center[2] * m->center[2]);
+    matrix_mult_vec(NULL, (Vec *)node->pos, &view);
+    if (view.z - r > 0.0f) {
+        return 0; // wholly behind the camera
+    }
+    return psp_sphere_in_side_planes(&view, r);
+}
+#endif
+
 void TScene::render_static_map_section(SceneMaterialSection *scene_material_section, s32 flagged_only) {
     SceneMaterialStatic *e;
     s32 i;
@@ -1284,6 +1310,11 @@ void TScene::render_static_map_section(SceneMaterialSection *scene_material_sect
         if (reflection_pass_active == 0 && (e->flags & 0x100)) {
             continue;
         }
+#ifdef __PSP__
+        if (!psp_map_object_on_screen(resolve_indirect_node_record(this, e))) {
+            continue;
+        }
+#endif
         if (e->flags & 1) {
             begin_effect_render();
         }
