@@ -602,8 +602,9 @@ void init_adx_audio_system(void) {
     ARAlloc(0xC00000);
     sndSetHooks(&hooks);
 #ifdef __PSP__
-    // sceSas mixes 32 voices (psp/src/audio/musyx_sas.c).
-    sndInit(32, 32, 32, 4, 1, 0xC00000);
+    // sceSas mixes 24 voices (psp/src/audio/musyx_sas.cpp, SAS_VOICES): fewer
+    // than the GC's 48 and the PSP's 32, for the CPU time sceSasCore takes.
+    sndInit(24, 24, 24, 4, 1, 0xC00000);
 #else
     sndInit(48, 48, 48, 4, 1, 0xC00000);
 #endif

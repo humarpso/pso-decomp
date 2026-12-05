@@ -41,7 +41,7 @@ extern "C" {
 
 void *psp_alloc_block(const char *name, u32 size, u32 align); /* os.c */
 
-#define SAS_VOICES 32
+#define SAS_VOICES 24 /* sceSasCore's time grows with the voices; MusicControl.cpp asks MusyX for as many */
 #define GRAIN 256
 #define OUTPUT_RATE 44100
 #define MUSYX_RATE 32000
