@@ -683,7 +683,9 @@ int psp_gx_bind_texture(int map) {
      * changes is loaded again; an unchanged one is not (indexed textures,
      * the menu font among them, used to reload theirs on every draw). */
     if (!bound_valid || memcmp(&bound, t, sizeof(bound)) != 0) {
+        PSP_PROF_PUSH_FINE("gx: texture bind");
         bind(t);
+        PSP_PROF_POP_FINE();
         bound = *t;
         bound_valid = 1;
     } else if (bound_vram != NULL) {

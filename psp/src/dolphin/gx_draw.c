@@ -1297,6 +1297,7 @@ static void load_scaled_model(const PspGeList *h) {
 static void call_ge_list(PspGeList *h) {
     int state, lighting_changed;
     PSP_PROF_PUSH_FINE("gx: GE list call");
+    PSP_PROF_PUSH_FINE("gx: list: setup and matrix");
     psp_gx_flush_batch();
     psp_gx_use_projection(1);
     if (h->flags & GE_LIST_POS16) {
@@ -1309,6 +1310,8 @@ static void call_ge_list(PspGeList *h) {
         sceKernelDcacheWritebackRange(h, h->size);
     }
     psp_gx_reserve_list();
+    PSP_PROF_POP_FINE();
+    PSP_PROF_PUSH_FINE("gx: list: state and material");
     {
         /* The state the previous list set up stands while no GX call
          * changed what it reads and no other draw changed the GE's. */
@@ -1330,15 +1333,25 @@ static void call_ge_list(PspGeList *h) {
             ge_list_state_valid = 1;
         }
     }
+    PSP_PROF_POP_FINE();
+    PSP_PROF_PUSH_FINE("gx: list: texture coordinates");
     if ((state & 1) && (h->flags & GE_LIST_TEXTURE)) {
         ge_list_texture(h);
     }
+    PSP_PROF_POP_FINE();
     if (psp_gx_experiment != 2) {
+        int cut = 0;
         /* An area scene block near the camera may draw with the triangles
          * the GE would drop cut (gx_cut.c). */
-        if (!(h->flags & GE_LIST_CUTTABLE) ||
-            !psp_gx_cut_draw(h, pos_mtx[current_mtx], (h->flags & GE_LIST_POS16) ? scaled_model : pos_mtx[current_mtx])) {
+        if (h->flags & GE_LIST_CUTTABLE) {
+            PSP_PROF_PUSH_FINE("gx: list: cut test");
+            cut = psp_gx_cut_draw(h, pos_mtx[current_mtx], (h->flags & GE_LIST_POS16) ? scaled_model : pos_mtx[current_mtx]);
+            PSP_PROF_POP_FINE();
+        }
+        if (!cut) {
+            PSP_PROF_PUSH_FINE("gx: list: sceGuCallList");
             sceGuCallList((const u8 *)h + h->list_offset);
+            PSP_PROF_POP_FINE();
         }
     }
     /* The blocks hold no state of their own: only ge_list_material's
