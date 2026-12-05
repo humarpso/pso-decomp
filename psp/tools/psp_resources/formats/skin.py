@@ -93,6 +93,9 @@ UNWEIGHTED_FILES = (
     "bm_ene_re4_sorcerer*.bml:*",
     "bm_ene_cgrass*.bml:*",
     "bm_ene_common_all.bml:*",
+    # the Dragon fight's flying rocks, dozens at once (TObjBoss1Rock; its
+    # mounds' grid stays: TObjBoss1MokoHill rewrites its vertices)
+    "bm_obj_boss1_common*.bml:dokutu_fe_obj001_draiwa*.nj",
 )
 _unweighted_file = ""  # the archive being converted (unweighted_for)
 _entry = ""            # the entry being converted (set_entry)
