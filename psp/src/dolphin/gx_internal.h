@@ -141,6 +141,9 @@ int psp_gx_cut_draw(const PspGeList *h, f32 (*mv)[4], f32 (*model)[4]);
  * cut, triangles the GE would have dropped, the pieces drawn for them, and
  * blocks drawn whole for want of room. */
 void psp_gx_cut_take_stats(u32 *near, u32 *cut_blocks, u32 *dropped, u32 *pieces, u32 *full);
+/* After an immediate-mode primitive (vertices in model space, mv the model
+ * view matrix): draws again as pieces each of its triangles the GE drops. */
+int psp_gx_cut_immediate(int ge_prim, const void *verts, int count, u32 vtype, f32 (*mv)[4]);
 /* gx.c: the 3D world's projection (the GE's layout) and the normalised
  * coordinates x0, x1, y0, y1 within which the GE keeps a vertex. */
 const ScePspFMatrix4 *psp_gx_world_projection(f32 limits[4]);

@@ -35,6 +35,7 @@ void *psp_alloc_block(const char *name, u32 size, u32 align); /* os.c */
 #define CUT_MAX_DEPTH 12     /* halvings of one triangle at most (only where still dropped) */
 #define CUT_MIN_EDGE 4.0f    /* pieces this small are not halved again */
 #define CUT_MAX_VERTICES 2048 /* the projected vertices of one block */
+#define CUT_MAX_STRIDE 48      /* bytes a vertex: the blocks', and the immediate path's GeVertex (36) */
 /* Near the camera: the block's sphere reaches in front of the camera closer
  * than this many radii plus this many units (and not wholly behind it). */
 #define CUT_NEAR_RADII 1.25f
@@ -106,7 +107,7 @@ static int read_layout(u32 vtype, Layout *l) {
     l->color = (vtype >> 2) & 7;
     l->normal = (vtype >> 5) & 3;
     l->pos = (vtype >> 7) & 3;
-    if (l->tex == 1 || (l->color != 0 && l->color != 4 && l->color != 7) || l->normal > 1 || l->pos < 2 ||
+    if (l->tex == 1 || (l->color != 0 && l->color != 4 && l->color != 7) || l->normal == 2 || l->pos < 2 ||
         (vtype & ~0x19FFu) != 0) {
         return 0; /* no weights, morphs or other formats */
     }
@@ -119,11 +120,11 @@ static int read_layout(u32 vtype, Layout *l) {
         l->color_at = component(&offset, &largest, 2, 2);
     }
     if (l->normal) {
-        l->normal_at = component(&offset, &largest, 3, 1);
+        l->normal_at = component(&offset, &largest, 3 * sizes[l->normal], sizes[l->normal]);
     }
     l->pos_at = component(&offset, &largest, 3 * sizes[l->pos], sizes[l->pos]);
     l->stride = offset + (-offset & (largest - 1));
-    return l->stride <= 32;
+    return l->stride <= CUT_MAX_STRIDE;
 }
 
 /* The position as the GE reads it (16-bit: value / 32768). */
@@ -171,9 +172,17 @@ static void midpoint(const Layout *l, const u8 *a, const u8 *b, u8 *m) {
                   (((((x >> 11) & 0x1F) + ((y >> 11) & 0x1F) + 1) >> 1) << 11));
         memcpy(m + l->color_at, &r, 2);
     }
-    if (l->normal) {
+    if (l->normal == 1) {
         for (i = 0; i < 3; i++) {
             m[l->normal_at + i] = (u8)(s8)(((s32)(s8)a[l->normal_at + i] + (s8)b[l->normal_at + i]) / 2);
+        }
+    } else if (l->normal == 3) {
+        for (i = 0; i < 3; i++) {
+            f32 x, y, r;
+            memcpy(&x, a + l->normal_at + 4 * i, 4);
+            memcpy(&y, b + l->normal_at + 4 * i, 4);
+            r = (x + y) * 0.5f;
+            memcpy(m + l->normal_at + 4 * i, &r, 4);
         }
     }
     if (l->pos == 3) {
@@ -387,7 +396,7 @@ typedef struct {
 static void cut(Pieces *c, const u8 *ra, const u8 *rb, const u8 *rc, const Projected *pa, const Projected *pb,
                 const Projected *pc, int depth) {
     f32 ab, bc, ca, l, m2;
-    u8 rm[32];
+    u8 rm[CUT_MAX_STRIDE];
     Projected pm;
     if (depth > 0 && offscreen(pa, pb, pc)) {
         return; /* a piece out of sight: not drawn */
@@ -575,4 +584,112 @@ int psp_gx_cut_draw(const PspGeList *h, f32 (*mv)[4], f32 (*model)[4]) {
     stat_dropped += drops;
     stat_pieces += out.pieces;
     return 1;
+}
+
+/* ---------------------------------------------------------------------------
+ * Immediate-mode primitives (gx_draw.c): the models the CPU draws vertex by
+ * vertex (chunk models, the Dragon arena's ground among them) never go
+ * through the blocks above. The GE drops a triangle of theirs whole as it
+ * would a block's, and draws the rest of the primitive: so the primitive
+ * draws as it is, and each triangle it would drop is drawn again as pieces.
+ * Only triangles with an edge longer than CUT_BIG_EDGE (in view space) are
+ * looked at, which most models have none of.
+ * ------------------------------------------------------------------------- */
+
+static void project_vertex(const Layout *l, const u8 *v, f32 (*mv)[4], const ScePspFMatrix4 *p, Projected *q) {
+    f32 pos[3];
+    int r;
+    ge_position(l, v, pos);
+    for (r = 0; r < 3; r++) {
+        q->v[r] = mv[r][0] * pos[0] + mv[r][1] * pos[1] + mv[r][2] * pos[2] + mv[r][3];
+    }
+    q->c[0] = p->x.x * q->v[0] + p->y.x * q->v[1] + p->z.x * q->v[2] + p->w.x;
+    q->c[1] = p->x.y * q->v[0] + p->y.y * q->v[1] + p->z.y * q->v[2] + p->w.y;
+    q->c[2] = p->x.z * q->v[0] + p->y.z * q->v[1] + p->z.z * q->v[2] + p->w.z;
+    q->c[3] = p->x.w * q->v[0] + p->y.w * q->v[1] + p->z.w * q->v[2] + p->w.w;
+}
+
+static f32 edge2(const Layout *l, const u8 *a, const u8 *b) {
+    f32 pa[3], pb[3], d = 0.0f;
+    int k;
+    ge_position(l, a, pa);
+    ge_position(l, b, pb);
+    for (k = 0; k < 3; k++) {
+        d += (pa[k] - pb[k]) * (pa[k] - pb[k]);
+    }
+    return d;
+}
+
+int psp_gx_cut_immediate(int ge_prim, const void *verts, int count, u32 vtype, f32 (*mv)[4]) {
+    const ScePspFMatrix4 *proj;
+    const u8 *v = (const u8 *)verts;
+    Layout l;
+    f32 scale, t, big2;
+    int k, tris, drawn = 0;
+    if (ring == NULL || count < 3 ||
+        !(ge_prim == GU_TRIANGLES || ge_prim == GU_TRIANGLE_STRIP || ge_prim == GU_TRIANGLE_FAN) ||
+        !read_layout(vtype & 0x1FFFu, &l)) {
+        return 0;
+    }
+    /* model space to view space scale, to compare edges in model space */
+    scale = mv[0][0] * mv[0][0] + mv[1][0] * mv[1][0] + mv[2][0] * mv[2][0];
+    t = mv[0][1] * mv[0][1] + mv[1][1] * mv[1][1] + mv[2][1] * mv[2][1];
+    scale = t > scale ? t : scale;
+    t = mv[0][2] * mv[0][2] + mv[1][2] * mv[1][2] + mv[2][2] * mv[2][2];
+    scale = t > scale ? t : scale;
+    if (scale <= 0.0f) {
+        return 0;
+    }
+    big2 = CUT_BIG_EDGE * CUT_BIG_EDGE / scale;
+    proj = NULL;
+    tris = ge_prim == GU_TRIANGLES ? count / 3 : count - 2;
+    for (k = 0; k < tris; k++) {
+        const u8 *ra, *rb, *rc;
+        Projected pa, pb, pc;
+        Pieces c;
+        u8 *out;
+        if (ge_prim == GU_TRIANGLES) {
+            ra = v + (3 * k) * l.stride, rb = v + (3 * k + 1) * l.stride, rc = v + (3 * k + 2) * l.stride;
+        } else if (ge_prim == GU_TRIANGLE_STRIP) {
+            /* odd triangles turn the other way: keep their winding */
+            ra = v + (k + (k & 1)) * l.stride, rb = v + (k + 1 - (k & 1)) * l.stride, rc = v + (k + 2) * l.stride;
+        } else {
+            ra = v, rb = v + (k + 1) * l.stride, rc = v + (k + 2) * l.stride;
+        }
+        if (edge2(&l, ra, rb) <= big2 && edge2(&l, rb, rc) <= big2 && edge2(&l, rc, ra) <= big2) {
+            continue;
+        }
+        if (proj == NULL) {
+            proj = psp_gx_world_projection(limits);
+            if (proj == NULL) {
+                return drawn;
+            }
+        }
+        project_vertex(&l, ra, mv, proj, &pa);
+        project_vertex(&l, rb, mv, proj, &pb);
+        project_vertex(&l, rc, mv, proj, &pc);
+        if (!dropped(&pa, &pb, &pc) || offscreen(&pa, &pb, &pc)) {
+            continue;
+        }
+        memset(&c, 0, sizeof(c));
+        c.l = &l;
+        cut(&c, ra, rb, rc, &pa, &pb, &pc, 0);
+        if (c.pieces == 0 || c.pieces * 3 > 0xFFFF) {
+            continue;
+        }
+        out = ring_take(c.pieces * 3 * (u32)l.stride);
+        if (out == NULL) {
+            stat_full++;
+            continue;
+        }
+        c.out = out;
+        c.pieces = 0;
+        cut(&c, ra, rb, rc, &pa, &pb, &pc, 0);
+        sceKernelDcacheWritebackRange(out, c.pieces * 3 * (u32)l.stride);
+        sceGuDrawArray(GU_TRIANGLES, (int)vtype, (int)(c.pieces * 3), NULL, out);
+        stat_dropped++;
+        stat_pieces += c.pieces;
+        drawn++;
+    }
+    return drawn;
 }

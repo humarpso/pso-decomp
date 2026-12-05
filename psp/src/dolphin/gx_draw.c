@@ -774,7 +774,11 @@ static struct {
     GeVertex *start;
     int count;
     DrawKey key;
+    int world;       /* drawn with the world projection (not screen space) */
+    f32 mv[3][4];    /* its model view matrix, for psp_gx_cut_immediate */
 } batch;
+
+static f32 identity_mv[3][4] = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}};
 
 static u32 frame_draws, frame_prims; /* the memory report's draw counts (psp_gx_draw_stats) */
 
@@ -786,6 +790,9 @@ void psp_gx_flush_batch(void) {
     sceKernelDcacheWritebackRange(batch.start, (u32)batch.count * sizeof(GeVertex));
     sceGuDrawArray(batch.ge_prim, GE_VERTEX_TYPE, batch.count, NULL, batch.start);
     frame_draws++;
+    if (batch.world) {
+        psp_gx_cut_immediate(batch.ge_prim, batch.start, batch.count, GE_VERTEX_TYPE, batch.mv);
+    }
 }
 
 void psp_gx_draw_stats(u32 *draws, u32 *prims) {
@@ -1010,7 +1017,11 @@ static void draw_collected(void) {
         sceGuDrawArray(ge_prim, GE_VERTEX_TYPE, prim.out_count, NULL, prim.out);
         frame_draws++;
         if (prim.matrix_per_vertex) {
+            /* the vertices are in view space already */
+            psp_gx_cut_immediate(ge_prim, prim.out, prim.out_count, GE_VERTEX_TYPE, identity_mv);
             GXSetCurrentMtx((u32)current_mtx * 3);
+        } else if (!pos_screen_space[current_mtx]) {
+            psp_gx_cut_immediate(ge_prim, prim.out, prim.out_count, GE_VERTEX_TYPE, pos_mtx[current_mtx]);
         }
         return;
     }
@@ -1028,6 +1039,10 @@ static void draw_collected(void) {
     batch.start = prim.out;
     batch.count = prim.out_count;
     batch.key = key;
+    batch.world = !pos_screen_space[current_mtx];
+    if (batch.world) {
+        memcpy(batch.mv, pos_mtx[current_mtx], sizeof(batch.mv));
+    }
 }
 
 static void emit(const GeVertex *v) {
