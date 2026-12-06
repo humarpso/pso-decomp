@@ -12,7 +12,7 @@ from .containers import rebuild_afs, rebuild_bml, rebuild_gsl
 from .entries import NotConverted, convert_compressed, convert_entry, convert_plain
 
 
-@converter("bml", ["*.bml"], version=20)
+@converter("bml", ["*.bml"], version=21)
 def bml_file(rel: str, data: bytes):
     """BML archives: little-endian table; models, motions and textures converted."""
     try:

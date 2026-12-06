@@ -96,6 +96,10 @@ UNWEIGHTED_FILES = (
     # the Dragon fight's flying rocks, dozens at once (TObjBoss1Rock; its
     # mounds' grid stays: TObjBoss1MokoHill rewrites its vertices)
     "bm_obj_boss1_common*.bml:dokutu_fe_obj001_draiwa*.nj",
+    # Gol Dragon's pillars, 30+ at once (TObjBoss8Piller: motion only), and its
+    # intro room (TObjBoss8DemoRoom: scroll_chunk_plist_uvs)
+    "bm_obj_boss8_piller.bml:*",
+    "bm_obj_boss8_demoroom.bml:*",
 )
 _unweighted_file = ""  # the archive being converted (unweighted_for)
 _entry = ""            # the entry being converted (set_entry)
