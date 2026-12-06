@@ -1265,20 +1265,29 @@ void TScene::render_map_sections() {
 static int psp_sphere_in_side_planes(const Vec *v, f32 r);
 
 // Static map objects a frame, for the perf line (psp/src/dolphin/gx.c).
-static u32 psp_map_drawn, psp_map_unflagged, psp_map_off_screen;
-extern "C" void psp_scene_take_stats(u32 *drawn, u32 *unflagged, u32 *off_screen) {
+static u32 psp_map_drawn, psp_map_unflagged, psp_map_off_screen, psp_map_fogged;
+extern "C" void psp_scene_take_stats(u32 *drawn, u32 *unflagged, u32 *off_screen, u32 *fogged) {
     *drawn = psp_map_drawn;
     *unflagged = psp_map_unflagged;
     *off_screen = psp_map_off_screen;
-    psp_map_drawn = psp_map_unflagged = psp_map_off_screen = 0;
+    *fogged = psp_map_fogged;
+    psp_map_drawn = psp_map_unflagged = psp_map_off_screen = psp_map_fogged = 0;
 }
+
+extern f32 scene_fog_end_distance; // SceneFog.cpp
+extern s32 scene_fog_type;
+extern s8 scene_fog_enable_flag;
 
 // Whether a static map object can be on screen, tested where it is drawn: the
 // current matrix is the view with the section's own placement, whatever kind
 // of section it is (the cull passes test objects of room sections only). The
 // sphere sits on the node and covers the model's whole bounding sphere
 // (model-space centre and radius) under any node rotation.
-static int psp_map_object_on_screen(NJS_OBJECT *node) {
+// 0: off screen; 2: wholly past the fog's end (drawn, it would be fog colour
+// alone, as the background there: the PSP's fog ends where its sections stop,
+// SceneFog.cpp), for an object that keeps the scene's fog (flags & 1 turns
+// it off: begin_effect_render).
+static int psp_map_object_on_screen(NJS_OBJECT *node, u32 flags) {
     const SceneModel *m;
     Vec view;
     f32 r;
@@ -1291,6 +1300,11 @@ static int psp_map_object_on_screen(NJS_OBJECT *node) {
     matrix_mult_vec(NULL, (Vec *)node->pos, &view);
     if (view.z - r > 0.0f) {
         return 0; // wholly behind the camera
+    }
+    if (!(flags & 1) && scene_fog_enable_flag != 0 && scene_fog_type != 0 /* GX_FOG_NONE */ &&
+        scene_fog_end_distance > 0.0f && scene_fog_end_distance < 100000.0f &&
+        -view.z - r > scene_fog_end_distance) {
+        return 2;
     }
     if (psp_gx_sphere_pixels(&view.x, r) < PSP_MIN_OBJECT_PIXELS) {
         return 0; // a few pixels across: not worth a draw
@@ -1322,9 +1336,16 @@ void TScene::render_static_map_section(SceneMaterialSection *scene_material_sect
             continue;
         }
 #ifdef __PSP__
-        if (!psp_map_object_on_screen(resolve_indirect_node_record(this, e))) {
-            psp_map_off_screen++;
-            continue;
+        {
+            int seen = psp_map_object_on_screen(resolve_indirect_node_record(this, e), e->flags);
+            if (seen != 1) {
+                if (seen == 2) {
+                    psp_map_fogged++;
+                } else {
+                    psp_map_off_screen++;
+                }
+                continue;
+            }
         }
         psp_map_drawn++;
 #endif

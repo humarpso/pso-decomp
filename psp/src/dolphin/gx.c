@@ -192,7 +192,7 @@ static void flush_list(const char *why, int vertices_full) {
 }
 
 void *psp_alloc_block(const char *name, u32 size, u32 align); /* os.c */
-void psp_scene_take_stats(u32 *drawn, u32 *unflagged, u32 *off_screen); /* TScene.cpp */
+void psp_scene_take_stats(u32 *drawn, u32 *unflagged, u32 *off_screen, u32 *fogged); /* TScene.cpp */
 void psp_ginja_take_stats(u32 *drawn, u32 *culled); /* GinjaMaterial.cpp */
 void psp_particle_take_stats(u32 *out); /* TParticleCtrl.cpp */
 
@@ -323,11 +323,12 @@ static void frame_report(void) {
                          cut_near / count, cut_blocks / count, cut_dropped / count, cut_pieces / count, cut_full, count);
             }
             {
-                u32 drawn, unflagged, off_screen;
-                psp_scene_take_stats(&drawn, &unflagged, &off_screen);
-                if (drawn + unflagged + off_screen != 0) {
-                    OSReport("perf: map objects a frame: %u drawn, %u skipped by the cull pass, %u off screen\n",
-                             drawn / count, unflagged / count, off_screen / count);
+                u32 drawn, unflagged, off_screen, fogged;
+                psp_scene_take_stats(&drawn, &unflagged, &off_screen, &fogged);
+                if (drawn + unflagged + off_screen + fogged != 0) {
+                    OSReport("perf: map objects a frame: %u drawn, %u skipped by the cull pass, %u off screen, %u past "
+                             "the fog\n",
+                             drawn / count, unflagged / count, off_screen / count, fogged / count);
                 }
             }
             {
