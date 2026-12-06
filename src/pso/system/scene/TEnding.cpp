@@ -1,6 +1,9 @@
 #include "pso/system/task/TMainTask.h"
 #include "pso/system/scene/TEndingC.h"
 #include "types.h"
+#ifdef __PSP__
+#include "pso/system/ControllerInputState.h"
+#endif
 #include "clib/fp_convert.h"
 #include "pso/render/gjSystem.h"
 #include "pso/system/main_loop.h"
@@ -127,6 +130,15 @@ s32 secret_ending_active;
 const char *TEnding::class_name = TEnding::class_name_string;
 
 void TEnding::run_task() {
+#ifdef __PSP__
+    // START skips the credits (the GameCube has no skip): the fade-out the
+    // end of the roll starts, so the way back to the title is the same.
+    if (phase != 2 && (controller_input_state.controllers[0].pressed_buttons & 0x8)) {
+        new TScreenFadeOut(tl_fade, destroy_keyboard_objects);
+        phase = 2;
+        return;
+    }
+#endif
     switch (phase) {
     case 0: {
         TAdMultiChgGameModeGC::set_default_camera();
