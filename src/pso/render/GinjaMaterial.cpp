@@ -104,13 +104,24 @@ static int psp_ginja_model_on_screen(const void *model) {
 }
 #endif
 
-s32 queue_model_draw_current_matrix(void *model) {
 #ifdef __PSP__
+// The test for a node of any Ginja tree (animated ones too: ModelDrawContext.cpp),
+// counted for the perf line.
+extern "C" s32 psp_ginja_node_visible(const void *model) {
     if (!psp_ginja_model_on_screen(model)) {
         psp_ginja_nodes_culled++;
-        return 1;
+        return 0;
     }
     psp_ginja_nodes_drawn++;
+    return 1;
+}
+#endif
+
+s32 queue_model_draw_current_matrix(void *model) {
+#ifdef __PSP__
+    if (!psp_ginja_node_visible(model)) {
+        return 1;
+    }
 #endif
     queue_model_draw_matrix(model, *current_matrix);
     return 1;

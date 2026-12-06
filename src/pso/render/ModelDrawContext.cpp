@@ -23,6 +23,9 @@ __declspec(section ".rodata") extern const BlendModeFactorTable gx_blend_mode_ta
 extern GC_Mtx node_saved_matrix;
 
 ModelNodeCallback model_node_callback;
+#ifdef __PSP__
+extern "C" s32 psp_ginja_node_visible(const void *model); // GinjaMaterial.cpp
+#endif
 extern "C" {
 
 void set_model_node_callback(ModelNodeCallback callback) {
@@ -54,7 +57,13 @@ void draw_ginja_motion_node_tree(NJS_OBJECT *node) {
             model_node_callback(node);
         }
         model = node->model;
+#ifdef __PSP__
+        // As static trees (queue_model_draw_current_matrix): a node off screen
+        // is not queued; the motion only moves nodes, so its sphere holds.
+        if (model != NULL && (node->evalflags & 8) == 0 && psp_ginja_node_visible(model)) {
+#else
         if (model != NULL && (node->evalflags & 8) == 0) {
+#endif
             queue_model_draw_matrix(model, *current_matrix);
         }
         child = node->child;
