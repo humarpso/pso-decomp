@@ -31,6 +31,10 @@
 extern "C" {
 void draw_boss4_zako_entries();
 }
+#ifdef __PSP__
+#include "psp_render_tuning.h"
+#include "pso/render/DebugFont.h"
+#endif
 
 NJS_TEXLIST *falz_zako_texture_list;
 void *falz_zako_chunk_model;
@@ -99,6 +103,24 @@ void draw_boss4_zako_entries() {
         }
         t = d / zako_fade_distance;
         k = zako_fade_full - t * (t * t);
+#ifdef __PSP__
+        {
+            // Dozens of minions, most beside or behind the camera: the GameCube
+            // draws them all; on the PSP each costs its blocks' setup. The
+            // sphere (the model's, widened by its centre's offset) holds under
+            // the minion's spin about y.
+            const NJS_CNK_MODEL *m = static_cast<const NJS_CNK_MODEL *>(falz_zako_chunk_model);
+            Vec at = e->position;
+            Vec view;
+            f32 r = m->r + __builtin_sqrtf(m->center[0] * m->center[0] + m->center[1] * m->center[1] +
+                                           m->center[2] * m->center[2]);
+            at.y = zako_draw_height;
+            matrix_mult_vec(NULL, &at, &view);
+            if (!psp_gx_sphere_on_screen(&view.x, r)) {
+                continue;
+            }
+        }
+#endif
         push_matrix();
         // Copy initialization retains the native word copy without an assignment helper.
         Vec v = e->position;
