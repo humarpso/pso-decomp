@@ -78,16 +78,17 @@ void *TParticle::operator new(size_t size) {
             if (p != NULL) {
                 p->from_particle_heap = 1;
             }
-#if defined(__PSP__) && defined(PSO_PSP_TRACE)
-            else {
-                static int reported;
-                if (!reported) {
-                    reported = 1;
-                    printf("particle: heap full, particles dropped\n");
-                }
-            }
-#endif
         }
+#if defined(__PSP__) && defined(PSO_PSP_TRACE)
+        if (p == NULL) {
+            static u32 dropped;
+            if ((dropped++ & 255) == 0) {
+                printf("particle: alt heap full%s, %u particles dropped so far\n",
+                       TParticleCtrl::heap != NULL ? " and particle heap full" : " (no particle heap)",
+                       (unsigned)dropped);
+            }
+        }
+#endif
     } else {
         p->from_particle_heap = 0;
     }

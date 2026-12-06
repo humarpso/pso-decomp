@@ -55,6 +55,9 @@ struct NJS_OBJECT;
 #include "pso/boss/dragon/TObjBoss1Crater.h"
 #include "pso/boss/dragon/TBoss1DragonDemo.h"
 #include "pso/boss/dragon/TBoss1DragonEffBreath.h"
+#if defined(__PSP__) && defined(PSO_PSP_TRACE)
+#include <stdio.h>
+#endif
 #include "pso/system/task/TMainTask.h"
 #include "pso/ui/hud/TMainCursor.h"
 #include "pso/effect/particle/TParticleCtrl.h"
@@ -2472,6 +2475,15 @@ void TBoss1Dragon::update_breath_attack_state(u32 reason) {
                 }
                 if (this->breath_particles[0] == 0) {
                     this->breath_particles[0] = (TParticleCtrl *)spawn_particle_effect_with_rotation(&this->breath_origin, &rotation, this->effectResource->particle_ids[4], 0x40);
+#if defined(__PSP__) && defined(PSO_PSP_TRACE)
+                    printf("dragon breath: particles %d/%d emitter %p, mouth (%.1f %.1f %.1f), fire at (%.1f %.1f %.1f), camera (%.1f %.1f %.1f)\n",
+                           (int)this->effectResource->particle_ids[4], (int)this->effectResource->particle_ids[5],
+                           (void *)this->breath_particles[0], this->breath_origin.x, this->breath_origin.y,
+                           this->breath_origin.z, this->breath_effect_position.x, this->breath_effect_position.y,
+                           this->breath_effect_position.z, camera_ctrl_instance != NULL ? camera_ctrl_instance->pos.x : 0.0f,
+                           camera_ctrl_instance != NULL ? camera_ctrl_instance->pos.y : 0.0f,
+                           camera_ctrl_instance != NULL ? camera_ctrl_instance->pos.z : 0.0f);
+#endif
                     if (this->breath_particles[0] != 0) {
                         this->breath_particles[0]->enable();
                     }
