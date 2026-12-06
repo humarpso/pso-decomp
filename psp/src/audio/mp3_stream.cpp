@@ -432,12 +432,14 @@ bool play_source(Player *p, const Source *src, u32 generation, int *fill) {
         SceShort16 *pcm;
 #ifdef PSO_PSP_PROFILE
         unsigned int decode_start = psp_prof_now();
+        unsigned int decode_cpu = psp_prof_thread_cpu();
 #endif
         // A descriptor another file took is handled as a decoder failure:
         // the file is opened again.
         int bytes = feed(d) ? sceMp3Decode(d->handle, &pcm) : (int)0x80000000;
 #ifdef PSO_PSP_PROFILE
         psp_prof_add("music thread: MP3 read and decode", psp_prof_now() - decode_start);
+        psp_prof_add("music thread: CPU time (read and decode)", psp_prof_thread_cpu() - decode_cpu);
 #endif
         if (bytes <= 0) {
             if (!loops) {

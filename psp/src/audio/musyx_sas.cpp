@@ -537,10 +537,19 @@ static int audio_thread(SceSize args, void *argp) {
         OSReport("MusyX: no audio channel (0x%08x)\n", (unsigned)channel);
         return 0;
     }
+#ifdef PSO_PSP_PROFILE
+    u32 cpu_last = psp_prof_thread_cpu();
+#endif
     for (;;) {
         /* MusyX frames due in this grain: 160 samples at 32 kHz each. */
 #ifdef PSO_PSP_PROFILE
         u32 busy_start = psp_prof_now();
+        {
+            /* the thread's real CPU time over the last grain, all of it */
+            u32 cpu = psp_prof_thread_cpu();
+            psp_prof_add("audio thread: CPU time (all)", cpu - cpu_last);
+            cpu_last = cpu;
+        }
 #endif
         clock += GRAIN * MUSYX_RATE;
         while (clock >= FRAME_SAMPLES * OUTPUT_RATE) {

@@ -30,6 +30,10 @@ void psp_prof_pop(void);
 void psp_prof_add(const char *name, unsigned int us);
 /* Microseconds, for psp_prof_add. */
 unsigned int psp_prof_now(void);
+/* Microseconds the calling thread has actually run (the kernel's count:
+ * waits in the Media Engine, the audio output or file reads leave it out),
+ * for psp_prof_add next to a thread's wall-clock zones. */
+unsigned int psp_prof_thread_cpu(void);
 /* Once a frame (GXCopyDisp): counts the frame and reports now and then. */
 void psp_prof_frame(void);
 

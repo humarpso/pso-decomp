@@ -6,6 +6,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <pspthreadman.h>
 
 #include <pspkernel.h>
 
@@ -35,6 +36,16 @@ static int depth;
 static unsigned int frame_start, frames;
 static volatile unsigned int flat_us[MAX_ZONES]; /* other threads, by zone index */
 static unsigned long long frame_us;
+
+unsigned int psp_prof_thread_cpu(void) {
+    SceKernelThreadRunStatus st;
+    memset(&st, 0, sizeof(st));
+    st.size = sizeof(st);
+    if (sceKernelReferThreadRunStatus(sceKernelGetThreadId(), &st) < 0) {
+        return 0;
+    }
+    return st.runClocks.low;
+}
 
 unsigned int psp_prof_now(void) {
     return sceKernelGetSystemTimeLow();
