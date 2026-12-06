@@ -40,6 +40,7 @@
 #include <dolphin/os.h>
 
 #include "gx_internal.h"
+#include "psp_gx_direct.h"
 
 #define MAX_ATTR 26 /* GX_VA_MAX_ATTR */
 #define NUM_FORMATS 8
@@ -1077,6 +1078,49 @@ static void vertex_done(void) {
         draw_collected();
         prim.active = 0;
     }
+}
+
+/* ---------------------------------------------------------------------------
+ * Direct strips (psp_gx_direct.h): the vertices decode_vertex would make,
+ * written by the caller.
+ * ------------------------------------------------------------------------- */
+
+static void sync_cursor(void);
+
+typedef char psp_direct_vertex_matches[sizeof(PspDirectVertex) == sizeof(GeVertex) ? 1 : -1];
+
+int psp_gx_direct_mode(void) {
+    if (!fast_texgen()) {
+        return 0;
+    }
+    return num_texgens == 0 ? 1 : 2;
+}
+
+u32 psp_gx_direct_color(void) {
+    return psp_gx_channel.num_chans == 0 ? 0xFFFFFFFFu : psp_gx_color(psp_gx_channel.mat_color);
+}
+
+PspDirectVertex *psp_gx_direct_begin(int count) {
+    prim.active = 0; /* GX vertex writes until the end go nowhere */
+    prim.pending_len = 0;
+    sync_cursor();
+    prim.prim = GX_TRIANGLESTRIP;
+    prim.fmt = 0;
+    prim.remaining = prim.total = 0;
+    prim.quad_len = 0;
+    prim.matrix_per_vertex = 0;
+    prim.out = count > 0 ? (GeVertex *)psp_gx_vertex_memory((u32)count * sizeof(GeVertex)) : NULL;
+    prim.out_capacity = prim.out != NULL ? count : 0;
+    prim.out_count = 0;
+    return (PspDirectVertex *)prim.out;
+}
+
+void psp_gx_direct_end(int count) {
+    if (prim.out == NULL) {
+        return;
+    }
+    prim.out_count = count < prim.out_capacity ? count : prim.out_capacity;
+    draw_collected();
 }
 
 PspGxCursor psp_gx_cursor;

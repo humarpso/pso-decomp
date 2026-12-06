@@ -40,6 +40,7 @@
 #include <dolphin/gx/GXTev.h>
 #ifdef __PSP__
 #include "psp_chunk_skin.h"
+#include "psp_gx_direct.h"
 // Strip chunks of converted weighted models draw from their GE blocks.
 #define CHUNK_STRIP_DRAW(textured, call) \
     if (!psp_chunk_draw_skinned(psp_skin_map, psp_strip_chunk, vertex_buffer, textured)) call
@@ -336,6 +337,41 @@ void draw_chunk_textured_strips(s16 *list, ChunkCachedVertex *verts, u32 info, s
     GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
     GXSetVtxDesc(GX_VA_NRM, GX_DIRECT);
     GXSetVtxDesc(GX_VA_TEX0, GX_DIRECT);
+#ifdef __PSP__
+    {
+        s32 mode = psp_gx_direct_mode();
+        if (mode != 0) {
+            f32 scale = large ? 1.0f / 4096.0f : 1.0f / 256.0f;
+            u32 color = psp_gx_direct_color();
+            do {
+                PspDirectVertex *o;
+                s32 k;
+                n = *list++;
+                if (n < 0) {
+                    n = -n;
+                }
+                o = draw ? psp_gx_direct_begin(n) : NULL;
+                for (k = 0; k < n; k++) {
+                    v = &verts[*list++];
+                    s = *list++;
+                    t = *list++;
+                    if (o != NULL) {
+                        o[k].u = mode == 2 ? s * scale : 0.0f;
+                        o[k].v = mode == 2 ? t * scale : 0.0f;
+                        o[k].color = color;
+                        o[k].nx = v->normal.x, o[k].ny = v->normal.y, o[k].nz = v->normal.z;
+                        o[k].x = v->pos.x, o[k].y = v->pos.y, o[k].z = v->pos.z;
+                    }
+                    list += skip;
+                }
+                if (o != NULL) {
+                    psp_gx_direct_end(n);
+                }
+            } while (--count != 0);
+            return;
+        }
+    }
+#endif
     do {
         n = *list++;
         if (n < 0) {
@@ -368,6 +404,34 @@ void draw_strip_list_pos_nrm(s16 *list, ChunkCachedVertex *verts, u32 info) {
     GXClearVtxDesc();
     GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
     GXSetVtxDesc(GX_VA_NRM, GX_DIRECT);
+#ifdef __PSP__
+    if (psp_gx_direct_mode() != 0) {
+        u32 color = psp_gx_direct_color();
+        do {
+            PspDirectVertex *o;
+            s32 k;
+            n = *list++;
+            if (n < 0) {
+                n = -n;
+            }
+            o = psp_gx_direct_begin(n);
+            for (k = 0; k < n; k++) {
+                v = &verts[*list++];
+                if (o != NULL) {
+                    o[k].u = o[k].v = 0.0f; /* no texture coordinates, as decode_vertex leaves them */
+                    o[k].color = color;
+                    o[k].nx = v->normal.x, o[k].ny = v->normal.y, o[k].nz = v->normal.z;
+                    o[k].x = v->pos.x, o[k].y = v->pos.y, o[k].z = v->pos.z;
+                }
+                list += skip;
+            }
+            if (o != NULL) {
+                psp_gx_direct_end(n);
+            }
+        } while (--count != 0);
+        return;
+    }
+#endif
     do {
         n = *list++;
         if (n < 0) {
