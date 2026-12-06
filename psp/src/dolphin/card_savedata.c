@@ -125,3 +125,30 @@ int psp_card_save_write(const char *slot, const void *buf, u32 size, const char 
     }
     return rc;
 }
+
+/* A small save of the port's own (the network settings, say), apart from the
+ * card images: save_name under this game's name, holding DATA.BIN. */
+int psp_savedata_read(const char *save_name, void *buf, u32 buf_size, u32 *size) {
+    SceUtilitySavedataParam p;
+    int rc;
+    init_param(&p, PSP_UTILITY_SAVEDATA_AUTOLOAD, buf, buf_size, buf_size);
+    strncpy(p.saveName, save_name, sizeof(p.saveName) - 1);
+    rc = run(&p);
+    printf("savedata: load %s -> %08x\n", save_name, rc);
+    if (rc == 0) {
+        *size = p.dataSize;
+    }
+    return rc;
+}
+
+int psp_savedata_write(const char *save_name, const void *buf, u32 size, const char *title, const char *detail) {
+    SceUtilitySavedataParam p;
+    int rc;
+    init_param(&p, PSP_UTILITY_SAVEDATA_AUTOSAVE, (void *)buf, size, size);
+    strncpy(p.saveName, save_name, sizeof(p.saveName) - 1);
+    describe(&p, "", detail);
+    snprintf(p.sfoParam.savedataTitle, sizeof(p.sfoParam.savedataTitle), "%s", title);
+    rc = run(&p);
+    printf("savedata: save %s -> %08x\n", save_name, rc);
+    return rc;
+}

@@ -284,7 +284,7 @@ set_target_properties(pso PROPERTIES
 
 target_link_libraries(pso PRIVATE
     pspdebug pspdisplay pspge pspctrl pspmp3 pspsascore pspaudio pspgu pspgum psppower pspumd psprtc
-    pspnet pspnet_inet pspnet_apctl pspnet_resolver psputility
+    pspnet pspnet_inet pspnet_apctl pspnet_resolver pspwlan psputility
     m)
 
 create_pbp_file(

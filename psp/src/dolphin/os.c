@@ -18,8 +18,9 @@
  *
  * The large blocks the PSP build needs are kernel memory blocks from the user
  * partition, not the C library's heap, which keeps a fixed 2 MB for the C
- * library and small allocations (main.cpp). OSInit reserves them in order:
- * ARAM's budget (ar.c), the GE's vertex ring (gx.c), then the arena: the
+ * library and small allocations (main.cpp). OSInit first loads the network
+ * modules (network/net_platform.c), which take their own memory, then
+ * reserves the blocks in order: ARAM's budget (ar.c), the GE's vertex ring (gx.c), then the arena: the
  * GameCube's main memory the executable does not use, where the game puts its
  * frame buffers, GX FIFO and heaps. The arena gets what is free minus what the
  * kernel needs later (thread stacks, the codec modules sceUtilityLoadModule
@@ -29,20 +30,15 @@
 void __ARReserveMemory(void); /* ar.c */
 void __GXReserveMemory(void); /* gx.c */
 void psp_musyx_reserve_memory(void); /* audio/musyx_sas.c */
+void psp_net_boot(void);             /* network/net_platform.c */
 
 #define ARENA_ALIGN 32
 #define ARENA_MAX (48u << 20)
-/* Left to the kernel outside the arena: thread stacks and modules came to
- * under 450 KB; NET_RESERVE more for the Wi-Fi modules and sceNet's pool,
- * kept in offline play too, so both modes run with the same memory. */
-#if defined(PSO_PSP_TRACE) || defined(PSO_PSP_PROFILE)
-/* Traced and profiling builds run under PSPLink, which stays resident and
- * takes about as much: the reserve goes to the game so the menus still fit. */
-#define NET_RESERVE 0u
-#else
-#define NET_RESERVE (1536u << 10)
-#endif
-#define KERNEL_MARGIN ((640u << 10) + NET_RESERVE)
+/* Left to the kernel outside the arena: thread stacks and the modules loaded
+ * later came to under 450 KB. The network modules are loaded before the
+ * arena is sized (psp_net_boot), offline too, so both modes run with the
+ * same memory. */
+#define KERNEL_MARGIN (640u << 10)
 
 static void *arena_lo;
 static void *arena_hi;
@@ -70,6 +66,7 @@ static void init_arena(void) {
     if (arena_lo != NULL) {
         return;
     }
+    psp_net_boot();
     __ARReserveMemory();
     __GXReserveMemory();
     psp_musyx_reserve_memory();

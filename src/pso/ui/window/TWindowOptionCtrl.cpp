@@ -37,6 +37,11 @@
 #include "pso/ui/window/WindowLayout.h"
 #include "pso/system/SoundEffect.h"
 #include "pso/audio/SoundRequests.h"
+#ifdef __PSP__
+#include "psp_net.h"
+// The network sub-menu's DNS gateway entry: a state of run_task's past the game's own.
+#define PSP_OPTION_STATE_DNS_GATEWAY 28
+#endif
 
 // The class name opens .rodata, then the menu window positions in this order, ahead of the
 // strings of the functions.
@@ -370,6 +375,13 @@ void TWindowOptionCtrl::run_task() {
     case 27:
         flags |= 1;
         break;
+#ifdef __PSP__
+    case PSP_OPTION_STATE_DNS_GATEWAY:
+        // The system keyboard, over the game until it closes.
+        psp_net_edit_dns_gateway();
+        state = 16;
+        break;
+#endif
     }
 }
 
@@ -460,10 +472,19 @@ TWindowSnapShot *TWindowOptionCtrl::create_snap_shot_window() {
 
 TWindowMenu *TWindowOptionCtrl::create_sub_menu_window() {
     TWindowMenu *menu;
+#ifdef __PSP__
+    // The network setup entries start the GameCube's setup programs; the PSP
+    // sets up its connection in the system's dialog. Its own setting is the
+    // DNS gateway, which picks the server (psp/src/network/).
+    menu = create_window_menu_default(TWindowOptionCtrl::get_option_entry(207), 2);
+    menu->add_text_entry(get_localized_text_entry(15, 26), 6, 18);
+    menu->add_text_entry("DNS Gateway", 6, PSP_OPTION_STATE_DNS_GATEWAY);
+#else
     menu = create_window_menu_default(TWindowOptionCtrl::get_option_entry(207), 3);
     menu->add_text_entry(get_localized_text_entry(15, 26), 6, 18);
     menu->add_text_entry(get_localized_text_entry(15, 27), 6, 20);
     menu->add_text_entry(get_localized_text_entry(15, 28), 6, 21);
+#endif
     menu->update_layout_height(470.0f);
     menu->align_menu_entry_positions();
     return menu;

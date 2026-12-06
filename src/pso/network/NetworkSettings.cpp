@@ -13,6 +13,9 @@
 #include "pso/network/TLobby.h"
 #include "pso/system/SwitcherLaunch.h"
 #include "pso/player/PlayerDataLoad.h"
+#ifdef __PSP__
+#include "psp_net.h"
+#endif
 
 BOOL read_dial_prefix(char *dst) {
     if (get_network_config_outside_line_number(dst, 32) == 0) {
@@ -69,6 +72,23 @@ s32 load_network_info(void) {
         end = 2;
         break;
     }
+#ifdef __PSP__
+    // No settings file to look for: the PSP writes a DHCP broadband adapter
+    // connection in its place (psp/src/network/network_info.cpp).
+    (void)ids;
+    (void)res;
+    (void)extra;
+    (void)mem;
+    (void)id;
+    (void)running;
+    (void)state;
+    (void)sub;
+    (void)i;
+    if (psp_net_fill_network_info()) {
+        found = 1;
+        network_info_flags |= 1;
+    }
+#else
     for (i = start; i < end; i++) {
         id = ids.v[i];
         running = 1;
@@ -154,6 +174,7 @@ s32 load_network_info(void) {
             break;
         }
     }
+#endif
     check_card_lib_ready();
     load_player_data();
     if (found != 0) {

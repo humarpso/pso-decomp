@@ -359,6 +359,8 @@ void psp_check_texture_table(void); /* GinjaTextureTable.cpp */
 void psp_check_heap_guard(void);    /* SystemBootInit.cpp */
 #endif
 
+void psp_net_poll(void); /* network/avetcp.cpp */
+
 void GXCopyDisp(void *dest, GXBool clear) {
     (void)dest;
     psp_gx_flush_batch();
@@ -371,6 +373,7 @@ void GXCopyDisp(void *dest, GXBool clear) {
     }
     frames++;
     frame_report();
+    psp_net_poll(); /* the game's sockets: once a frame, on the game thread */
 #ifdef PSO_PSP_PROFILE
     psp_prof_frame();
 #endif
