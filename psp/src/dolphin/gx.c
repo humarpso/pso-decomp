@@ -194,6 +194,7 @@ static void flush_list(const char *why, int vertices_full) {
 void *psp_alloc_block(const char *name, u32 size, u32 align); /* os.c */
 void psp_scene_take_stats(u32 *drawn, u32 *unflagged, u32 *off_screen); /* TScene.cpp */
 void psp_ginja_take_stats(u32 *drawn, u32 *culled); /* GinjaMaterial.cpp */
+void psp_particle_take_stats(u32 *out); /* TParticleCtrl.cpp */
 
 /* Called by OSInit before the arena takes the free memory. */
 void __GXReserveMemory(void) {
@@ -334,6 +335,16 @@ static void frame_report(void) {
                 psp_ginja_take_stats(&drawn, &culled);
                 if (drawn + culled != 0) {
                     OSReport("perf: object nodes a frame: %u drawn, %u off screen\n", drawn / count, culled / count);
+                }
+            }
+            {
+                u32 p[7];
+                psp_particle_take_stats(p);
+                if (p[0] + p[6] != 0) {
+                    /* totals over the period: rare events (an explosion) stay visible */
+                    OSReport("perf: particles in %u frames: %u emitter runs (%u one-shot, %u of those empty), %u cut by "
+                             "distance, %u ballistic made, %u dropped (heap full), %u ballistic draws\n",
+                             count, p[0], p[1], p[2], p[3], p[4], p[5], p[6]);
                 }
             }
             total = worst = count = draws_total = prims_total = binds_total = 0;

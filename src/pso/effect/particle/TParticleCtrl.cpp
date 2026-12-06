@@ -1,5 +1,18 @@
 #ifdef __PSP__
 #include "psp_render_tuning.h"
+// Particle counts a frame, for the perf line (psp/src/dolphin/gx.c): emitters
+// run, one-shot ones, one-shots with nothing to emit, emissions the distance
+// cut zeroed, ballistic particles made, ones the heaps had no room for, and
+// ballistic particles drawn (ParticleBallistic.cpp).
+extern "C" u32 psp_particle_stats[7];
+u32 psp_particle_stats[7];
+extern "C" void psp_particle_take_stats(u32 *out) {
+    int i;
+    for (i = 0; i < 7; i++) {
+        out[i] = psp_particle_stats[i];
+        psp_particle_stats[i] = 0;
+    }
+}
 #endif
 #include "pso/system/BmlAccessors.h"
 #include "pso/effect/particle/TParticleCtrl.h"
@@ -311,6 +324,7 @@ void TParticleCtrl::run_task() {
 #ifdef __PSP__
             if (!(horizontal_distance_squared(&position, &camera_ctrl_instance->pos) <
                   PSP_PARTICLE_DISTANCE * PSP_PARTICLE_DISTANCE)) {
+                psp_particle_stats[3]++;
 #else
             if (!(horizontal_distance_squared(&position, &camera_ctrl_instance->pos) < 40000.0f)) {
 #endif
@@ -318,6 +332,15 @@ void TParticleCtrl::run_task() {
             }
         }
     }
+#ifdef __PSP__
+    psp_particle_stats[0]++;
+    if (oneshot == 1) {
+        psp_particle_stats[1]++;
+        if (emit_count < 1.0f) {
+            psp_particle_stats[2]++;
+        }
+    }
+#endif
     step = 1.0f;
     while (emit_count >= step) {
         emit_count -= step;
@@ -325,6 +348,9 @@ void TParticleCtrl::run_task() {
         if (kind == 0) {
             TParticle *q = create_ballistic_particle(
                 emitter_entry, &position, &direction, particle_parent, emit_flags, owner_id);
+#ifdef __PSP__
+            psp_particle_stats[q != NULL ? 4 : 5]++;
+#endif
             if (q != NULL) {
                 q->set_draw_scale(scale_x, scale_y);
                 if (emit_flags & 0x100) {

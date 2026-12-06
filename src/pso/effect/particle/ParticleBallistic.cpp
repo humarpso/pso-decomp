@@ -217,12 +217,18 @@ void TParticleBallistic::run_task() {
 }
 #pragma pop
 
+#ifdef __PSP__
+extern "C" u32 psp_particle_stats[7]; // TParticleCtrl.cpp
+#endif
 void TParticleBallistic::render() {
     u16 draw_flags;
     int id;
     if (!all_parents_unqueued_for_destruction()) {
         return;
     }
+#ifdef __PSP__
+    psp_particle_stats[6]++;
+#endif
     if (param->flags & 4) {
         Vec end;
         Vec start;
