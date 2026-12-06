@@ -208,11 +208,77 @@ s16 *ChunkStripGrid::get_strips() {
     return polygons + (materialWords + 3);
 }
 
+#ifdef __PSP__
+#include "psp_gx_direct.h"
+// The trail mesh (grid2_jimen, as load_resources leaves it: high-resolution
+// texture coordinates from dragon_trail_uvs) as one GE block, built once:
+// the mounds (TObjBoss1MokoHill_Solo, dozens at once) draw it with their
+// translation and a texture scroll instead of the CPU's strips. The lead
+// mound keeps the chunk path: its raised vertices bob.
+void *psp_mound_block;
+
+static void psp_build_mound_block(void) {
+    NJS_CNK_MODEL *trail;
+    const f32 *vtx;
+    const s16 *p;
+    const TrailUV *uv;
+    PspStripVertex *verts;
+    PspStripVertex *o;
+    u16 *counts;
+    s32 strips, skip, total, i, j, n;
+    if (psp_mound_block != NULL || dragon_trail_strips == NULL || dragon_trail_uvs == NULL) {
+        return;
+    }
+    trail = dragon_ground_resource->models[3].model->chunk_model;
+    vtx = (const f32 *)trail->vertex_list + 2;
+    p = dragon_trail_strips;
+    strips = p[2] & 0x3FFF;
+    skip = (p[2] >> 14) & 3;
+    p += 3;
+    total = 0;
+    {
+        const s16 *q = p;
+        for (i = 0; i < strips; i++) {
+            n = *q++;
+            if (n < 0) {
+                n = -n;
+            }
+            total += n;
+            q += n * (3 + skip);
+        }
+    }
+    verts = new PspStripVertex[total];
+    counts = new u16[strips];
+    o = verts;
+    uv = dragon_trail_uvs;
+    for (i = 0; i < strips; i++) {
+        n = *p++;
+        if (n < 0) {
+            n = -n;
+        }
+        counts[i] = (u16)n;
+        for (j = 0; j < n; j++, o++, uv++) {
+            const f32 *src = vtx + (u32)p[0] * 6;
+            // the chunk path's GX_S16 coordinates, 12 fraction bits (UVH)
+            o->u = uv->u * (1.0f / 4096.0f);
+            o->v = uv->v * (1.0f / 4096.0f);
+            o->x = src[0], o->y = src[1], o->z = src[2];
+            o->nx = src[3], o->ny = src[4], o->nz = src[5];
+            p += 3 + skip;
+        }
+    }
+    psp_mound_block = psp_gx_strip_block_create(verts, counts, strips, 12);
+    delete[] counts;
+    delete[] verts;
+}
+#endif
+
 #pragma push
 #pragma opt_propagation off
 // Builds the dragon arena's run-time meshes: an 11 x 11 grid and a 5 x 5 grid shaped by
 // apply_default_velocity_scale, an 11-wide single strip, the trail model's uv table and the list of
 // its raised vertices (role inferred from the body; free_resources releases all of them).
+
 void TObjBoss1MokoHill_SoloM::load_resources() {
     f32 x;
     f32 small_x;
@@ -367,6 +433,9 @@ void TObjBoss1MokoHill_SoloM::load_resources() {
         if (vtx[1] > 15.0f) dragon_trail_raised_count++;
     }
     dragon_trail_raised_vertices = new TrailRaisedVertex[dragon_trail_raised_count];
+#ifdef __PSP__
+    psp_build_mound_block();
+#endif
     e = dragon_trail_raised_vertices;
     vtx = vstart;
     for (entry_index = 0; entry_index < vertex_count; vtx += 6, entry_index++) {

@@ -32,6 +32,7 @@
 #include "psp_profile.h"
 #include <math.h>
 #include <string.h>
+#include <malloc.h>
 
 #include <pspgu.h>
 #include <psputils.h>
@@ -1438,6 +1439,79 @@ void psp_gx_call_ge_list_skinned(void *block, const f32 (*const *bones)[4]) {
         sceGuBoneMatrix((unsigned)i, &b);
     }
     call_ge_list(h);
+}
+
+/* Static strip blocks (psp_gx_direct.h): a PspGeList header, the scroll pair
+ * in its spare bytes, then the GE commands (absolute addresses: the block
+ * never moves) and the vertices. */
+#define STRIP_BLOCK_HEADER 64
+#define STRIP_BLOCK_PAIR 48
+#define STRIP_BLOCK_VTYPE (GU_TEXTURE_32BITF | GU_NORMAL_32BITF | GU_VERTEX_32BITF | GU_TRANSFORM_3D)
+
+void *psp_gx_strip_block_create(const PspStripVertex *verts, const u16 *counts, int strips, int uv_frac) {
+    u32 total = 0, words, list_bytes, size;
+    u8 *block;
+    u32 *cmd;
+    PspStripVertex *out;
+    PspGeList *h;
+    uaddr va;
+    int i;
+    for (i = 0; i < strips; i++) {
+        total += counts[i];
+    }
+    if (strips <= 0 || total == 0) {
+        return NULL;
+    }
+    words = 3 + (u32)strips + 1; /* VTYPE, BASE, VADDR, PRIMs, RET */
+    list_bytes = (words * 4 + 15) & ~15u;
+    size = STRIP_BLOCK_HEADER + list_bytes + total * sizeof(PspStripVertex);
+    block = (u8 *)memalign(64, size);
+    if (block == NULL) {
+        return NULL;
+    }
+    memset(block, 0, STRIP_BLOCK_HEADER + list_bytes);
+    h = (PspGeList *)block;
+    h->magic = PSP_GE_LIST_MAGIC;
+    h->list_offset = STRIP_BLOCK_HEADER;
+    h->size = size;
+    h->flags = GE_LIST_NORMAL | GE_LIST_TEXTURE | GE_LIST_TEXTURE_FLOAT;
+    h->uv_frac = (u8)uv_frac;
+    h->flushed = 0;
+    h->scroll_pair = STRIP_BLOCK_PAIR;
+    out = (PspStripVertex *)(block + STRIP_BLOCK_HEADER + list_bytes);
+    memcpy(out, verts, total * sizeof(PspStripVertex));
+    va = (uaddr)out;
+    cmd = (u32 *)(block + STRIP_BLOCK_HEADER);
+    *cmd++ = (0x12u << 24) | STRIP_BLOCK_VTYPE;
+    *cmd++ = (0x10u << 24) | (((u32)va >> 8) & 0x0F0000u);
+    *cmd++ = (0x01u << 24) | ((u32)va & 0xFFFFFFu);
+    for (i = 0; i < strips; i++) {
+        *cmd++ = (0x04u << 24) | ((u32)GU_TRIANGLE_STRIP << 16) | counts[i]; /* VADDR moves on by itself */
+    }
+    *cmd++ = 0x0Bu << 24;
+    return block;
+}
+
+void psp_gx_strip_block_draw(void *block, const f32 (*mv)[4], s16 scroll_u, s16 scroll_v) {
+    PspGeList *h = (PspGeList *)block;
+    f32 saved_pos[3][4], saved_nrm[3][4];
+    u32 id = (u32)current_mtx * 3;
+    s16 *pair;
+    if (h == NULL) {
+        return;
+    }
+    pair = (s16 *)((u8 *)h + STRIP_BLOCK_PAIR);
+    pair[0] = scroll_u;
+    pair[1] = scroll_v;
+    /* the current matrix slot (the chunk drawing's identity) takes mv for
+     * the draw, then gets its matrices back */
+    memcpy(saved_pos, pos_mtx[current_mtx], sizeof(saved_pos));
+    memcpy(saved_nrm, nrm_mtx[current_mtx], sizeof(saved_nrm));
+    GXLoadPosMtxImm((f32(*)[4])mv, id);
+    GXLoadNrmMtxImm((f32(*)[4])mv, id);
+    call_ge_list(h);
+    GXLoadPosMtxImm(saved_pos, id);
+    GXLoadNrmMtxImm(saved_nrm, id);
 }
 
 void GXCallDisplayList(void *list, u32 nbytes) {

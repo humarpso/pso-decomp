@@ -118,7 +118,10 @@ void TObjBoss1Floor::load_resources() {}
 
 #ifdef __PSP__
 #include "psp_render_tuning.h"
+#include "psp_gx_direct.h"
 #include "pso/render/DebugFont.h"
+extern void *psp_mound_block;    // TObjBoss1MokoHill.cpp
+extern s16 *dragon_trail_strips; // TObjBoss1MokoHill.cpp
 // Whether a model drawn at `world` (before its own transforms) can be on
 // screen: its chunk model's bounding sphere, widened by the centre's offset so
 // any rotation stays inside. The GameCube draws these without a test; the
@@ -146,9 +149,21 @@ void TObjBoss1MokoHill_Solo::render() {
     }
 #endif
     set_texture_list(dragon_common_texture_list);
+#ifdef __PSP__
+    // The trail mesh's GE block draws with this mound's scroll (what
+    // update_dragon_trail_uvs writes into the list for the CPU's strips).
+    if (psp_mound_block == NULL) {
+        update_dragon_trail_uvs(&position);
+    }
+#else
     update_dragon_trail_uvs(&position);
+#endif
     push_matrix();
     translate_matrix(0, position.x, height, position.z);
+#ifdef __PSP__
+    psp_chunk_set_strip_override(dragon_trail_strips, psp_mound_block, (s16)(1024.0f * (0.0125f * position.x)),
+                                 (s16)(1024.0f * (-0.0125f * position.z)));
+#endif
     if (v2_mode != 0) {
         saved_model_render_flags = model_render_flags;
         saved_chunk_polygon_flags_and_mask = chunk_polygon_flags_and_mask;
@@ -162,5 +177,8 @@ void TObjBoss1MokoHill_Solo::render() {
     } else {
         draw_chunk_object(dragon_ground_resource->models[3].model);
     }
+#ifdef __PSP__
+    psp_chunk_set_strip_override(NULL, NULL, 0, 0);
+#endif
     pop_matrix();
 }

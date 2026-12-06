@@ -41,9 +41,11 @@
 #ifdef __PSP__
 #include "psp_chunk_skin.h"
 #include "psp_gx_direct.h"
-// Strip chunks of converted weighted models draw from their GE blocks.
+// Strip chunks of converted weighted models draw from their GE blocks, and a
+// strip a caller set an override for from that (psp_chunk_set_strip_override).
 #define CHUNK_STRIP_DRAW(textured, call) \
-    if (!psp_chunk_draw_skinned(psp_skin_map, psp_strip_chunk, vertex_buffer, textured)) call
+    if (!psp_chunk_draw_override(psp_strip_chunk, textured) && \
+        !psp_chunk_draw_skinned(psp_skin_map, psp_strip_chunk, vertex_buffer, textured)) call
 #else
 #define CHUNK_STRIP_DRAW(textured, call) call
 #endif
@@ -646,6 +648,45 @@ void set_chunk_blend_depth_mode(s32 header, s32 textured) {
         GXSetZMode(GX_TRUE, GX_LEQUAL, GX_FALSE);
     }
 }
+
+#ifdef __PSP__
+static const s16 *psp_override_chunk;
+static void *psp_override_block;
+static s16 psp_override_scroll[2];
+
+extern "C" void psp_chunk_set_strip_override(const s16 *chunk, void *block, s16 scroll_u, s16 scroll_v) {
+    psp_override_chunk = block != NULL ? chunk : NULL;
+    psp_override_block = block;
+    psp_override_scroll[0] = scroll_u;
+    psp_override_scroll[1] = scroll_v;
+}
+
+// The override's strip: drawn from its block under the node's matrix (the
+// current one: the vertex list's is popped), with the textured strips' own
+// skip rules (draw_chunk_textured_strips).
+static s32 psp_chunk_draw_override(const s16 *chunk, s32 textured) {
+    s32 draw = 1;
+    if (psp_override_chunk == NULL || chunk != psp_override_chunk) {
+        return 0;
+    }
+    if (textured) {
+        if (chunk_render_flags != 0) {
+            if (chunk_render_flags & 1) {
+                if (chunk_render_flags & 0x200) {
+                    draw = 0;
+                }
+            } else if ((chunk_render_flags & 2) && (chunk_render_flags & 0x400)) {
+                draw = 0;
+            }
+        }
+        clear_chunk_strip_blend_flags();
+    }
+    if (draw) {
+        psp_gx_strip_block_draw(psp_override_block, *current_matrix, psp_override_scroll[0], psp_override_scroll[1]);
+    }
+    return 1;
+}
+#endif
 
 #pragma push
 #pragma bool off
