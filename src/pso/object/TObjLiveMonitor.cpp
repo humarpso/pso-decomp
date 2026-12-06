@@ -288,6 +288,15 @@ void TObjLiveCameraCtrl::load_view_texture() {
     }
 }
 
+// Whether the monitors can show the live camera and the frame capture: not in
+// split screen, and never on the PSP, which makes neither (CameraCapture.cpp);
+// the monitors then cycle their own screens, as in split screen.
+#ifdef __PSP__
+static inline s32 live_monitor_has_captures() {
+    return 0;
+}
+#endif
+
 void TObjLiveMonitor::load_resources() {  }
 
 void TObjLiveMonitor::free_resources() {  }
@@ -332,6 +341,11 @@ void TObjLiveMonitor::run_task() { choose_next_screen(); }
 
 void TObjLiveMonitor::render() {
     TObjLiveCameraCtrl *camera = TObjLiveCameraCtrl::get_instance(0);
+#ifdef __PSP__
+    if (!live_monitor_has_captures()) {
+        render_live_monitor_screen();
+    } else
+#endif
     if (camera != NULL && camera->is_enabled()) {
         camera->load_view_texture();
     } else if (!is_split_screen()) {
@@ -350,7 +364,11 @@ void TObjLiveMonitor::choose_next_screen() {
     f32 r;
     if (this->screen_timer >= 0) {
         if (--this->screen_timer <= 0) {
+#ifdef __PSP__
+            if (!live_monitor_has_captures()) {
+#else
             if (is_split_screen()) {
+#endif
                 this->screen = (u32)(3.0f * ((1.0f / 32768.0f) * (f32)rand()) + 1.0f);
             } else {
                 this->screen = (u32)(5.0f * ((1.0f / 32768.0f) * (f32)rand()));

@@ -714,6 +714,12 @@ void TCameraCapturePass::render() {
 void init_camera_render_target() {
     GinjaRenderTarget *target;
     camera_render_target_singleton = NULL;
+#ifdef __PSP__
+    // The live camera's picture is a second render of the scene copied into
+    // this target (GXCopyTex), which the PSP does not do: no target, and the
+    // monitors show their own screens (TObjLiveMonitor.cpp).
+    return;
+#endif
     if (get_current_floor_area() == AREA_GOL_DRAGON) {
         target = static_cast<GinjaRenderTarget *>(::operator new(sizeof(GinjaRenderTarget)));
         camera_render_target_singleton = target;
@@ -746,6 +752,9 @@ TLiveCameraView::~TLiveCameraView() {}
 #pragma push
 #pragma opt_common_subs off
 void TLiveCameraView::render_shadows() {
+#ifdef __PSP__
+    return; // a whole second scene render for a copy the PSP never makes (init_camera_render_target)
+#endif
     if (!is_split_screen()) {
         TCameraCtrl::restore_full_screen_view();
         GXSetViewport(0.0f, 0.0f, 640.0f, 480.0f, 0.0f, 1.0f);
