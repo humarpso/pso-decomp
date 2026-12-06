@@ -1147,6 +1147,13 @@ void TBoss5Gryphon::spawn_lightning_effect() {
 #pragma pop
 void TBoss5Gryphon::spawn_attack_effect(const Vec *pos) {
     TParticleCtrl *particle;
+#ifdef __PSP__
+    // Bouncing rock debris (particles carrying Ginja rock models, a few
+    // hundred draws when the boss lands on the floor): only for show, and a
+    // large share of the frame on the PSP. The floor stones still break.
+    (void)pos;
+    return;
+#endif
 
     particle = spawn_particle_effect_with_flags(pos, 528, 0x40);
     if (particle != 0) {
@@ -1156,6 +1163,10 @@ void TBoss5Gryphon::spawn_attack_effect(const Vec *pos) {
 
 void TBoss5Gryphon::spawn_switch_attack(const Vec *pos) {
     TParticleCtrl *particle;
+#ifdef __PSP__
+    (void)pos;
+    return; // the same debris (spawn_attack_effect)
+#endif
 
     particle = spawn_particle_effect_with_flags(pos, 529, 0x40);
     if (particle != 0) {
