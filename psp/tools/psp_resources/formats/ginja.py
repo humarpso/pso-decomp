@@ -477,6 +477,11 @@ class GinjaConverter:
         self.all_converted = True
         self.vcd, self.formats = 0, dict(DEFAULT_FORMATS)
         self.done_models: set[int] = set()
+        # Model -> the radius its bounding sphere (model + 0x14: centre, radius)
+        # needs to hold every vertex its records draw, where the exported one
+        # falls short (by up to a third, in De Rol Le's tunnel): the PSP culls
+        # nodes by it (GinjaMaterial.cpp), so it must cover the model.
+        self.radius_fix: dict[int, float] = {}
 
     def convert_tree(self, root: int) -> None:
         b = self.b
@@ -496,6 +501,8 @@ class GinjaConverter:
         b.swap32(model, 4)
         b.swap16(model + 16, 2)
         b.swap32(model + 20, 4)
+        centre, radius = struct.unpack_from(">3f", b.orig, model + 20), struct.unpack_from(">f", b.orig, model + 32)[0]
+        reach, whole = 0.0, True
         arrays = {}
         a = varrays
         while a is not None and b.valid(a, 16):
@@ -534,6 +541,12 @@ class GinjaConverter:
                         raise Unsupported("display list out of the body")
                     dec = Decoder(b.orig, arrays, self.vcd, self.formats)
                     prims = dec.primitives(b.orig[dl:dl + dsize])
+                    for _, verts in prims:
+                        for v in verts:
+                            p = v[ATTR_POS]
+                            d = (p[0] - centre[0]) ** 2 + (p[1] - centre[1]) ** 2 + (p[2] - centre[2]) ** 2
+                            if d > reach:
+                                reach = d
                     frac = self.formats.get(ATTR_TEX0, ("st", "s16", 8))[2]
                     self.blocks.append((rec, varrays, build_block(prims, frac)))
                     self.dead.append((dl, dl + dsize))
@@ -542,8 +555,15 @@ class GinjaConverter:
                         stats["converted"] = stats.get("converted", 0) + 1
                 except (Unsupported, struct.error, KeyError, IndexError) as e:
                     self.all_converted = False
+                    whole = False
                     if stats is not None:
                         stats.setdefault("kept", []).append(str(e))
+        reach = math.sqrt(reach)
+        if not whole:
+            # Not every vertex was seen: a sphere no cull can fail (drawn always).
+            self.radius_fix[model] = 1.0e6
+        elif reach > radius:
+            self.radius_fix[model] = reach * 1.001 + 0.01
 
     def finish(self):
         b, blocks, tex_entry, all_converted = self.b, self.blocks, self.tex_entry, self.all_converted
@@ -606,6 +626,8 @@ class GinjaConverter:
         else:
             moved = lambda off: off  # noqa: E731
 
+        for model, r in self.radius_fix.items():
+            struct.pack_into("<f", out, moved(model) + 32, r)
         for rec, varrays, block in blocks:
             _align(out, 16)
             at = len(out)

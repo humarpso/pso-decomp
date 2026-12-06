@@ -152,7 +152,7 @@ def _convert_encrypted_rel(name: str, data: bytes) -> bytes:
     return encrypt(converted, seed)
 
 
-@converter("encrypted-rel", ["*.cpt", "ChatSensor.prs", "ws_data_*.bin"], version=3)
+@converter("encrypted-rel", ["*.cpt", "ChatSensor.prs", "ws_data_*.bin"], version=4)
 def encrypted_rel(rel_path: str, data: bytes):
     """Encrypted, compressed REL data files."""
     try:

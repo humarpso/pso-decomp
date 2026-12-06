@@ -193,6 +193,7 @@ static void flush_list(const char *why, int vertices_full) {
 
 void *psp_alloc_block(const char *name, u32 size, u32 align); /* os.c */
 void psp_scene_take_stats(u32 *drawn, u32 *unflagged, u32 *off_screen); /* TScene.cpp */
+void psp_ginja_take_stats(u32 *drawn, u32 *culled); /* GinjaMaterial.cpp */
 
 /* Called by OSInit before the arena takes the free memory. */
 void __GXReserveMemory(void) {
@@ -326,6 +327,13 @@ static void frame_report(void) {
                 if (drawn + unflagged + off_screen != 0) {
                     OSReport("perf: map objects a frame: %u drawn, %u skipped by the cull pass, %u off screen\n",
                              drawn / count, unflagged / count, off_screen / count);
+                }
+            }
+            {
+                u32 drawn, culled;
+                psp_ginja_take_stats(&drawn, &culled);
+                if (drawn + culled != 0) {
+                    OSReport("perf: object nodes a frame: %u drawn, %u off screen\n", drawn / count, culled / count);
                 }
             }
             total = worst = count = draws_total = prims_total = binds_total = 0;

@@ -21,6 +21,9 @@
 #include "pso/render/model_render_state.h"
 #include "pso/render/GinjaView.h"
 #include "pso/system/ArrayCount.h"
+#ifdef __PSP__
+#include "psp_render_tuning.h"
+#endif
 
 #pragma scheduling off
 typedef void (*GinjaPreCallback)(s32 first);
@@ -65,7 +68,50 @@ void draw_ginja_object(NJS_OBJECT *child) {
     }
 }
 
+#ifdef __PSP__
+// Ginja nodes of static trees (draw_ginja_object) a frame: drawn, and off
+// screen, for the perf line (psp/src/dolphin/gx.c).
+static u32 psp_ginja_nodes_drawn, psp_ginja_nodes_culled;
+extern "C" void psp_ginja_take_stats(u32 *drawn, u32 *culled) {
+    *drawn = psp_ginja_nodes_drawn;
+    *culled = psp_ginja_nodes_culled;
+    psp_ginja_nodes_drawn = psp_ginja_nodes_culled = 0;
+}
+
+// Whether a node's model can be on screen: a Ginja model's header is followed
+// by its model-space bounding sphere (as SceneModel lays it out), here under
+// the current matrix (the view and the node's placement), its radius grown by
+// the matrix's largest axis scale. The GameCube draws every node and lets the
+// hardware clip; the PSP pays for each draw (De Rol Le's tunnel: 30 to 80
+// pieces a segment, most behind or beside the camera). No radius: drawn.
+static int psp_ginja_model_on_screen(const void *model) {
+    const f32 *c = reinterpret_cast<const f32 *>(static_cast<const u8 *>(model) + sizeof(GinjaModel));
+    const GC_Mtx &m = *current_matrix;
+    f32 v[3];
+    f32 s = 0.0f;
+    s32 k;
+    if (!(c[3] > 0.0f)) {
+        return 1;
+    }
+    for (k = 0; k < 3; k++) {
+        f32 l = m[0][k] * m[0][k] + m[1][k] * m[1][k] + m[2][k] * m[2][k];
+        if (l > s) {
+            s = l;
+        }
+        v[k] = m[k][0] * c[0] + m[k][1] * c[1] + m[k][2] * c[2] + m[k][3];
+    }
+    return psp_gx_sphere_on_screen(v, c[3] * __builtin_sqrtf(s));
+}
+#endif
+
 s32 queue_model_draw_current_matrix(void *model) {
+#ifdef __PSP__
+    if (!psp_ginja_model_on_screen(model)) {
+        psp_ginja_nodes_culled++;
+        return 1;
+    }
+    psp_ginja_nodes_drawn++;
+#endif
     queue_model_draw_matrix(model, *current_matrix);
     return 1;
 }
