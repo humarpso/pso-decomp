@@ -226,9 +226,26 @@ void TAdMultiChgGameModeGC::open_sn_ak_pass_confirm_scene() {
     game_mode_scene_change_state = 1;
 }
 void TAdMultiChgGameModeGC::open_lic_agreement_scene() {
+#ifdef __PSP__
+    // No Hunter's License notice (TAdLicAgreementGC): it sends players to a
+    // site that is gone, and the fan servers need no license. Its choices
+    // are taken for the player: on the way online (from the character or
+    // story selection) "Agree", which goes on to TAdEp3Exist; backing out of
+    // a later screen, the notice's cancel, back to the character selection.
+    switch (multi_chg_game_mode_state) {
+    case 4: // TAdStorySelectGC
+    case 6: // TAdSinglePlyChrSelectGC
+        TAdMultiChgGameModeGC::open_ep3_exist_scene();
+        break;
+    default:
+        TAdMultiChgGameModeGC::open_single_ply_chr_select_scene();
+        break;
+    }
+#else
     TAdMultiChgGameModeGC::sync_mode_state();
     multi_chg_game_mode_state = 17;
     game_mode_scene_change_state = 1;
+#endif
 }
 
 void TAdMultiChgGameModeGC::open_enter_password_scene() {
