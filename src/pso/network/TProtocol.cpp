@@ -18,6 +18,9 @@
 #include "pso/system/memory.h"
 #include "pso/ui/city/THunterGuildSeqOnlineTask.h"
 #include "pso/system/ArrayCount.h"
+#ifdef __PSP__
+#include <dolphin/os.h>
+#endif
 
 LAYOUT_ASSERT(TradeResultCallbackOffset, offsetof(TProtocol, m_recv_handlers.handle_D4_trade_result_packet) == 0xBC9C);
 LAYOUT_ASSERT(TradeAdvanceCallbackOffset, offsetof(TProtocol, m_recv_handlers.handle_D1_advance_trade_state_packet) == 0xBCA0);
@@ -368,6 +371,25 @@ void TProtocol::handle_cmd_9B(packet &pkt) {
         strncpy(tmp2.serial_number2, m_serial_number, sizeof(tmp2.serial_number2));
         strncpy(tmp2.access_key2, m_access_key, sizeof(tmp2.access_key2));
         strncpy(tmp2.password, m_password, sizeof(tmp2.password));
+#ifdef __PSP__
+        {
+            // The account check's shape, never its contents: servers read the
+            // serial number as 8 hex digits.
+            size_t n = strnlen(tmp2.serial_number, sizeof(tmp2.serial_number));
+            size_t i;
+            int hex = n == 8;
+            for (i = 0; i < n; i++) {
+                char c = tmp2.serial_number[i];
+                hex &= (c >= '0' && c <= '9') || (c >= 'A' && c <= 'F') || (c >= 'a' && c <= 'f');
+            }
+            OSReport("net: DB serial %u chars (%s), access key %u, serial2 %u, access key2 %u, password %u\n",
+                     (unsigned)n, hex ? "8 hex digits" : "NOT 8 hex digits",
+                     (unsigned)strnlen(tmp2.access_key, sizeof(tmp2.access_key)),
+                     (unsigned)strnlen(tmp2.serial_number2, sizeof(tmp2.serial_number2)),
+                     (unsigned)strnlen(tmp2.access_key2, sizeof(tmp2.access_key2)),
+                     (unsigned)strnlen(tmp2.password, sizeof(tmp2.password)));
+        }
+#endif
         tmp2.bswap();
         send(as(u8 *, &tmp2), sizeof(tmp2));
     } else {
@@ -1637,6 +1659,11 @@ void TProtocol::recv_error(packet &pkt) {
 };
 
 int TProtocol::handle_command(union packet *pkt) {
+#ifdef __PSP__
+	// The network log: each command the server sends (decrypted).
+	OSReport("net: recv %02X flag %02X size %04X\n", pkt->pkt.header.command, pkt->pkt.header.flags,
+	         to_be_uint16_t(pkt->pkt.header.size));
+#endif
 	static const command_handler_entry handlers[] = {
 		{ 0x01, &TProtocol::recv_error },
 		{ 0x03, &TProtocol::recv_regist },
@@ -1763,6 +1790,10 @@ void TProtocol::parse_packet() {
 }
 
 short TProtocol::send(u8 *data, size_t size) {
+#ifdef __PSP__
+	// The network log: each command the game sends (before encryption).
+	OSReport("net: send %02X flag %02X size %04X\n", data[0], data[1], data[2] | data[3] << 8);
+#endif
 	const short ret = TTcpSocket::send(data, size);
 	return ret;
 }
