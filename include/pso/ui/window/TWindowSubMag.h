@@ -37,6 +37,10 @@ struct TWindowSubMag : public TObject {
     TWindowLoadItemTexture *slotwin;
     TWindowSubMagPhoton *photon;
     TWindowMessage *message;
+#ifdef __PSP__
+    // Diagnostics (TWindowSubMag.cpp): list2 as run_task last left it.
+    TWindowMenuIconLine *psp_list2_shadow;
+#endif
 
     static const char *class_name;
     void update_mag_help();
