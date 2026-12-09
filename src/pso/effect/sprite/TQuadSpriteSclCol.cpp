@@ -12,11 +12,6 @@
 #include "pso/ui/window/ScreenQuadDraw.h"
 #include "pso/system/MatrixStack.h"
 
-#ifdef __PSP__
-#include <dolphin/os.h>
-#include "pso/render/GinjaDrawUtil.h"
-#include "pso/render/GinjaTexture.h"
-#endif
 #pragma push
 #pragma fp_contract on
 void TQuadSpriteSclCol::render() {
@@ -53,25 +48,6 @@ void TQuadSpriteSclCol::render() {
     begin_effect_render();
     begin_screen_draw(1);
     set_texture_list(definition->texlist);
-#ifdef __PSP__
-    {
-        // Diagnostics (telepipe beams drawn without their texture): what the
-        // list holds at the beam texture's index, once.
-        static int described;
-        if (definition->texture == 24 && !described) {
-            NJS_TEXLIST *list = (NJS_TEXLIST *)definition->texlist;
-            described = 1;
-            OSReport("sclcol: list %p (%d entries), bad %d\n", (void *)list, list != NULL ? (int)list->nbTexture : -1,
-                     psp_bad_list_texture(list, 24));
-            if (!psp_bad_list_texture(list, 24)) {
-                GinjaSurfaceState *surface = list->textures[24].texture->surface;
-                OSReport("sclcol: tex 24 id %u format %u %ux%u flags %08x pixels %p\n", (unsigned)surface->id,
-                         (unsigned)surface->header.format, (unsigned)surface->header.width,
-                         (unsigned)surface->header.height, (unsigned)surface->header.flags, surface->header.pixels);
-            }
-        }
-    }
-#endif
     set_draw_texture_and_color(definition->texture, definition->color);
     one = -1.0f;
     for (i = 0; i < definition->uv_count; i++) {
@@ -113,17 +89,6 @@ void TQuadSpriteSclCol::render() {
                 h *= definition->height;
                 w *= n->scale_x;
                 h *= n->scale_y;
-#ifdef __PSP__
-                {
-                    // Diagnostics (telepipe beams, texture 24 of effect_nt.gvm, drawn too wide).
-                    static u32 logged;
-                    if (definition->texture == 24 && (logged++ < 24 || logged % 600 == 0)) {
-                        OSReport("sclcol: tex 24 at %.1f,%.1f half size %.2f x %.2f (sh %.2f sw %.2f d %.4f, proj width %.3f, "
-                                 "node scale %.3f x %.3f)\n",
-                                 x, y, w, h, sh, sw, d, screen_projection.width, n->scale_x, n->scale_y);
-                    }
-                }
-#endif
                 q.x0 = x - w;
                 q.x1 = x + w;
                 q.y0 = y - h;
