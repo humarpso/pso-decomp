@@ -14,6 +14,8 @@
 
 #ifdef __PSP__
 #include <dolphin/os.h>
+#include "pso/render/GinjaDrawUtil.h"
+#include "pso/render/GinjaTexture.h"
 #endif
 #pragma push
 #pragma fp_contract on
@@ -51,6 +53,25 @@ void TQuadSpriteSclCol::render() {
     begin_effect_render();
     begin_screen_draw(1);
     set_texture_list(definition->texlist);
+#ifdef __PSP__
+    {
+        // Diagnostics (telepipe beams drawn without their texture): what the
+        // list holds at the beam texture's index, once.
+        static int described;
+        if (definition->texture == 24 && !described) {
+            NJS_TEXLIST *list = (NJS_TEXLIST *)definition->texlist;
+            described = 1;
+            OSReport("sclcol: list %p (%d entries), bad %d\n", (void *)list, list != NULL ? (int)list->nbTexture : -1,
+                     psp_bad_list_texture(list, 24));
+            if (!psp_bad_list_texture(list, 24)) {
+                GinjaSurfaceState *surface = list->textures[24].texture->surface;
+                OSReport("sclcol: tex 24 id %u format %u %ux%u flags %08x pixels %p\n", (unsigned)surface->id,
+                         (unsigned)surface->header.format, (unsigned)surface->header.width,
+                         (unsigned)surface->header.height, (unsigned)surface->header.flags, surface->header.pixels);
+            }
+        }
+    }
+#endif
     set_draw_texture_and_color(definition->texture, definition->color);
     one = -1.0f;
     for (i = 0; i < definition->uv_count; i++) {
