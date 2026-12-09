@@ -414,6 +414,14 @@ TTelepipeEffect::TTelepipeEffect(Vec *at, u32 id, TObject *parent) : TObject(par
   }
   VecCopy(&v2, &pos);
   v2.y += 15.0f;
+#ifdef __PSP__
+  // No marker: it is a pure distortion quad, which the PSP does not draw, so
+  // it retires itself at once (TTelepipeMarker::run_task) while this effect
+  // would go on calling show() on it; that wrote 1 into freed memory (the
+  // heap's free list, or whatever was allocated there next).
+  (void)v2;
+  marker = 0;
+#else
   if (!is_split_screen())
   {
     marker = new TTelepipeMarker(&v2, 0x1F, 4, tl_particlemodel, 0, 0, 1.9f, 1.9f);
@@ -422,6 +430,7 @@ TTelepipeEffect::TTelepipeEffect(Vec *at, u32 id, TObject *parent) : TObject(par
   {
     marker = 0;
   }
+#endif
 }
 #pragma pop
 

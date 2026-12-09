@@ -16,10 +16,6 @@
 #include "pso/ui/window/TWindowMenuIconLine.h"
 #include "pso/ui/window/TWindowSubMagPhoton.h"
 #include "pso/ui/window/TWindowSubMag.h"
-#ifdef __PSP__
-#include <dolphin/os.h>
-#include "pso/player/LocalClientId.h"
-#endif
 #include "pso/item/TItemData.h"
 #include "pso/item/mag/TItemMag.h"
 #include "pso/network/TLobby.h"
@@ -102,12 +98,6 @@ TWindowSubMag::TWindowSubMag(TWindowMainMenu *parent, s32 client) : TObject(pare
     displayed_item = -1;
     state = 0;
     timer = 0;
-#ifdef __PSP__
-    // Diagnostics: something stores 1 in list2 (a crash closing it, found
-    // 2026-12-09). A write breakpoint on &list2 catches the culprit.
-    psp_list2_shadow = NULL;
-    OSReport("mag window: %p, list2 at %p\n", (void *)this, (void *)&list2);
-#endif
 }
 
 TWindowSubMag::~TWindowSubMag() {
@@ -149,12 +139,6 @@ void TWindowSubMag::run_task() {
         return;
     }
     port = is_player_input_active(client_id);
-#ifdef __PSP__
-    if (list2 != psp_list2_shadow) {
-        OSReport("mag window %p: list2 changed behind its back, %p -> %p (state %d, frame %d)\n", (void *)this,
-                 (void *)psp_list2_shadow, (void *)list2, (int)state, (int)actor_frame_tick);
-    }
-#endif
     switch (state) {
     case 0:
     case 1:
@@ -328,9 +312,6 @@ void TWindowSubMag::run_task() {
     case 17:
         break;
     }
-#ifdef __PSP__
-    psp_list2_shadow = list2;
-#endif
 }
 
 void TWindowSubMag::render() {  }
