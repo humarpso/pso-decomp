@@ -45,11 +45,13 @@
 #define PSP_OPTION_STATE_CONNECTION_MODE 30
 #define PSP_OPTION_STATE_CONNECTION_MODE_INPUT 31
 #define PSP_OPTION_STATE_DELETE_SERIAL 32
+#include <dolphin/os.h>
 #include <string.h>
 #include "pso/ui/frontend/TAdEnterBaseGC.h"
 #include "pso/ui/frontend/TAdEnterPasswordGC.h"
-// The serial number view's delete entry while open.
+// The serial number view's delete entry while open, and its position.
 static TWindowMenu *psp_serial_menu;
+static NJS_POINT2 psp_serial_menu_position;
 #include "pso/ui/keyboard/TKeyBoardControl.h"
 #include "pso/network/client_id.h"
 // The address entry's keyboard while open (the class has no room of its own for one).
@@ -393,7 +395,11 @@ void TWindowOptionCtrl::run_task() {
         // Under the saved values, a way to delete them, so the next online
         // connection asks for them again.
         if (psp_serial_menu == NULL) {
-            psp_serial_menu = create_window_menu_default(TWindowOptionCtrl::get_option_entry(208), 1);
+            // Where the second-level windows open, 30 pixels lower: clear of
+            // the values above it.
+            psp_serial_menu_position = *TWindowOptionCtrl::get_option_entry(208);
+            psp_serial_menu_position.y += 30.0f;
+            psp_serial_menu = create_window_menu_default(&psp_serial_menu_position, 1);
             psp_serial_menu->add_text_entry("Delete Saved Values", 6, 1);
             psp_serial_menu->update_layout_height(470.0f);
             psp_serial_menu->align_menu_entry_positions();
@@ -456,10 +462,16 @@ void TWindowOptionCtrl::run_task() {
         if (yes_no_window->is_cancelled() || yes_no_window->is_child_visible()) {
             if (!yes_no_window->is_cancelled() && yes_no_window->get_selected_value() == 0) {
                 // What the online screens skip by: the character file's copy
-                // (TAdEnterSerialAccessGC, TAdEnterPasswordGC) and what was
-                // typed this session. The card keeps the old values until
-                // the new ones are saved with the character, online.
+                // (TAdEnterSerialAccessGC, TAdEnterPasswordGC), written back
+                // to the card (the options reload it when they open), and
+                // what was typed this session. The frontend's frame runs the
+                // write (run_save_load_sequence); leaving the options waits
+                // for it (TAdDialingSelectGC).
                 clear_state();
+                if (!TAdSinglePlyChrSelectGC::encrypt_save_and_write()) {
+                    OSReport("options: the cleared serial number was not written to the card (slot %d)\n",
+                             (int)TAdSinglePlyChrSelectGC::get_chr_select_state());
+                }
                 memset(get_raw_serial_input_buffer(), 0, sizeof(TAdEnterSerialAccessGC::raw_serial_buffer));
                 memset(get_access_key_input_buffer(), 0, sizeof(TAdEnterSerialAccessGC::access_key_input_buffer));
                 memset(get_password_input_buffer(), 0, sizeof(TAdEnterPasswordGC::input_buffer));
