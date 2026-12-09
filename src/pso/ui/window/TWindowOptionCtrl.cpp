@@ -44,6 +44,12 @@
 #define PSP_OPTION_STATE_ADDRESS_INPUT 29
 #define PSP_OPTION_STATE_CONNECTION_MODE 30
 #define PSP_OPTION_STATE_CONNECTION_MODE_INPUT 31
+#define PSP_OPTION_STATE_DELETE_SERIAL 32
+#include <string.h>
+#include "pso/ui/frontend/TAdEnterBaseGC.h"
+#include "pso/ui/frontend/TAdEnterPasswordGC.h"
+// The serial number view's delete entry while open.
+static TWindowMenu *psp_serial_menu;
 #include "pso/ui/keyboard/TKeyBoardControl.h"
 #include "pso/network/client_id.h"
 // The address entry's keyboard while open (the class has no room of its own for one).
@@ -103,6 +109,10 @@ TWindowOptionCtrl::~TWindowOptionCtrl() {
     apply_selection_change();
 #ifdef __PSP__
     psp_address_keyboard = NULL; // a child of this window: destroyed with it
+    if (psp_serial_menu != NULL) {
+        psp_serial_menu->close();
+        psp_serial_menu = NULL;
+    }
 #endif
     if (serial_info_window != NULL) {
         serial_info_window->close();
@@ -379,13 +389,40 @@ void TWindowOptionCtrl::run_task() {
             serial_info_window = TWindowOptionCtrl::create_serial_info_window(TWindowOptionCtrl::get_option_entry(207), 1);
         }
         main_menu->open();
+#ifdef __PSP__
+        // Under the saved values, a way to delete them, so the next online
+        // connection asks for them again.
+        if (psp_serial_menu == NULL) {
+            psp_serial_menu = create_window_menu_default(TWindowOptionCtrl::get_option_entry(208), 1);
+            psp_serial_menu->add_text_entry("Delete Saved Values", 6, 1);
+            psp_serial_menu->update_layout_height(470.0f);
+            psp_serial_menu->align_menu_entry_positions();
+        }
+        psp_serial_menu->clear_transition_flag();
+        psp_serial_menu->clear_flag_and_release();
+#endif
         state = 26;
     case 26:
+#ifdef __PSP__
+        if (psp_serial_menu->is_cancelled()) {
+            psp_serial_menu->close();
+            psp_serial_menu = NULL;
+            state = 1;
+        } else if (psp_serial_menu->is_decided()) {
+            psp_serial_menu->open();
+            yes_no_window = TWindowMessageYesNo::create(this, 6, NULL, NULL);
+            yes_no_window->open_yes_no_prompt_with_text(
+                "Delete the saved serial number, access key and password?", get_window_layout_position(208), 470.0f);
+            yes_no_window->set_menu_selected_index(1);
+            state = PSP_OPTION_STATE_DELETE_SERIAL;
+        }
+#else
         if (test_pressed_buttons_packed(&controller_input_state.controllers[0], 6) ||
             test_controller_flag_4c_color(&controller_input_state.keyboard, 6)) {
             play_sound_effect(0x52F16, 0, 0, 0);
             state = 1;
         }
+#endif
         break;
     case 27:
         flags |= 1;
@@ -413,6 +450,27 @@ void TWindowOptionCtrl::run_task() {
             psp_net_set_address(text);
             delete[] text;
             state = 16;
+        }
+        break;
+    case PSP_OPTION_STATE_DELETE_SERIAL:
+        if (yes_no_window->is_cancelled() || yes_no_window->is_child_visible()) {
+            if (!yes_no_window->is_cancelled() && yes_no_window->get_selected_value() == 0) {
+                // What the online screens skip by: the character file's copy
+                // (TAdEnterSerialAccessGC, TAdEnterPasswordGC) and what was
+                // typed this session. The card keeps the old values until
+                // the new ones are saved with the character, online.
+                clear_state();
+                memset(get_raw_serial_input_buffer(), 0, sizeof(TAdEnterSerialAccessGC::raw_serial_buffer));
+                memset(get_access_key_input_buffer(), 0, sizeof(TAdEnterSerialAccessGC::access_key_input_buffer));
+                memset(get_password_input_buffer(), 0, sizeof(TAdEnterPasswordGC::input_buffer));
+                if (serial_info_window != NULL) {
+                    serial_info_window->close();
+                    serial_info_window = NULL;
+                }
+            }
+            yes_no_window->close();
+            yes_no_window = NULL;
+            state = 25;
         }
         break;
     case PSP_OPTION_STATE_CONNECTION_MODE:
