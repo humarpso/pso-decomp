@@ -36,9 +36,11 @@ void psp_net_poll(void);
 
 /* The DNS gateway: a DNS server's address or host name. */
 #define PSP_NET_GATEWAY_SIZE 64
+/* Reads the saved one (a savedata dialog, the first time); game thread. */
+void psp_net_load_settings(void);
 const char *psp_net_dns_gateway(void);
-/* Shows the system keyboard to edit it, and saves it when changed. */
-void psp_net_edit_dns_gateway(void);
+/* Sets it, and saves it when changed (the options menu's keyboard). */
+void psp_net_set_dns_gateway(const char *text);
 
 /* Looks a host name up through the DNS gateway (the system's DNS server
  * without one). Blocks; any thread. 0 and the address as a number, or < 0. */

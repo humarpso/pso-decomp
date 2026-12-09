@@ -83,6 +83,8 @@ int psp_net_link_up(void) {
     return apctl_state() == PSP_NET_APCTL_STATE_GOT_IP;
 }
 
+/* Until the utility is back to NONE: started again while it still says
+ * FINISHED, it refuses (the next connection would get no dialog). */
 static int netconf_step(void *context) {
     (void)context;
     switch (sceUtilityNetconfGetStatus()) {
@@ -92,7 +94,6 @@ static int netconf_step(void *context) {
     case PSP_UTILITY_DIALOG_QUIT:
         sceUtilityNetconfShutdownStart();
         return 1;
-    case PSP_UTILITY_DIALOG_FINISHED:
     case PSP_UTILITY_DIALOG_NONE:
         return 0;
     default:
@@ -100,14 +101,13 @@ static int netconf_step(void *context) {
     }
 }
 
-static void load_settings(void);
 
 int psp_net_connect(void) {
     pspUtilityNetconfData data;
     struct pspUtilityNetconfAdhoc adhoc;
     int rc;
 
-    load_settings(); /* a savedata dialog: now, on the game thread, not in the resolver */
+    psp_net_load_settings(); /* a savedata dialog: now, on the game thread, not in the resolver */
     if (!net_ready) {
         return -1;
     }
@@ -191,7 +191,7 @@ void psp_net_get_info(u32 *ip, u32 *mask, u32 *gateway, u32 *dns1, u32 *dns2) {
  * The DNS gateway setting, saved as SETTINGS_SAVE
  * ------------------------------------------------------------------------- */
 
-static void load_settings(void) {
+void psp_net_load_settings(void) {
     NetSettings loaded;
     u32 size = 0;
     if (settings_loaded) {
@@ -214,77 +214,22 @@ const char *psp_net_dns_gateway(void) {
     return settings.dns_gateway;
 }
 
-static int osk_step(void *context) {
-    (void)context;
-    switch (sceUtilityOskGetStatus()) {
-    case PSP_UTILITY_DIALOG_VISIBLE:
-        sceUtilityOskUpdate(1);
-        return 1;
-    case PSP_UTILITY_DIALOG_QUIT:
-        sceUtilityOskShutdownStart();
-        return 1;
-    case PSP_UTILITY_DIALOG_FINISHED:
-    case PSP_UTILITY_DIALOG_NONE:
-        return 0;
-    default:
-        return 1;
-    }
-}
-
-static void to_utf16(unsigned short *dst, const char *src, int n) {
-    int i;
-    for (i = 0; i < n - 1 && src[i] != 0; i++) {
-        dst[i] = (unsigned char)src[i];
-    }
-    dst[i] = 0;
-}
-
-void psp_net_edit_dns_gateway(void) {
-    static unsigned short desc[48];
-    static unsigned short intext[PSP_NET_GATEWAY_SIZE];
-    static unsigned short outtext[PSP_NET_GATEWAY_SIZE];
-    SceUtilityOskData data;
-    SceUtilityOskParams params;
-    char text[PSP_NET_GATEWAY_SIZE];
-    int i, j;
-
-    load_settings();
-    to_utf16(desc, "DNS gateway (IP address or host name)", 48);
-    to_utf16(intext, settings.dns_gateway, PSP_NET_GATEWAY_SIZE);
-    memset(outtext, 0, sizeof(outtext));
-    memset(&data, 0, sizeof(data));
-    data.language = PSP_UTILITY_OSK_LANGUAGE_DEFAULT; /* the system's */
-    data.lines = 1;
-    data.unk_24 = 1;
-    data.inputtype = PSP_UTILITY_OSK_INPUTTYPE_LATIN_DIGIT | PSP_UTILITY_OSK_INPUTTYPE_LATIN_SYMBOL |
-                     PSP_UTILITY_OSK_INPUTTYPE_LATIN_LOWERCASE | PSP_UTILITY_OSK_INPUTTYPE_LATIN_UPPERCASE;
-    data.desc = desc;
-    data.intext = intext;
-    data.outtextlength = PSP_NET_GATEWAY_SIZE;
-    data.outtextlimit = PSP_NET_GATEWAY_SIZE - 1;
-    data.outtext = outtext;
-    memset(&params, 0, sizeof(params));
-    psp_dialog_init_common(&params.base, sizeof(params));
-    params.datacount = 1;
-    params.data = &data;
-    if (!check(sceUtilityOskInitStart(&params), "sceUtilityOskInitStart")) {
-        return;
-    }
-    psp_gx_run_dialog(osk_step, NULL);
-    if (params.base.result != 0 || data.result == PSP_UTILITY_OSK_RESULT_CANCELLED) {
-        return;
-    }
-    /* Host names and addresses are ASCII; spaces are dropped. */
-    for (i = j = 0; outtext[i] != 0 && j < PSP_NET_GATEWAY_SIZE - 1; i++) {
-        if (outtext[i] > ' ' && outtext[i] < 0x7F) {
-            text[j++] = (char)outtext[i];
+/* Host names and addresses are ASCII without spaces; anything else is
+ * dropped. An empty gateway leaves lookups to the access point's DNS. */
+void psp_net_set_dns_gateway(const char *text) {
+    char clean[PSP_NET_GATEWAY_SIZE];
+    int j = 0;
+    psp_net_load_settings();
+    for (; *text != 0 && j < PSP_NET_GATEWAY_SIZE - 1; text++) {
+        if (*text > ' ' && *text < 0x7F) {
+            clean[j++] = *text;
         }
     }
-    text[j] = 0;
-    if (strcmp(text, settings.dns_gateway) == 0) {
+    clean[j] = 0;
+    if (strcmp(clean, settings.dns_gateway) == 0) {
         return;
     }
-    strcpy(settings.dns_gateway, text);
+    strcpy(settings.dns_gateway, clean);
     OSReport("net: DNS gateway set to \"%s\"\n", settings.dns_gateway);
     psp_savedata_write(SETTINGS_SAVE, &settings, sizeof(settings), "Network settings",
                        settings.dns_gateway[0] ? settings.dns_gateway : "No DNS gateway");

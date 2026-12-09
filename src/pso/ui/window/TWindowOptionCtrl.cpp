@@ -41,6 +41,11 @@
 #include "psp_net.h"
 // The network sub-menu's DNS gateway entry: a state of run_task's past the game's own.
 #define PSP_OPTION_STATE_DNS_GATEWAY 28
+#define PSP_OPTION_STATE_DNS_GATEWAY_INPUT 29
+#include "pso/ui/keyboard/TKeyBoardControl.h"
+#include "pso/network/client_id.h"
+// Its keyboard while open (the class has no room of its own for one).
+static TKeyBoardControl *psp_dns_gateway_keyboard;
 #endif
 
 // The class name opens .rodata, then the menu window positions in this order, ahead of the
@@ -92,6 +97,9 @@ TWindowOptionCtrl::TWindowOptionCtrl(TObject *parent) : TObject(parent) {
 
 TWindowOptionCtrl::~TWindowOptionCtrl() {
     apply_selection_change();
+#ifdef __PSP__
+    psp_dns_gateway_keyboard = NULL; // a child of this window: destroyed with it
+#endif
     if (serial_info_window != NULL) {
         serial_info_window->close();
         serial_info_window = NULL;
@@ -293,6 +301,9 @@ void TWindowOptionCtrl::run_task() {
             confirm_menu = NULL;
         }
         if (sub_menu == NULL) {
+#ifdef __PSP__
+            psp_net_load_settings(); // the saved DNS gateway, for its keyboard
+#endif
             sub_menu = create_sub_menu_window();
         }
         main_menu->open();
@@ -377,9 +388,28 @@ void TWindowOptionCtrl::run_task() {
         break;
 #ifdef __PSP__
     case PSP_OPTION_STATE_DNS_GATEWAY:
-        // The system keyboard, over the game until it closes.
-        psp_net_edit_dns_gateway();
-        state = 16;
+        // The game's keyboard, as for a team name (TWindowMakeTeam), holding
+        // the address in use.
+        sub_menu->open();
+        psp_dns_gateway_keyboard = new TKeyBoardControl(this, PSP_NET_GATEWAY_SIZE - 1, 0, 0, local_client_id);
+        psp_dns_gateway_keyboard->set_sub_position((u8 *)TWindowOptionCtrl::get_option_entry(208));
+        psp_dns_gateway_keyboard->set_depth(38500.0f);
+        psp_dns_gateway_keyboard->set_composer_flag62_bit4();
+        psp_dns_gateway_keyboard->set_text(psp_net_dns_gateway());
+        state = PSP_OPTION_STATE_DNS_GATEWAY_INPUT;
+    case PSP_OPTION_STATE_DNS_GATEWAY_INPUT:
+        if (psp_dns_gateway_keyboard->is_cancelled()) {
+            psp_dns_gateway_keyboard->queue_destruction();
+            psp_dns_gateway_keyboard = NULL;
+            state = 16;
+        } else if (psp_dns_gateway_keyboard->is_confirmed()) {
+            char *text = psp_dns_gateway_keyboard->realloc_buffer();
+            psp_dns_gateway_keyboard->queue_destruction();
+            psp_dns_gateway_keyboard = NULL;
+            psp_net_set_dns_gateway(text);
+            delete[] text;
+            state = 16;
+        }
         break;
 #endif
     }
