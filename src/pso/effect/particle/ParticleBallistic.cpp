@@ -218,6 +218,7 @@ void TParticleBallistic::run_task() {
 #pragma pop
 
 #ifdef __PSP__
+#include <dolphin/os.h>
 extern "C" u32 psp_particle_stats[7]; // TParticleCtrl.cpp
 #endif
 void TParticleBallistic::render() {
@@ -253,6 +254,19 @@ void TParticleBallistic::render() {
         sprite.angle = RADIANS_TO_ANGLE * atan2_float(end_screen.y, end_screen.x);
         sprite.scale_x = param->tilt * len;
         sprite.scale_y = param->ballistic_streak_height * len;
+#ifdef __PSP__
+        {
+            // Diagnostics (telepipe beams drawn too wide, 2026-12-09).
+            static u32 logged;
+            if (logged < 24 || logged % 600 == 0) {
+                OSReport("streak: sprite %d len %.3f tilt %.3f height %.3f -> scale %.3f x %.3f, draw scale %.3f x %.3f, "
+                         "size %.3f, flags %04x\n",
+                         (int)sprite_index, len, param->tilt, param->ballistic_streak_height, sprite.scale_x,
+                         sprite.scale_y, scale_x, scale_y, size_x, (unsigned)flags);
+            }
+            logged++;
+        }
+#endif
     } else if (param->flags & 0x40) {
         Vec yaw_axis = ballistic_camera_yaw_axis;
         Vec pitch_axis = ballistic_camera_pitch_axis;
