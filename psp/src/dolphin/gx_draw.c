@@ -991,6 +991,27 @@ static void anchor_screen_primitive(void) {
     }
 }
 
+/* Whether a screen-space primitive is to be drawn with the world's
+ * projection. load_screen_space_matrix keeps z, the view depth, so the
+ * effects' sprites (TQuadSprite*) sit at their place in the 3D world; the
+ * game's projection would give them other depth values than the world's
+ * moved near plane gives the geometry around them, and they would all land
+ * behind it. What is nearer than that plane (lens flares, glares) keeps the
+ * game's projection, which does not clip it. */
+static int screen_primitive_in_world(void) {
+    f32 near = psp_gx_world_near();
+    int i;
+    if (near <= 0.0f) {
+        return 0;
+    }
+    for (i = 0; i < prim.out_count; i++) {
+        if (-prim.out[i].z < near) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 static void draw_collected(void) {
     DrawKey key;
     int ge_prim, has_normals = vcd[GX_VA_NRM] != GX_NONE;
@@ -1000,7 +1021,7 @@ static void draw_collected(void) {
     if (pos_screen_space[current_mtx] && !prim.matrix_per_vertex) {
         anchor_screen_primitive();
     }
-    psp_gx_use_projection(!pos_screen_space[current_mtx]);
+    psp_gx_use_projection(!pos_screen_space[current_mtx] || screen_primitive_in_world());
     unscale_model();
     ge_list_state_valid = 0; /* this draw sets up the GE state its own way */
     frame_prims++;

@@ -665,6 +665,8 @@ static void ge_projection(f32 m[4][4], ScePspFMatrix4 *ge) {
 static ScePspFMatrix4 projection_screen = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}};
 static ScePspFMatrix4 projection_world = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}};
 static int projection_sent = -1; /* 0 screen, 1 world, -1 unknown */
+/* The near plane projection_world moved out to, or 0 when it is the game's. */
+static f32 world_near;
 static u32 projection_epoch;
 
 static void load_projection(f32 m[4][4]) {
@@ -680,12 +682,14 @@ static void load_projection(f32 m[4][4]) {
     last_valid = 1;
     ge_projection(m, &projection_screen);
     memcpy(w, m, sizeof(w));
+    world_near = 0.0f;
     if (m[3][2] == -1.0f && m[3][3] == 0.0f && m[2][2] != 0.0f && m[2][2] != 1.0f) {
         /* GX's perspective: m22 = -n / (f - n), m23 = -f n / (f - n) */
         f32 a = m[2][2], b = m[2][3];
         f32 f = b / a, n = -a * f / (1.0f - a);
         if (n > 0.0f && n < WORLD_NEAR_MIN && f > WORLD_NEAR_MIN * 4.0f) {
             n = WORLD_NEAR_MIN;
+            world_near = n;
             w[2][2] = -n / (f - n);
             w[2][3] = -f * n / (f - n);
         }
@@ -747,6 +751,10 @@ f32 psp_gx_sphere_pixels(const f32 *v, f32 r) {
         return 4096.0f; /* the camera is inside or at it */
     }
     return r * (kx > ky ? kx : ky) / depth;
+}
+
+f32 psp_gx_world_near(void) {
+    return world_near;
 }
 
 void psp_gx_use_projection(int world) {

@@ -62,6 +62,8 @@ void psp_gx_send_ambient(u32 color);
  * screen-space draws, its near plane pushed out for the 3D world's (the
  * GE's 16-bit depth buffer). Ends the batch when it changes. */
 void psp_gx_use_projection(int world);
+/* The near plane the world's projection moved out to (0: the game's own). */
+f32 psp_gx_world_near(void);
 /* The 640x480 layout on the 16:9 screen (gx_draw.c). */
 int psp_ui_anchor_active(void);
 f32 psp_ui_anchor_offset(void);
