@@ -34,16 +34,27 @@ void psp_net_get_info(u32 *ip, u32 *mask, u32 *gateway, u32 *dns1, u32 *dns2);
 /* Delivers what arrived to the game's sockets. Once a frame, game thread. */
 void psp_net_poll(void);
 
-/* The DNS gateway: a DNS server's address or host name. */
-#define PSP_NET_GATEWAY_SIZE 64
-/* Reads the saved one (a savedata dialog, the first time); game thread. */
+/* How the game finds its server, set in the options menu:
+ * - DNS mode: host names go to the DNS gateway, a DNS server (address or
+ *   host name) that answers the original servers' names with a fan
+ *   server's addresses;
+ * - server mode: every host name is the server address the player entered
+ *   (an address, or a host name the access point's DNS server finds). */
+#define PSP_NET_MODE_DNS 0
+#define PSP_NET_MODE_SERVER 1
+#define PSP_NET_ADDRESS_SIZE 64
+/* Reads the saved settings (a savedata dialog, the first time); game thread. */
 void psp_net_load_settings(void);
-const char *psp_net_dns_gateway(void);
-/* Sets it, and saves it when changed (the options menu's keyboard). */
-void psp_net_set_dns_gateway(const char *text);
+u32 psp_net_mode(void);
+/* The mode's address: the DNS gateway or the server address. */
+const char *psp_net_address(void);
+/* Set them, saving what changed (the options menu). */
+void psp_net_set_mode(u32 mode);
+void psp_net_set_address(const char *text);
 
-/* Looks a host name up through the DNS gateway (the system's DNS server
- * without one). Blocks; any thread. 0 and the address as a number, or < 0. */
+/* Finds a host name's address as the mode says (the system's DNS server
+ * when its address is empty). Blocks; any thread. 0 and the address as a
+ * number, or < 0. */
 int psp_net_resolve(const char *name, u32 *address);
 #define PSP_NET_RESOLVE_NOT_FOUND (-1)
 #define PSP_NET_RESOLVE_TIMEOUT (-2)

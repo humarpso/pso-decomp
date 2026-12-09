@@ -39,13 +39,17 @@
 #include "pso/audio/SoundRequests.h"
 #ifdef __PSP__
 #include "psp_net.h"
-// The network sub-menu's DNS gateway entry: a state of run_task's past the game's own.
-#define PSP_OPTION_STATE_DNS_GATEWAY 28
-#define PSP_OPTION_STATE_DNS_GATEWAY_INPUT 29
+// The network sub-menu's PSP entries: states of run_task's past the game's own.
+#define PSP_OPTION_STATE_ADDRESS 28
+#define PSP_OPTION_STATE_ADDRESS_INPUT 29
+#define PSP_OPTION_STATE_CONNECTION_MODE 30
+#define PSP_OPTION_STATE_CONNECTION_MODE_INPUT 31
 #include "pso/ui/keyboard/TKeyBoardControl.h"
 #include "pso/network/client_id.h"
-// Its keyboard while open (the class has no room of its own for one).
-static TKeyBoardControl *psp_dns_gateway_keyboard;
+// The address entry's keyboard while open (the class has no room of its own for one).
+static TKeyBoardControl *psp_address_keyboard;
+// The connection mode the choice window shows.
+static s32 psp_mode_choice;
 #endif
 
 // The class name opens .rodata, then the menu window positions in this order, ahead of the
@@ -98,7 +102,7 @@ TWindowOptionCtrl::TWindowOptionCtrl(TObject *parent) : TObject(parent) {
 TWindowOptionCtrl::~TWindowOptionCtrl() {
     apply_selection_change();
 #ifdef __PSP__
-    psp_dns_gateway_keyboard = NULL; // a child of this window: destroyed with it
+    psp_address_keyboard = NULL; // a child of this window: destroyed with it
 #endif
     if (serial_info_window != NULL) {
         serial_info_window->close();
@@ -387,27 +391,52 @@ void TWindowOptionCtrl::run_task() {
         flags |= 1;
         break;
 #ifdef __PSP__
-    case PSP_OPTION_STATE_DNS_GATEWAY:
+    case PSP_OPTION_STATE_ADDRESS:
         // The game's keyboard, as for a team name (TWindowMakeTeam), holding
         // the address in use.
         sub_menu->open();
-        psp_dns_gateway_keyboard = new TKeyBoardControl(this, PSP_NET_GATEWAY_SIZE - 1, 0, 0, local_client_id);
-        psp_dns_gateway_keyboard->set_sub_position((u8 *)TWindowOptionCtrl::get_option_entry(208));
-        psp_dns_gateway_keyboard->set_depth(38500.0f);
-        psp_dns_gateway_keyboard->set_composer_flag62_bit4();
-        psp_dns_gateway_keyboard->set_text(psp_net_dns_gateway());
-        state = PSP_OPTION_STATE_DNS_GATEWAY_INPUT;
-    case PSP_OPTION_STATE_DNS_GATEWAY_INPUT:
-        if (psp_dns_gateway_keyboard->is_cancelled()) {
-            psp_dns_gateway_keyboard->queue_destruction();
-            psp_dns_gateway_keyboard = NULL;
+        psp_address_keyboard = new TKeyBoardControl(this, PSP_NET_ADDRESS_SIZE - 1, 0, 0, local_client_id);
+        psp_address_keyboard->set_sub_position((u8 *)TWindowOptionCtrl::get_option_entry(208));
+        psp_address_keyboard->set_depth(38500.0f);
+        psp_address_keyboard->set_composer_flag62_bit4();
+        psp_address_keyboard->set_text(psp_net_address());
+        state = PSP_OPTION_STATE_ADDRESS_INPUT;
+    case PSP_OPTION_STATE_ADDRESS_INPUT:
+        if (psp_address_keyboard->is_cancelled()) {
+            psp_address_keyboard->queue_destruction();
+            psp_address_keyboard = NULL;
             state = 16;
-        } else if (psp_dns_gateway_keyboard->is_confirmed()) {
-            char *text = psp_dns_gateway_keyboard->realloc_buffer();
-            psp_dns_gateway_keyboard->queue_destruction();
-            psp_dns_gateway_keyboard = NULL;
-            psp_net_set_dns_gateway(text);
+        } else if (psp_address_keyboard->is_confirmed()) {
+            char *text = psp_address_keyboard->realloc_buffer();
+            psp_address_keyboard->queue_destruction();
+            psp_address_keyboard = NULL;
+            psp_net_set_address(text);
             delete[] text;
+            state = 16;
+        }
+        break;
+    case PSP_OPTION_STATE_CONNECTION_MODE:
+        // A choice like the UDP option's, taken when it closes.
+        sub_menu->open();
+        if (option_menu == NULL) {
+            option_menu = create_check_box_window_for_local_client(
+                (const NJS_POINT2 *)TWindowOptionCtrl::get_option_entry(208), &option_menu_window_size);
+            option_menu->add_menu_item("DNS Gateway", PSP_NET_MODE_DNS);
+            option_menu->add_menu_item("Server Address", PSP_NET_MODE_SERVER);
+            option_menu->set_selected_index((s16)psp_net_mode());
+        }
+        state = PSP_OPTION_STATE_CONNECTION_MODE_INPUT;
+    case PSP_OPTION_STATE_CONNECTION_MODE_INPUT:
+        psp_mode_choice = option_menu->update_selected_item();
+        if (option_menu->is_cancelled()) {
+            if ((u32)psp_mode_choice != psp_net_mode()) {
+                psp_net_set_mode((u32)psp_mode_choice);
+                // The address entry's name follows the mode: a new sub-menu,
+                // still on this entry. State 16 closes the choice.
+                sub_menu->close();
+                sub_menu = create_sub_menu_window();
+                sub_menu->set_selected_index(1);
+            }
             state = 16;
         }
         break;
@@ -504,11 +533,14 @@ TWindowMenu *TWindowOptionCtrl::create_sub_menu_window() {
     TWindowMenu *menu;
 #ifdef __PSP__
     // The network setup entries start the GameCube's setup programs; the PSP
-    // sets up its connection in the system's dialog. Its own setting is the
-    // DNS gateway, which picks the server (psp/src/network/).
-    menu = create_window_menu_default(TWindowOptionCtrl::get_option_entry(207), 2);
+    // sets up its connection in the system's dialog. Its own settings pick
+    // the server: the connection mode, and the mode's address (the DNS
+    // gateway or the server's), psp/src/network/.
+    menu = create_window_menu_default(TWindowOptionCtrl::get_option_entry(207), 3);
     menu->add_text_entry(get_localized_text_entry(15, 26), 6, 18);
-    menu->add_text_entry("DNS Gateway", 6, PSP_OPTION_STATE_DNS_GATEWAY);
+    menu->add_text_entry("Connection Mode", 6, PSP_OPTION_STATE_CONNECTION_MODE);
+    menu->add_text_entry(psp_net_mode() == PSP_NET_MODE_SERVER ? "Server Address" : "DNS Gateway", 6,
+                         PSP_OPTION_STATE_ADDRESS);
 #else
     menu = create_window_menu_default(TWindowOptionCtrl::get_option_entry(207), 3);
     menu->add_text_entry(get_localized_text_entry(15, 26), 6, 18);

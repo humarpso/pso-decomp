@@ -29,8 +29,8 @@ void psp_gx_run_dialog(int (*step)(void *), void *context); /* gx.c */
 #define APCTL_STACK (12 << 10)
 #define APCTL_PRIORITY 0x30
 
-/* Where the game finds a server unless the player sets another: the
- * Schthack fan server's DNS. */
+/* Where the game finds a server unless the player sets another (DNS mode):
+ * the Schthack fan server's DNS. */
 #define DEFAULT_DNS_GATEWAY "3.18.217.27"
 #define SETTINGS_SAVE "NETCFG"
 #define SETTINGS_MAGIC 0x50534F4Eu /* "PSON" */
@@ -39,8 +39,14 @@ static int net_ready;
 
 typedef struct NetSettings {
     u32 magic;
-    char dns_gateway[PSP_NET_GATEWAY_SIZE];
+    char dns_gateway[PSP_NET_ADDRESS_SIZE];
+    /* Later additions: */
+    u32 mode; /* PSP_NET_MODE_* */
+    char server_address[PSP_NET_ADDRESS_SIZE];
 } NetSettings;
+
+/* The first saves' size: magic and the DNS gateway. */
+#define NET_SETTINGS_V1_SIZE (4 + PSP_NET_ADDRESS_SIZE)
 
 static NetSettings settings;
 static int settings_loaded;
@@ -188,8 +194,17 @@ void psp_net_get_info(u32 *ip, u32 *mask, u32 *gateway, u32 *dns1, u32 *dns2) {
 }
 
 /* ---------------------------------------------------------------------------
- * The DNS gateway setting, saved as SETTINGS_SAVE
+ * The connection settings, saved as SETTINGS_SAVE: the mode, and an address
+ * for each (switching keeps the other's)
  * ------------------------------------------------------------------------- */
+
+static void save_settings(void) {
+    const char *address = psp_net_address();
+    char detail[96];
+    snprintf(detail, sizeof(detail), "%s: %s", settings.mode == PSP_NET_MODE_SERVER ? "Server address" : "DNS gateway",
+             address[0] ? address : "(none)");
+    psp_savedata_write(SETTINGS_SAVE, &settings, sizeof(settings), "Network settings", detail);
+}
 
 void psp_net_load_settings(void) {
     NetSettings loaded;
@@ -200,37 +215,66 @@ void psp_net_load_settings(void) {
     settings_loaded = 1;
     memset(&settings, 0, sizeof(settings));
     settings.magic = SETTINGS_MAGIC;
+    settings.mode = PSP_NET_MODE_DNS;
     strcpy(settings.dns_gateway, DEFAULT_DNS_GATEWAY);
     memset(&loaded, 0, sizeof(loaded));
-    if (psp_savedata_read(SETTINGS_SAVE, &loaded, sizeof(loaded), &size) == 0 && size == sizeof(loaded) &&
-        loaded.magic == SETTINGS_MAGIC) {
+    /* The first saves held the DNS gateway alone (DNS mode, no server). */
+    if (psp_savedata_read(SETTINGS_SAVE, &loaded, sizeof(loaded), &size) == 0 && loaded.magic == SETTINGS_MAGIC &&
+        (size == sizeof(loaded) || size == NET_SETTINGS_V1_SIZE)) {
+        if (size == NET_SETTINGS_V1_SIZE) {
+            loaded.mode = PSP_NET_MODE_DNS;
+            memset(loaded.server_address, 0, sizeof(loaded.server_address));
+        }
         loaded.dns_gateway[sizeof(loaded.dns_gateway) - 1] = 0;
+        loaded.server_address[sizeof(loaded.server_address) - 1] = 0;
+        if (loaded.mode != PSP_NET_MODE_SERVER) {
+            loaded.mode = PSP_NET_MODE_DNS;
+        }
         settings = loaded;
     }
-    OSReport("net: DNS gateway \"%s\"\n", settings.dns_gateway);
+    OSReport("net: %s mode, DNS gateway \"%s\", server \"%s\"\n",
+             settings.mode == PSP_NET_MODE_SERVER ? "server address" : "DNS gateway", settings.dns_gateway,
+             settings.server_address);
 }
 
-const char *psp_net_dns_gateway(void) {
-    return settings.dns_gateway;
+u32 psp_net_mode(void) {
+    return settings.mode;
+}
+
+void psp_net_set_mode(u32 mode) {
+    psp_net_load_settings();
+    mode = mode == PSP_NET_MODE_SERVER ? PSP_NET_MODE_SERVER : PSP_NET_MODE_DNS;
+    if (mode == settings.mode) {
+        return;
+    }
+    settings.mode = mode;
+    OSReport("net: %s mode\n", mode == PSP_NET_MODE_SERVER ? "server address" : "DNS gateway");
+    save_settings();
+}
+
+const char *psp_net_address(void) {
+    return settings.mode == PSP_NET_MODE_SERVER ? settings.server_address : settings.dns_gateway;
 }
 
 /* Host names and addresses are ASCII without spaces; anything else is
- * dropped. An empty gateway leaves lookups to the access point's DNS. */
-void psp_net_set_dns_gateway(const char *text) {
-    char clean[PSP_NET_GATEWAY_SIZE];
+ * dropped. An empty one leaves lookups to the access point's DNS. */
+void psp_net_set_address(const char *text) {
+    char clean[PSP_NET_ADDRESS_SIZE];
+    char *address;
     int j = 0;
     psp_net_load_settings();
-    for (; *text != 0 && j < PSP_NET_GATEWAY_SIZE - 1; text++) {
+    address = settings.mode == PSP_NET_MODE_SERVER ? settings.server_address : settings.dns_gateway;
+    for (; *text != 0 && j < PSP_NET_ADDRESS_SIZE - 1; text++) {
         if (*text > ' ' && *text < 0x7F) {
             clean[j++] = *text;
         }
     }
     clean[j] = 0;
-    if (strcmp(clean, settings.dns_gateway) == 0) {
+    if (strcmp(clean, address) == 0) {
         return;
     }
-    strcpy(settings.dns_gateway, clean);
-    OSReport("net: DNS gateway set to \"%s\"\n", settings.dns_gateway);
-    psp_savedata_write(SETTINGS_SAVE, &settings, sizeof(settings), "Network settings",
-                       settings.dns_gateway[0] ? settings.dns_gateway : "No DNS gateway");
+    strcpy(address, clean);
+    OSReport("net: %s set to \"%s\"\n", settings.mode == PSP_NET_MODE_SERVER ? "server address" : "DNS gateway",
+             address);
+    save_settings();
 }

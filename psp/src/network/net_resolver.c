@@ -1,10 +1,15 @@
-/* Host name lookups through the DNS gateway (psp_net_resolve).
+/* Host name lookups (psp_net_resolve), as the connection mode says.
  *
- * The original servers' names only lead somewhere when the DNS server the
- * console asks is a fan server's, which answers them with its own
- * addresses. So the question goes to the DNS gateway the player set (an
+ * DNS mode: the original servers' names only lead somewhere when the DNS
+ * server the console asks is a fan server's, which answers them with its
+ * own addresses. So the question goes to the DNS gateway the player set (an
  * address, or a host name the access point's DNS server finds), as one A
- * query over UDP. Without a gateway the system's resolver answers. */
+ * query over UDP.
+ *
+ * Server mode: whatever name the game asks for, the answer is the server
+ * address the player set.
+ *
+ * With no address set, the system's resolver answers. */
 
 #include <string.h>
 
@@ -174,31 +179,40 @@ static int dns_query(u32 server, const char *name, u32 *address) {
     return rc;
 }
 
+static void report(const char *name, u32 address, int rc) {
+    OSReport("net: %s -> %u.%u.%u.%u (%d)\n", name, (unsigned)(address >> 24), (unsigned)(address >> 16 & 0xFF),
+             (unsigned)(address >> 8 & 0xFF), (unsigned)(address & 0xFF), rc);
+}
+
 int psp_net_resolve(const char *name, u32 *address) {
-    const char *gateway = psp_net_dns_gateway();
+    const char *setting = psp_net_address();
     u32 server;
     int rc;
 
     if ((*address = psp_net_parse_ipv4(name)) != 0) {
         return 0;
     }
-    if (gateway == NULL || gateway[0] == 0) {
+    if (setting == NULL || setting[0] == 0) {
         return system_resolve(name, address);
     }
-    server = psp_net_parse_ipv4(gateway);
-    if (server == 0 && system_resolve(gateway, &server) != 0) {
-        OSReport("net: DNS gateway %s not found\n", gateway);
+    server = psp_net_parse_ipv4(setting);
+    if (server == 0 && system_resolve(setting, &server) != 0) {
+        OSReport("net: %s not found\n", setting);
         return PSP_NET_RESOLVE_NOT_FOUND;
+    }
+    if (psp_net_mode() == PSP_NET_MODE_SERVER) {
+        *address = server;
+        report(name, *address, 0);
+        return 0;
     }
     rc = dns_query(server, name, address);
     if (rc == PSP_NET_RESOLVE_TIMEOUT) {
         /* Nothing answers DNS there: take the gateway for the server
          * itself, which lets the player enter a game server's address. */
-        OSReport("net: no DNS answer from %s; connecting to it directly\n", gateway);
+        OSReport("net: no DNS answer from %s; connecting to it directly\n", setting);
         *address = server;
         rc = 0;
     }
-    OSReport("net: %s -> %u.%u.%u.%u (%d)\n", name, (unsigned)(*address >> 24), (unsigned)(*address >> 16 & 0xFF),
-             (unsigned)(*address >> 8 & 0xFF), (unsigned)(*address & 0xFF), rc);
+    report(name, *address, rc);
     return rc;
 }
