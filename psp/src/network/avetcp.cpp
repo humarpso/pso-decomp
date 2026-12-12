@@ -576,7 +576,7 @@ s16 dns_open_addr(char *name, s16 len, s32 type) {
         memcpy(d->name, name, len);
         d->name[len] = 0;
         d->state = 1;
-        thread = sceKernelCreateThread("net resolver", dns_thread, 0x17, 0x4000, PSP_THREAD_ATTR_USER, NULL);
+        thread = sceKernelCreateThread("net resolver", dns_thread, 0x30, 0x4000, PSP_THREAD_ATTR_USER, NULL);
         if (thread < 0) {
             d->state = 0;
             return API_NOBUF;
