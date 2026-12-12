@@ -35,10 +35,10 @@ void psp_net_boot(void);             /* network/net_platform.c */
 #define ARENA_ALIGN 32
 #define ARENA_MAX (48u << 20)
 /* Left to the kernel outside the arena: thread stacks and the modules loaded
- * later came to under 450 KB. The network modules are loaded before the
- * arena is sized (psp_net_boot), offline too, so both modes run with the
- * same memory. */
-#define KERNEL_MARGIN (640u << 10)
+ * later came to under 450 KB (online, in the lobby, with 640 KB left 644 KB
+ * were still free). The network modules are loaded before the arena is sized
+ * (psp_net_boot), offline too, so both modes run with the same memory. */
+#define KERNEL_MARGIN (512u << 10)
 
 static void *arena_lo;
 static void *arena_hi;

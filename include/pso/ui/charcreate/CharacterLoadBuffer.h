@@ -4,7 +4,16 @@
 #include "types.h"
 
 // Bytes of one slot of the character load buffers: the base buffer holds 4 slots, the second buffer 8.
+// A player's body, hair, head and cap models load one after another into its slot, and only after a
+// model is in does advance_character_load_buffer see that it ran past the slot: whatever overflows has
+// already overwritten the next player's models. The PSP's converted models are larger (skinned bodies
+// carry their bones): up to 47360 bytes for a class (K) against the GameCube's 40960, so the lobby
+// crashed drawing the player after one of those.
+#ifdef __PSP__
+enum character_load_slot_size { CHARACTER_LOAD_SLOT_SIZE = 0xC000 };
+#else
 enum character_load_slot_size { CHARACTER_LOAD_SLOT_SIZE = 0xA000 };
+#endif
 
 extern u8 *chr_select_load_buffer_base;
 extern u8 *chr_select_load_buffer;
