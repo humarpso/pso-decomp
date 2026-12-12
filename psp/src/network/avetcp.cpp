@@ -181,6 +181,14 @@ static void tcp_update_connect(TcpSlot *s) {
 static void tcp_flush(TcpSlot *s) {
     while (s->tx_length > 0 && s->state == TCP_ESTABLISHED) {
         int n = (int)sceNetInetSend(s->fd, s->tx, s->tx_length, 0);
+        // Diagnostics (a login that stalls on hardware after the client's
+        // first packet): what the socket took of what was queued.
+        if (n != (int)s->tx_length) {
+            OSReport("net: TCP %d sent %d of %u (errno %d)\n", (int)(s - tcp_slots), n, (unsigned)s->tx_length,
+                     n < 0 ? sceNetInetGetErrno() : 0);
+        } else {
+            OSReport("net: TCP %d sent %d\n", (int)(s - tcp_slots), n);
+        }
         if (n <= 0) {
             if (n < 0 && !would_block()) {
                 tcp_fail(s, API_CONNRESET);
@@ -208,8 +216,14 @@ static void tcp_poll(TcpSlot *s, s16 nh) {
     }
     n = (int)sceNetInetRecv(s->fd, s->rx_buffer, s->rx_length, 0);
     if (n < 0 && would_block()) {
+        static int told;
+        if (!told) {
+            told = 1;
+            OSReport("net: TCP receive would block (errno %d)\n", sceNetInetGetErrno());
+        }
         return;
     }
+    OSReport("net: TCP %d got %d (errno %d)\n", nh, n, n < 0 ? sceNetInetGetErrno() : 0);
     s->rx_callback = NULL;
     if (n > 0) {
         callback((s16)n, nh);
