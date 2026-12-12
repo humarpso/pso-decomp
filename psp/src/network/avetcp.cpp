@@ -850,16 +850,31 @@ s32 ppp_stop(NetWaitParam *param) {
     return 0;
 }
 
+// How long the game thread sleeps each frame while a socket is open. The
+// game's main thread runs a frame's CPU work without blocking (the lobby
+// draws for 32 of 40 ms, and its waits are a fraction of a millisecond), so
+// threads below it never run; one of the system's network threads, below it
+// and beyond the game's reach, is what puts queued data on the air. Without
+// this, on hardware, a packet the socket took stays queued until the game
+// stops (the login's DB reached a server only when the game was closed).
+#define NET_YIELD_US 1000
+
 void psp_net_poll(void) {
+    int open = 0;
     for (s16 i = 0; i < MAX_TCP; i++) {
         if (tcp_slots[i].used && tcp_slots[i].fd >= 0) {
             tcp_poll(&tcp_slots[i], i);
+            open = 1;
         }
     }
     for (s16 i = 0; i < MAX_UDP; i++) {
         if (udp_slots[i].used) {
             udp_poll(&udp_slots[i], (s16)(UDP_HANDLE_BASE + i));
+            open = 1;
         }
+    }
+    if (open) {
+        sceKernelDelayThread(NET_YIELD_US);
     }
 }
 
