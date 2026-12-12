@@ -21,13 +21,18 @@
 
 void psp_gx_run_dialog(int (*step)(void *), void *context); /* gx.c */
 
-/* sceNetInit's pool and threads, as the PSPSDK samples size them. */
+/* sceNetInit's pool and threads. The stack's threads (callout, interrupt,
+ * apctl) carry every packet between the Wi-Fi and the sockets: they run
+ * above the game's threads (0x12 + GameCube priority, the main thread 0x22),
+ * which use all the CPU a frame leaves; below them (the PSPSDK samples' 0x2A
+ * and 0x30) the main thread starves them on hardware and replies stop
+ * arriving. They sleep until there is traffic. */
 #define NET_POOL_SIZE (128 << 10)
-#define NET_CALLOUT_PRIORITY 0x2A
-#define NET_INTERRUPT_PRIORITY 0x2A
+#define NET_CALLOUT_PRIORITY 0x15
+#define NET_INTERRUPT_PRIORITY 0x15
 #define NET_THREAD_STACK (4 << 10)
 #define APCTL_STACK (12 << 10)
-#define APCTL_PRIORITY 0x30
+#define APCTL_PRIORITY 0x16
 
 /* Where the game finds a server unless the player sets another (DNS mode):
  * the Schthack fan server's DNS. */
