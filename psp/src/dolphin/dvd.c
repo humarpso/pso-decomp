@@ -186,12 +186,6 @@ void psp_dvd_set_boot_path(const char *path) {
     }
 }
 
-/* The last file opened and how (the traced builds' screen overlay,
- * loading_indicator.c). */
-char psp_dvd_last_path[MAX_PATH];
-int psp_dvd_last_result;
-int psp_dvd_open_count; /* files this file holds open at the last open */
-
 /* The GameCube disc's file names are case-insensitive (the game opens
  * "SOUND.BIN" for sound.bin); the UMD's, as PPSSPP reads an ISO, are not.
  * When `path` (under root) does not exist, finds each component under
@@ -464,16 +458,7 @@ BOOL DVDOpen(char *filename, DVDFileInfo *fileInfo) {
                 fd = sceIoOpen(path, PSP_O_RDONLY, 0);
             }
         }
-        snprintf(psp_dvd_last_path, sizeof(psp_dvd_last_path), "%s", path);
-        psp_dvd_last_result = fd;
         psp_umd_log("DVDOpen %s (dir %s) -> %s: 0x%08x", filename, current_dir, path, (unsigned)fd);
-        {
-            int i, n = 0;
-            for (i = 0; i < OPEN_FILES; i++) {
-                n += open_files[i].fd > 0;
-            }
-            psp_dvd_open_count = n;
-        }
         if (fd < 0) {
             psp_loading_end();
             OSReport("DVDOpen: cannot open %s (0x%08x)\n", path, (unsigned)fd);

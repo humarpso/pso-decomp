@@ -168,13 +168,6 @@ static void draw_glyph(void *top, int stride, int format, int x, int y, unsigned
     }
 }
 
-static void draw_hex(void *top, int stride, int format, int x, int y, unsigned int v) {
-    int d;
-    for (d = 0; d < 8; d++) {
-        draw_glyph(top, stride, format, x + d * 8, y, hex_font[(v >> (28 - 4 * d)) & 15]);
-    }
-}
-
 /* The last `max` characters of s. */
 static void draw_text(void *top, int stride, int format, int x, int y, const char *s, int max) {
     int n = (int)strlen(s), i;
@@ -216,30 +209,6 @@ void psp_fps_draw(void *top, int stride, int format) {
     draw_text(top, stride, format, 480 - 4 - (int)strlen(text) * 8, 4, text, 11);
 }
 
-#ifdef PSO_PSP_TRACE
-/* Traced builds: the latest function, its call site and the entry count, in
- * hex at the top left, so a hang that silences the USB log still shows where
- * the game is (and, by the count moving or not, whether it runs at all). */
-void psp_trace_state(unsigned int *fn, unsigned int *site, unsigned int *count);
-
-extern char psp_dvd_last_path[]; /* dolphin/dvd.c */
-extern int psp_dvd_last_result;
-extern int psp_dvd_open_count;
-
-/* At the bottom left, under what the black-screen test looks at and left
- * of the loading picture: the latest function, its call site and the entry
- * count (still moving or not); the last file opened; its open result. */
-static void draw_trace_overlay(void *top, int stride, int format) {
-    unsigned int fn, site, count;
-    psp_trace_state(&fn, &site, &count);
-    draw_hex(top, stride, format, 4, 216, fn);
-    draw_hex(top, stride, format, 76, 216, site);
-    draw_hex(top, stride, format, 148, 216, count);
-    draw_text(top, stride, format, 4, 232, psp_dvd_last_path, 38);
-    draw_hex(top, stride, format, 4, 248, (unsigned int)psp_dvd_last_result);
-    draw_hex(top, stride, format, 76, 248, (unsigned int)psp_dvd_open_count);
-}
-#endif
 
 /* The frame on display, uncached (straight from VRAM), or NULL. */
 static void *displayed(int *stride, int *format) {
@@ -252,7 +221,7 @@ static void *displayed(int *stride, int *format) {
 }
 
 /* Whether a grid of pixels over the frame is all black, away from where the
- * spinner (and in traced builds the numbers) are drawn. */
+ * spinner is drawn. */
 static int is_black(const void *top, int stride, int format) {
     int x, y;
     for (y = 40; y < 196; y += 12) { /* above the picture (y 199 on) */
@@ -320,7 +289,7 @@ static void draw(void *top, int stride, int format, int frame) {
     if (picture_pixels != NULL) {
         /* the game turns it 2 degrees a frame at 60 frames a second */
         draw_picture(top, stride, format, (float)frame * (PICTURE_STEP_US / 16667.0f) * 2.0f * 3.14159265f / 180.0f);
-        goto overlay;
+        return;
     }
     for (k = 0; k < DOTS; k++) {
         int age = (frame - k + DOTS) % DOTS; /* 0: the lit dot, then fading behind it */
@@ -328,7 +297,6 @@ static void draw(void *top, int stride, int format, int frame) {
         fill(top, stride, format, CENTRE_X + dot_offset[k][0] - DOT / 2, CENTRE_Y + dot_offset[k][1] - DOT / 2,
              level | level << 8 | level << 16);
     }
-overlay:;
 }
 
 static int run(SceSize args, void *argp) {
@@ -346,11 +314,6 @@ static int run(SceSize args, void *argp) {
         sceKernelDelayThread(drawing && picture_pixels != NULL ? PICTURE_STEP_US : STEP_US);
         drawing = 0;
         top = displayed(&stride, &format);
-#ifdef PSO_PSP_TRACE
-        if (top != NULL) {
-            draw_trace_overlay(top, stride, format); /* on every frame, black or not */
-        }
-#endif
         if (top == NULL || !is_black(top, stride, format)) {
             black_since = 0;
             showing = 0;
